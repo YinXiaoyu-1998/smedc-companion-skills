@@ -11,13 +11,13 @@ from pathlib import Path
 from generate_meeting_report_html import render
 from profile_meeting_data import profile_meeting_data
 from identity import organization_name_from_current_user_file
-from report_common import cleanup_partition_extracts, load_store_groups
+from report_common import MEETING_PERIODS, cleanup_partition_extracts, load_store_groups
 
 
 def parse_args(report_type: str | None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
     if report_type is None:
-        parser.add_argument("--report-type", required=True, choices=("weekly", "monthly"))
+        parser.add_argument("--report-type", required=True, choices=MEETING_PERIODS)
     else:
         parser.set_defaults(report_type=report_type)
     parser.add_argument("--bundle", required=True, type=Path)

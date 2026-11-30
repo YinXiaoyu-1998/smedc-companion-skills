@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any
 
 from build_query_plan import WEEKLY_TREND_WEEKS, monthly_trend_window, weekly_trend_window
+from report_common import MEETING_PERIODS
 from revenue_trend import read_revenue_views
 from identity import organization_name_from_metadata
 
@@ -514,10 +515,10 @@ def build_payload(
     input_dir: Path, company: str | None = None, *, report_type: str = "weekly",
 ) -> dict[str, Any]:
     monthly = report_type == "monthly"
-    grain = "month" if monthly else "week"
-    unit = "月" if monthly else "周"
-    current_label = f"本{unit}"
-    previous_facts_label = "上月" if monthly else "环比周"
+    period = MEETING_PERIODS[report_type]
+    grain, unit = period.grain, period.unit
+    current_label = period.fact_labels["current"]
+    previous_facts_label = period.previous
     summary = json.loads((input_dir / f"{report_type}_meeting_summary.json").read_text(encoding="utf-8"))
     organization_name = organization_name_from_metadata(summary)
     report_company = presentation_company_override(company) or organization_name
@@ -614,6 +615,7 @@ def build_payload(
             "generated": date.today().isoformat(),
             **summary["meta"],
             "revenue_basis": REVENUE_BASIS_NOTE,
+            "report_type": report_type,
             "period_labels": {
                 "unit": unit, "current": current_label, "previous": f"上{unit}", "next": f"下{unit}",
             },

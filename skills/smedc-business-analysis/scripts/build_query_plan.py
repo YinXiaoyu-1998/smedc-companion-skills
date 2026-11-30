@@ -12,14 +12,14 @@ from pathlib import Path
 from typing import Any
 
 from identity import ORGANIZATION_ERROR, organization_name_from_current_user_file
+from report_common import MEETING_PERIODS
 from weekly_dining import METRICS
 from partition_download_plan import BUNDLE_RELEASE_GATE, RELEASE_GATE, make_extract, normalize_store_names, normalize_exact_store_names, split_download_windows
 
 
 ROOT = Path(__file__).resolve().parents[1]
 CONFIG_PATH = ROOT / "config" / "business-analysis.json"
-SUPPORTED_REPORT_TYPES = ("diagnosis", "weekly", "monthly")
-MEETING_REPORT_TYPES = {"weekly", "monthly"}
+SUPPORTED_REPORT_TYPES = ("diagnosis", *MEETING_PERIODS)
 WINDOW_NAMES = ("current", "previous", "yoy")
 NUMERIC_TYPES = {"decimal", "integer", "percent"}
 
@@ -849,7 +849,7 @@ def build_plan(
     def add_business(job_id: str, module: str, window_name: str, group_by: list[str], output_file: str) -> None:
         add_business_window(job_id, module, windows[window_name], group_by, output_file)
 
-    meeting_report = report_type in MEETING_REPORT_TYPES
+    meeting_report = report_type in MEETING_PERIODS
     for window_name in WINDOW_NAMES:
         if meeting_report or window_name == "current":
             add_business(
@@ -1106,7 +1106,7 @@ def main(argv: list[str]) -> int:
         registry_response = load_mcp_json(args.registry_response, "registry response")
         registry, limits = registry_by_dataset(registry_response)
         validate_config_fields(config, registry)
-        dining_module = f"{args.report_type}Dining" if args.report_type in MEETING_REPORT_TYPES else None
+        dining_module = f"{args.report_type}Dining" if args.report_type in MEETING_PERIODS else None
         coverage, coverage_notices = load_coverage(config, registry, args.coverage_dir, args.enterprise_name, dining_module)
         if args.store_names and args.store_name_contains:
             raise PlanError("Choose exact store names or substring scope")

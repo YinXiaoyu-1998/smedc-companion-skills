@@ -19,11 +19,11 @@ from pathlib import Path
 from typing import Any
 
 from identity import organization_name_from_metadata
+from report_common import MEETING_PERIODS
 from weekly_dashboard import CONTENT, PANEL_SOURCE, bind_dashboard, dining_details, voice_draft
 
 SUMMARY_FILES = {"diagnosis": "analysis_summary.json", "weekly": "weekly_meeting_summary.json",
                  "monthly": "monthly_meeting_summary.json"}
-PERIOD_GRAINS = {"weekly": "week", "monthly": "month"}
 MODULES = {"growth": "经营变化与优先问题", "stores": "门店改善与经验复制", "channels": "渠道与折扣质量",
            "dayparts": "餐段与运营核查", "menu": "菜单与档口机会", "synthesis": "跨板块经营判断"}
 CONFIDENCE = {"high": "高", "medium": "中", "low": "低"}
@@ -124,7 +124,7 @@ def prepare(facts_dir: Path, report_type: str, review_data: dict | None = None) 
         "findings": [],
         "management_questions": [],
     }
-    if report_type in PERIOD_GRAINS:
+    if report_type in MEETING_PERIODS:
         advisory["dashboard_headline"] = ""
         if review_data is not None:
             voice = voice_draft(review_data, context)
@@ -353,10 +353,10 @@ def attach(facts_dir: Path, report_type: str, report_path: Path, advisory: dict,
         matches = meta.get("period", "").startswith(f'{current["start"]}—{current["end"]}')
     else:
         matches = (meta.get("target_windows") == context["windows"]
-                   and meta.get("report_grain") == PERIOD_GRAINS[report_type])
+                   and meta.get("report_grain") == MEETING_PERIODS[report_type].grain)
     if not matches:
         raise ValueError("report period does not match advisory context")
-    has_dashboard = report_type in PERIOD_GRAINS
+    has_dashboard = report_type in MEETING_PERIODS
     if has_dashboard and (PANEL_SOURCE not in html or not CONTENT.search(html)):
         raise ValueError("expected generated V4 dashboard; rerender the report")
     has_current = payload.get("availability", {}).get("current", False)

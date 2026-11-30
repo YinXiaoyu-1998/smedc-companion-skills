@@ -13,6 +13,7 @@ from typing import Any
 
 from build_query_plan import MONTHLY_TREND_MONTHS, WEEKLY_TREND_WEEKS
 from generate_business_report_html import public_payload
+from report_common import MEETING_PERIODS
 from weekly_dashboard import PANEL_SOURCE, render_dashboard
 from meeting_report_weekly import HTML_TEMPLATE, build_payload, escaped_report_title, serialized_payload_for_html
 
@@ -100,7 +101,7 @@ def render(
 def parse_args(report_type: str | None, description: str | None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=description)
     if report_type is None:
-        parser.add_argument("--report-type", choices=("weekly", "monthly"), required=True)
+        parser.add_argument("--report-type", choices=MEETING_PERIODS, required=True)
     parser.add_argument("--input-dir", required=True, type=Path)
     parser.add_argument("--report", required=True, type=Path)
     parser.add_argument("--company")

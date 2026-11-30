@@ -11,7 +11,7 @@ from typing import Any
 from identity import organization_name_from_current_user_file, organization_name_from_metadata
 from report_common import (
     COMPARISON_METRICS,
-    MEETING_PERIOD_LABELS,
+    MEETING_PERIODS,
     METRIC_FIELDS,
     channel_rows,
     classify_stores,
@@ -57,8 +57,9 @@ def profile_meeting_data(
     report_organization_name = organization_name or organization_name_from_metadata(bundle)
     output_dir.mkdir(parents=True, exist_ok=True)
 
-    grain = {"weekly": "week", "monthly": "month"}[report_type]
-    period_labels = MEETING_PERIOD_LABELS[report_type]
+    period = MEETING_PERIODS[report_type]
+    grain = period.grain
+    period_labels = period.fact_labels
     current_label = period_labels["current"]
     windows = bundle["report"]["windows"]
     store_name_contains = bundle["report"].get("storeNameContains", [])

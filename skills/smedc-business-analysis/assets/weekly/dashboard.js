@@ -6,7 +6,7 @@
   const V = content.customer_voice;
   const company = D.meta.company;
   const { unit, current: currentLabel, previous: previousLabel, next: nextLabel } = D.meta.period_labels;
-  const periodKey = D.meta.report_grain === 'month' ? 'monthly' : 'weekly';
+  const periodKey = D.meta.report_type;
   const windowDates = D.meta.target_windows;
   const fullDate = (value) => value.replaceAll('-', '.');
   const shortDate = (value) => fullDate(value).slice(5);

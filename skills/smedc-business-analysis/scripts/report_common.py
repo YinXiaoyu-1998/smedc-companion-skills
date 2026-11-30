@@ -10,14 +10,27 @@ import shutil
 from collections import defaultdict
 from decimal import Decimal, InvalidOperation, ROUND_HALF_EVEN
 from pathlib import Path
-from typing import Any, Iterable
+from typing import Any, Iterable, NamedTuple
 
 
 ALL_STORES_LABEL = "全体门店"
 UNMATCHED_STALL = "未匹配"
-MEETING_PERIOD_LABELS = {
-    "weekly": {"current": "本周", "previous": "环比周", "yoy": "同比周"},
-    "monthly": {"current": "本月", "previous": "上月", "yoy": "去年同月"},
+
+
+class MeetingPeriod(NamedTuple):
+    grain: str
+    unit: str
+    previous: str
+    yoy: str
+
+    @property
+    def fact_labels(self) -> dict[str, str]:
+        return {"current": f"本{self.unit}", "previous": self.previous, "yoy": self.yoy}
+
+
+MEETING_PERIODS = {
+    "weekly": MeetingPeriod("week", "周", "环比周", "同比周"),
+    "monthly": MeetingPeriod("month", "月", "上月", "去年同月"),
 }
 
 METRIC_FIELDS = [
@@ -998,7 +1011,7 @@ def stall_and_product_outputs(
     product_fields = ["period_key", "period_label", "门店名称", "产品名称", "原始品项", "record_kind",
                       "quantity_unit", "销售分类", "档口", "quantity", "dish_income", "order_revenue",
                       "units_per_10k", "gross_sales", "units_per_10k_gross_sales", "search_names"]
-    period_labels = MEETING_PERIOD_LABELS[prefix]
+    period_labels = MEETING_PERIODS[prefix].fact_labels
     previous_products = defaultdict(lambda: [Decimal(0), Decimal(0)])
     for row in (comparison_dish_rows or {}).get("previous", []):
         store = store_name(row.get("store_name"))

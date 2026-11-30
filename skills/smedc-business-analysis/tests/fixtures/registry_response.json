@@ -6815,6 +6815,99 @@
             "table": "dish_catalog_entries",
             "column": "updated_at"
           }
+        },
+        {
+          "canonicalName": "enterprise_key",
+          "sourceColumn": "企业标识",
+          "aliases": [],
+          "type": "string",
+          "nullable": false,
+          "sensitivity": "normal",
+          "lifecycle": "active",
+          "volatility": "stable_export",
+          "defaultReturn": false,
+          "operators": [
+            "eq",
+            "contains",
+            "starts_with",
+            "in"
+          ],
+          "capabilities": {
+            "filter": true,
+            "sort": true,
+            "group": true,
+            "aggregate": false
+          },
+          "indexStatus": "planned",
+          "valueLimits": {
+            "maxLength": 128
+          },
+          "storage": {
+            "table": "dish_catalog_entries",
+            "column": "enterprise_key"
+          }
+        },
+        {
+          "canonicalName": "dish_type",
+          "sourceColumn": "菜品类型",
+          "aliases": [],
+          "type": "string",
+          "nullable": true,
+          "sensitivity": "normal",
+          "lifecycle": "active",
+          "volatility": "stable_export",
+          "defaultReturn": false,
+          "operators": [
+            "eq",
+            "contains",
+            "starts_with",
+            "in"
+          ],
+          "capabilities": {
+            "filter": true,
+            "sort": true,
+            "group": true,
+            "aggregate": false
+          },
+          "indexStatus": "planned",
+          "valueLimits": {
+            "maxLength": 128
+          },
+          "storage": {
+            "table": "dish_catalog_entries",
+            "column": "dish_type"
+          }
+        },
+        {
+          "canonicalName": "combo_composition",
+          "sourceColumn": "套餐组成（JSON）",
+          "aliases": [],
+          "type": "string",
+          "nullable": true,
+          "sensitivity": "normal",
+          "lifecycle": "active",
+          "volatility": "stable_export",
+          "defaultReturn": false,
+          "operators": [
+            "eq",
+            "contains",
+            "starts_with",
+            "in"
+          ],
+          "capabilities": {
+            "filter": false,
+            "sort": false,
+            "group": false,
+            "aggregate": false
+          },
+          "indexStatus": "planned",
+          "valueLimits": {
+            "maxLength": 16777216
+          },
+          "storage": {
+            "table": "dish_catalog_entries",
+            "column": "combo_composition"
+          }
         }
       ]
     }
