@@ -406,7 +406,7 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     parser.add_argument("--manifest", required=True, type=Path)
     parser.add_argument("--registry-response", type=Path)
     parser.add_argument("--responses-dir", required=True, type=Path)
-    parser.add_argument("--headcount-exclusions", type=Path, help="Optional reviewed store/date/order identities for this weekly report.")
+    parser.add_argument("--headcount-exclusions", type=Path, help="Optional reviewed store/date/order identities for this meeting report.")
     parser.add_argument("--cleanup-only", action="store_true", help="Delete only launcher-owned extract directories named by saved responses.")
     return parser.parse_args(argv)
 

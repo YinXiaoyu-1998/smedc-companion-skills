@@ -12,7 +12,8 @@ from html import escape
 from pathlib import Path
 from typing import Any
 
-from build_query_plan import WEEKLY_TREND_WEEKS, weekly_trend_window
+from build_query_plan import WEEKLY_TREND_WEEKS, monthly_trend_window, weekly_trend_window
+from report_common import MEETING_PERIODS
 from revenue_trend import read_revenue_views
 from identity import organization_name_from_metadata
 
@@ -83,8 +84,10 @@ def hour_text(value: Any) -> str | None:
     return f"{hour:02d}"
 
 
-def aggregate_hourly_revenue_entities(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    current_rows = [row for row in rows if row.get("period") == "本周"]
+def aggregate_hourly_revenue_entities(
+    rows: list[dict[str, Any]], current_label: str = "本周",
+) -> list[dict[str, Any]]:
+    current_rows = [row for row in rows if row.get("period") == current_label]
     hours = [f"{hour:02d}" for hour in range(24)]
 
     def build_entity(entity_rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -143,9 +146,14 @@ def build_trend_entities(rows: list[dict[str, Any]], max_week_end: date | None) 
     return entities
 
 
-def build_trend_comparison_entities(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+def build_trend_comparison_entities(
+    rows: list[dict[str, Any]], grain: str = "week",
+) -> list[dict[str, Any]]:
     if not rows:
         return []
+
+    label_field = f"{grain}_label"
+    start_field, end_field = f"{grain}_start", f"{grain}_end"
 
     def build_series(entity_rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
         groups: dict[int, dict[str, Any]] = {}
@@ -160,7 +168,7 @@ def build_trend_comparison_entities(rows: list[dict[str, Any]]) -> list[dict[str
                 window_index,
                 {
                     "window_index": window_index,
-                    "week_label": row.get("week_label") or "",
+                    "week_label": row.get(label_field) or "",
                     "current_net_revenue": None,
                     "prior_net_revenue": None,
                     "current_week_range": "",
@@ -169,16 +177,16 @@ def build_trend_comparison_entities(rows: list[dict[str, Any]]) -> list[dict[str
             )
             series_key = str(row.get("series_key") or "")
             revenue = float(row["net_revenue"]) if row.get("net_revenue") is not None else None
-            week_range = f"{row.get('week_start')}-{row.get('week_end')}"
+            date_range = f"{row.get(start_field)}-{row.get(end_field)}"
             if series_key == "current_year":
-                item["week_label"] = row.get("month_label") or row.get("week_label") or ""
+                item["week_label"] = row.get(label_field) or ""
                 if revenue is not None:
                     item["current_net_revenue"] = round((item["current_net_revenue"] or 0) + revenue, 2)
-                item["current_week_range"] = week_range
+                item["current_week_range"] = date_range
             elif series_key == "prior_year":
                 if revenue is not None:
                     item["prior_net_revenue"] = round((item["prior_net_revenue"] or 0) + revenue, 2)
-                item["prior_week_range"] = week_range
+                item["prior_week_range"] = date_range
         return [groups[index] for index in sorted(groups)]
 
     stores = sorted({str(row.get("门店名称") or "") for row in rows if row.get("门店名称")})
@@ -503,26 +511,33 @@ def presentation_company_override(company: str | None) -> str | None:
     return stripped
 
 
-def build_payload(input_dir: Path, company: str | None = None) -> dict[str, Any]:
-    summary = json.loads((input_dir / "weekly_meeting_summary.json").read_text(encoding="utf-8"))
+def build_payload(
+    input_dir: Path, company: str | None = None, *, report_type: str = "weekly",
+) -> dict[str, Any]:
+    monthly = report_type == "monthly"
+    period = MEETING_PERIODS[report_type]
+    grain, unit = period.grain, period.unit
+    current_label = period.fact_labels["current"]
+    previous_facts_label = period.previous
+    summary = json.loads((input_dir / f"{report_type}_meeting_summary.json").read_text(encoding="utf-8"))
     organization_name = organization_name_from_metadata(summary)
     report_company = presentation_company_override(company) or organization_name
-    comparison = read_csv(input_dir / "weekly_store_comparison.csv")
+    comparison = read_csv(input_dir / f"{report_type}_store_comparison.csv")
     segments = read_csv(input_dir / "star_problem_stores.csv")
     drivers = read_csv(input_dir / "store_driver_summary.csv")
-    channels = read_csv(input_dir / "weekly_store_channel_metrics.csv")
-    dayparts = read_csv(input_dir / "weekly_store_daypart_metrics.csv")
-    weekly = read_csv(input_dir / "weekly_store_metrics.csv")
-    trend_comparison_path = input_dir / "weekly_trend_comparison_metrics.csv"
+    channels = read_csv(input_dir / f"{report_type}_store_channel_metrics.csv")
+    dayparts = read_csv(input_dir / f"{report_type}_store_daypart_metrics.csv")
+    store_metrics = read_optional_csv(input_dir / "weekly_store_metrics.csv") if not monthly else []
+    trend_comparison_path = input_dir / f"{report_type}_trend_comparison_metrics.csv"
     trend_comparison = read_csv(trend_comparison_path) if trend_comparison_path.exists() else []
-    daypart_comparison = read_optional_csv(input_dir / "weekly_store_daypart_comparison.csv")
-    daypart_drivers = read_optional_csv(input_dir / "weekly_store_daypart_driver_summary.csv")
-    stall_comparison = read_optional_csv(input_dir / "weekly_store_stall_comparison.csv")
-    stall_drivers = read_optional_csv(input_dir / "weekly_store_stall_driver_summary.csv")
-    dish_drivers = read_optional_csv(input_dir / "weekly_store_stall_dish_drivers.csv")
+    daypart_comparison = read_optional_csv(input_dir / f"{report_type}_store_daypart_comparison.csv")
+    daypart_drivers = read_optional_csv(input_dir / f"{report_type}_store_daypart_driver_summary.csv")
+    stall_comparison = read_optional_csv(input_dir / f"{report_type}_store_stall_comparison.csv")
+    stall_drivers = read_optional_csv(input_dir / f"{report_type}_store_stall_driver_summary.csv")
+    dish_drivers = read_optional_csv(input_dir / f"{report_type}_store_stall_dish_drivers.csv")
     match_summary = metric_lookup(read_optional_csv(input_dir / "dish_catalog_match_summary.csv"))
-    stall_sales_mix = read_optional_csv(input_dir / "weekly_store_stall_sales_mix.csv")
-    product_sales_per_10k = read_optional_csv(input_dir / "weekly_store_product_sales_per_10k.csv")
+    stall_sales_mix = read_optional_csv(input_dir / f"{report_type}_store_stall_sales_mix.csv")
+    product_sales_per_10k = read_optional_csv(input_dir / f"{report_type}_store_product_sales_per_10k.csv")
 
     segment_by_store = {row["门店名称"]: row for row in segments}
     driver_by_store = {
@@ -536,7 +551,7 @@ def build_payload(input_dir: Path, company: str | None = None) -> dict[str, Any]
         daypart_driver = next((item for item in daypart_drivers if item.get("门店名称") == row["门店名称"] and item.get("basis") == "环比"), {})
         stall_driver = next((item for item in stall_drivers if item.get("门店名称") == row["门店名称"] and item.get("basis") == "环比"), {})
         row["segment"] = segment.get("segment", "未分型")
-        row["store_size"] = segment.get("store_size", "未分组")
+        row["store_size"] = segment.get("store_size") or row.get("store_size_bucket") or "未分组"
         row["revenue_threshold"] = segment.get("revenue_threshold")
         row["growth_threshold"] = segment.get("growth_threshold")
         row["segment_reason"] = segment.get("reason", "")
@@ -565,19 +580,28 @@ def build_payload(input_dir: Path, company: str | None = None) -> dict[str, Any]
     revenue_threshold = median([float(row.get("current_net_revenue") or 0) for row in comparison])
     current_window_end = parse_report_date(summary["meta"]["target_windows"]["current"]["end"])
     yoy_window_end = parse_report_date(summary["meta"]["target_windows"]["yoy"]["end"])
-    current_trend_start = weekly_trend_window(current_window_end).start if current_window_end else None
-    yoy_trend_start = weekly_trend_window(yoy_window_end).start if yoy_window_end else None
-    trend_note = "完整周口径；实线=本期，虚线=同期，均为最近一年（52 个完整周）。"
-    def short_date(value: date) -> str:
-        return value.isoformat()
+    trend_entities = build_trend_comparison_entities(trend_comparison, grain)
+    trend = []
+    if monthly:
+        trend_note = "完整自然月口径，最近一年（12 个月）。"
+        if current_window_end:
+            window = monthly_trend_window(current_window_end)
+            trend_note = f"完整自然月口径，本期趋势覆盖 {window.start} 至 {window.end}。"
+    else:
+        trend_note = "完整周口径，最近一年（52 个完整周）。"
+        if current_window_end and yoy_window_end:
+            current_window = weekly_trend_window(current_window_end)
+            yoy_window = weekly_trend_window(yoy_window_end)
+            trend_note = (
+                f"完整周口径；本期 {current_window.start} 至 {current_window_end}，"
+                f"同期 {yoy_window.start} 至 {yoy_window_end}。"
+            )
+        trend = aggregate_trend(store_metrics, current_window_end)
+        if not trend_entities:
+            trend_entities = build_trend_entities(store_metrics, current_window_end)
+    trend_by_grain = read_revenue_views(input_dir / f"{report_type}_revenue_trend_metrics.csv")
 
-    if current_window_end and yoy_window_end and current_trend_start and yoy_trend_start:
-        trend_note = (
-            f"完整周口径；实线=本期（{short_date(current_trend_start)}-{short_date(current_window_end)}），"
-            f"虚线=同期（{short_date(yoy_trend_start)}-{short_date(yoy_window_end)}）。"
-        )
-
-    current_channels = [row for row in channels if row.get("period") == "本周"]
+    current_channels = [row for row in channels if row.get("period") == current_label]
     channel_by_store: dict[str, dict[str, float]] = {}
     for row in current_channels:
         store = str(row.get("门店名称") or "")
@@ -586,11 +610,15 @@ def build_payload(input_dir: Path, company: str | None = None) -> dict[str, Any]
 
     return {
         "meta": {
-            "title": f"{report_company}周经营会报",
+            "title": f"{report_company}{unit}经营会报",
             "company": report_company,
             "generated": date.today().isoformat(),
             **summary["meta"],
             "revenue_basis": REVENUE_BASIS_NOTE,
+            "report_type": report_type,
+            "period_labels": {
+                "unit": unit, "current": current_label, "previous": f"上{unit}", "next": f"下{unit}",
+            },
         },
         "kpis": {
             "current_revenue": current_revenue,
@@ -608,7 +636,7 @@ def build_payload(input_dir: Path, company: str | None = None) -> dict[str, Any]
         },
         "availability": {
             "current": any(row.get("current_rows") for row in comparison),
-            "trend": bool(trend_comparison or weekly),
+            "trend": bool(trend_comparison or trend or trend_by_grain),
             "channels": bool(current_channels),
             "dayparts": bool(dayparts),
         },
@@ -618,22 +646,22 @@ def build_payload(input_dir: Path, company: str | None = None) -> dict[str, Any]
             "items": [
                 {
                     "name": "明星门店",
-                    "logic": "本周业务收入 >= 门店中位数，且环比增长率 >= 0%",
+                    "logic": f"{current_label}业务收入 >= 门店中位数，且环比增长率 >= 0%",
                     "use": "优先沉淀打法，复盘可复制动作。",
                 },
                 {
                     "name": "高基盘承压",
-                    "logic": "本周业务收入 >= 门店中位数，但环比增长率 < 0%",
+                    "logic": f"{current_label}业务收入 >= 门店中位数，但环比增长率 < 0%",
                     "use": "收入体量仍大，但要复盘短期下滑原因。",
                 },
                 {
                     "name": "成长观察",
-                    "logic": "本周业务收入 < 门店中位数，但环比增长率 >= 0%",
+                    "logic": f"{current_label}业务收入 < 门店中位数，但环比增长率 >= 0%",
                     "use": "关注增长是否可持续，寻找放大空间。",
                 },
                 {
                     "name": "问题门店",
-                    "logic": "本周业务收入 < 门店中位数，且环比增长率 < 0%",
+                    "logic": f"{current_label}业务收入 < 门店中位数，且环比增长率 < 0%",
                     "use": "优先排查客流、开台、客单和折扣拖累。",
                 },
             ],
@@ -657,11 +685,11 @@ def build_payload(input_dir: Path, company: str | None = None) -> dict[str, Any]
             metric_field="units_per_10k_gross_sales",
             denominator_label="营业额",
         ),
-        "dayparts": aggregate_dayparts([row for row in dayparts if row.get("period") in {"本周", "环比周"}]),
-        "hourly_revenue_entities": aggregate_hourly_revenue_entities(dayparts),
-        "trend": aggregate_trend(weekly, current_window_end),
-        "trend_entities": build_trend_comparison_entities(trend_comparison) or build_trend_entities(weekly, current_window_end),
-        "trend_by_grain": read_revenue_views(input_dir / "weekly_revenue_trend_metrics.csv"),
+        "dayparts": aggregate_dayparts([row for row in dayparts if row.get("period") in {current_label, previous_facts_label}]),
+        "hourly_revenue_entities": aggregate_hourly_revenue_entities(dayparts, current_label),
+        "trend": trend,
+        "trend_entities": trend_entities,
+        "trend_by_grain": trend_by_grain,
         "trend_note": trend_note,
         "daypart_attribution": {
             "enabled": bool(summary["meta"].get("daypart_attribution", {}).get("enabled", True)) and bool(daypart_drivers),
@@ -968,7 +996,7 @@ HTML_TEMPLATE = r'''<!doctype html>
       </div>
       <div class="grid-2">
         <div class="panel">
-          <div class="panel-head"><h3>本周门店业务收入排名</h3><span class="label">按全体门店看</span></div>
+          <div class="panel-head"><h3>__CURRENT_PERIOD__门店业务收入排名</h3><span class="label">按全体门店看</span></div>
           <div class="chart" id="revenueBar"></div>
         </div>
         <div class="panel">
@@ -982,8 +1010,8 @@ HTML_TEMPLATE = r'''<!doctype html>
       </div>
       <div class="panel full-row">
         <div class="panel-head">
-          <div class="panel-title-row"><h3 id="trendTitle">最近一年收入趋势（52 周）</h3><div class="trend-selectors"><select id="trendStoreSelect" class="mini-select" aria-label="选择门店趋势"></select><select id="trendGrainSelect" class="mini-select" aria-label="选择趋势时间单位"></select></div></div>
-          <span class="label" id="trendMetricLabel">完整周，整体业务收入（万元）；实线=本年，虚线=同期</span>
+          <div class="panel-title-row"><h3 id="trendTitle">__TREND_TITLE__</h3><div class="trend-selectors"><select id="trendStoreSelect" class="mini-select" aria-label="选择门店趋势"></select><select id="trendGrainSelect" class="mini-select" aria-label="选择趋势时间单位"></select></div></div>
+          <span class="label" id="trendMetricLabel">__TREND_BASIS__ · 整体业务收入（万元）；柱状＝本期，点线＝同期</span>
         </div>
         <div id="trendReadout" class="trend-readout" role="status" aria-live="off"></div>
         <div class="chart" id="trend"></div>
@@ -1000,7 +1028,7 @@ HTML_TEMPLATE = r'''<!doctype html>
 
     <section class="section" id="stores">
       <div class="section-head">
-        <div><div class="kicker">03 Store Detail</div><h2>门店明细：本周值、同比、环比和主要提示</h2></div>
+        <div><div class="kicker">03 Store Detail</div><h2>门店明细：__CURRENT_PERIOD__值、同比、环比和主要提示</h2></div>
         <p class="note">点击表头可排序。问题门店优先看“主要负向因素”。</p>
       </div>
       <div class="table-wrap">
@@ -1033,7 +1061,7 @@ HTML_TEMPLATE = r'''<!doctype html>
       </div>
       <div class="grid-2">
         <div class="panel">
-          <div class="panel-head"><h3>本周堂食 / 外卖结构</h3><span class="label">按门店堆叠</span></div>
+          <div class="panel-head"><h3>__CURRENT_PERIOD__堂食 / 外卖结构</h3><span class="label">按门店堆叠</span></div>
           <div class="chart" id="mixBar"></div>
           <div class="legend"><span><i class="swatch" style="background:#006d77"></i>堂食</span><span><i class="swatch" style="background:#2f5b9f"></i>外卖</span><span><i class="swatch" style="background:#b85c00"></i>其他</span></div>
         </div>
@@ -1054,7 +1082,7 @@ HTML_TEMPLATE = r'''<!doctype html>
         <div class="panel">
           <div class="panel-head">
             <div class="panel-title-row"><h3>Top 10 档口占比</h3><select id="stallMixStoreSelect" class="mini-select" aria-label="选择门店档口占比"></select></div>
-            <span class="label" id="stallMixTotalLabel">本周店内营业收入</span>
+            <span class="label" id="stallMixTotalLabel">__CURRENT_PERIOD__店内营业收入</span>
           </div>
           <div class="chart" id="stallMixPie"></div>
         </div>
@@ -1131,8 +1159,8 @@ HTML_TEMPLATE = r'''<!doctype html>
       </div>
       <div class="panel">
         <div class="panel-head">
-          <div class="panel-title-row"><h3>本周 24 小时收入分布</h3><select id="hourlyStoreSelect" class="mini-select" aria-label="选择门店时段收入"></select></div>
-          <span class="label" id="hourlyRevenueLabel">本周，整体业务收入（万元）</span>
+          <div class="panel-title-row"><h3>__CURRENT_PERIOD__ 24 小时收入分布</h3><select id="hourlyStoreSelect" class="mini-select" aria-label="选择门店时段收入"></select></div>
+          <span class="label" id="hourlyRevenueLabel">__CURRENT_PERIOD__，整体业务收入（万元）</span>
         </div>
         <div id="hourlyRevenueBar" class="chart"></div>
       </div>
@@ -2267,7 +2295,7 @@ HTML_TEMPLATE = r'''<!doctype html>
         return;
       }
       const isAllStores = entity.key === '__all__';
-      document.getElementById('hourlyRevenueLabel').textContent = `本周，${isAllStores ? '整体' : cleanName(entity.label)}业务收入（万元）`;
+      document.getElementById('hourlyRevenueLabel').textContent = `${data.meta.period_labels.current}，${isAllStores ? '整体' : cleanName(entity.label)}业务收入（万元）`;
       const w = 1120, h = 350, left = 74, right = 34, top = 34, bottom = 62;
       const max = Math.max(...rows.map(r => Number(r.net_revenue || 0)), 1);
       const yMax = Math.ceil(max / 10000) * 10000 || 1;
@@ -2369,9 +2397,9 @@ HTML_TEMPLATE = r'''<!doctype html>
 
 
 def generate(input_dir: Path, output: Path, company: str | None = None) -> None:
-    from generate_weekly_report_html import render
+    from generate_meeting_report_html import render
 
-    render(input_dir, output, company)
+    render(input_dir, output, company, report_type="weekly")
     print(output)
 
 

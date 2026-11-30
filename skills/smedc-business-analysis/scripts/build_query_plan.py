@@ -12,13 +12,14 @@ from pathlib import Path
 from typing import Any
 
 from identity import ORGANIZATION_ERROR, organization_name_from_current_user_file
+from report_common import MEETING_PERIODS
 from weekly_dining import METRICS
 from partition_download_plan import BUNDLE_RELEASE_GATE, RELEASE_GATE, make_extract, normalize_store_names, normalize_exact_store_names, split_download_windows
 
 
 ROOT = Path(__file__).resolve().parents[1]
 CONFIG_PATH = ROOT / "config" / "business-analysis.json"
-SUPPORTED_REPORT_TYPES = ("diagnosis", "weekly", "monthly")
+SUPPORTED_REPORT_TYPES = ("diagnosis", *MEETING_PERIODS)
 WINDOW_NAMES = ("current", "previous", "yoy")
 NUMERIC_TYPES = {"decimal", "integer", "percent"}
 
@@ -255,29 +256,30 @@ def load_coverage(
     registry: dict[str, dict[str, Any]],
     coverage_dir: Path,
     enterprise_name: str,
-    include_weekly_orders: bool = False,
+    dining_module: str | None = None,
 ) -> tuple[dict[str, dict[str, Any]], list[dict[str, str]]]:
     coverage: dict[str, dict[str, Any]] = {}
     notices: list[dict[str, str]] = []
     datasets = dict(config["datasets"])
-    if include_weekly_orders and registry.get("in_store_orders", {}).get("accessMode") == "partition_extract":
+    if dining_module and registry.get("in_store_orders", {}).get("accessMode") == "partition_extract":
         datasets["in_store_orders"] = {"metadataPolicy": "window"}
     for dataset_name, dataset_config in datasets.items():
         path = coverage_path(coverage_dir, dataset_name)
+        unavailable = {
+            "dataset": dataset_name,
+            "metadataPolicy": dataset_config["metadataPolicy"],
+            "sources": [],
+            "readable": False,
+        }
         if not path.exists():
-            coverage[dataset_name] = {
-                "dataset": dataset_name,
-                "metadataPolicy": dataset_config["metadataPolicy"],
-                "sources": [],
-                "readable": False,
-            }
+            coverage[dataset_name] = unavailable
             continue
-        # An explicit denied optional capability still produces a partial weekly report.
-        if dataset_name == "in_store_orders":
+        # Denied optional in-store order coverage still permits a partial report.
+        if dining_module and dataset_name == "in_store_orders":
             raw = load_json(path, "coverage response")
             if isinstance(raw, dict) and raw.get("isError") is True:
-                coverage[dataset_name] = {"sources": [], "readable": False}
-                notices.append(make_notice("ORDER_COVERAGE_READ_ERROR", dataset_name, "current", "weeklyDining"))
+                coverage[dataset_name] = unavailable
+                notices.append(make_notice("ORDER_COVERAGE_READ_ERROR", dataset_name, "current", dining_module))
                 continue
         envelope = load_mcp_json(path, "coverage response")
         if envelope.get("dataset") != dataset_name:
@@ -847,8 +849,9 @@ def build_plan(
     def add_business(job_id: str, module: str, window_name: str, group_by: list[str], output_file: str) -> None:
         add_business_window(job_id, module, windows[window_name], group_by, output_file)
 
+    meeting_report = report_type in MEETING_PERIODS
     for window_name in WINDOW_NAMES:
-        if report_type in {"weekly", "monthly"} or window_name == "current":
+        if meeting_report or window_name == "current":
             add_business(
                 f"business_{window_name}_store_totals",
                 "coreBusiness",
@@ -857,20 +860,21 @@ def build_plan(
                 f"business_{window_name}_store_totals",
             )
 
-    if report_type == "weekly":
+    if meeting_report:
+        dining_module = f"{report_type}Dining"
         for metric, (dataset_name, metric_fields) in METRICS.items():
             dataset = registry.get(dataset_name, {})
             if (dataset.get("accessMode") != "partition_extract"
                     or not metric_fields <= dataset["_fields"].keys() or dataset_name not in coverage):
                 continue
             job = aggregate_job(
-                job_id=metric, module="weeklyDining", dataset_name=dataset_name, registry=registry,
+                job_id=metric, module=dining_module, dataset_name=dataset_name, registry=registry,
                 window=windows["current"], date_field="business_date", group_by=["store_name", "business_date"],
                 aggregates=[], output_file=metric, limits=limits,
             )
             add_if_covered(
                 jobs, notices, coverage, job={**job, "localMetric": metric},
-                datasets=[dataset_name], window=windows["current"], module="weeklyDining",
+                datasets=[dataset_name], window=windows["current"], module=dining_module,
             )
 
     if report_type == "diagnosis":
@@ -933,7 +937,7 @@ def build_plan(
             else DateWindow(
                 "prior_year_trend",
                 same_date_previous_year(trend_window.start),
-                same_date_previous_year(trend_window.end),
+                month_end(trend_window.end.year - 1, trend_window.end.month),
             )
         )
         prior_trend_id = (
@@ -983,25 +987,24 @@ def build_plan(
                 [business_store, meal_period, time_slot],
                 f"business_{window_name}_daypart_mix",
             )
-        if report_type == "weekly":
-            dish_groups = [
-                require_field(config, registry, f"dishes.{name}", "group").canonical
-                for name in ("store", "productName", "matchedProductName", "orderCategory")
-            ]
-            dish_date = require_field(config, registry, "dishes.date", "filter").canonical
-            dish_aggregates = [
-                {"op": "sum", "field": require_field(config, registry, f"dishes.{field}", "aggregate").canonical,
-                 "as": alias}
-                for field, alias in (("quantity", "dish_quantity"), ("revenue", "dish_revenue"))
-            ]
-            for window_name in ("current", "previous"):
-                window = windows[window_name]
-                job_id = f"dishes_{window_name}_product_totals"
-                add_if_covered(jobs, notices, coverage, job=aggregate_job(
-                    job_id=job_id, module="productSalesPer10k", dataset_name="dishes", registry=registry,
-                    window=window, date_field=dish_date, group_by=dish_groups, aggregates=dish_aggregates,
-                    output_file=job_id, limits=limits,
-                ), datasets=["dishes"], window=window, module="productSalesPer10k", notice_partial=True)
+        dish_groups = [
+            require_field(config, registry, f"dishes.{name}", "group").canonical
+            for name in ("store", "productName", "matchedProductName", "orderCategory")
+        ]
+        dish_date = require_field(config, registry, "dishes.date", "filter").canonical
+        dish_aggregates = [
+            {"op": "sum", "field": require_field(config, registry, f"dishes.{field}", "aggregate").canonical,
+             "as": alias}
+            for field, alias in (("quantity", "dish_quantity"), ("revenue", "dish_revenue"))
+        ]
+        for window_name in ("current", "previous"):
+            window = windows[window_name]
+            job_id = f"dishes_{window_name}_product_totals"
+            add_if_covered(jobs, notices, coverage, job=aggregate_job(
+                job_id=job_id, module="productSalesPer10k", dataset_name="dishes", registry=registry,
+                window=window, date_field=dish_date, group_by=dish_groups, aggregates=dish_aggregates,
+                output_file=job_id, limits=limits,
+            ), datasets=["dishes"], window=window, module="productSalesPer10k", notice_partial=True)
         # Catalog coverage and rows span all enterprises visible to the account.
         # They cannot be attached to the report's selected enterprise.
         notices.append(make_notice(
@@ -1038,7 +1041,7 @@ def build_plan(
                 **({"storeNameContains": names} if names else {}),
             }, "releaseGate": RELEASE_GATE}
             for dataset in ("business", "dishes", *(
-                ("in_store_orders",) if report_type == "weekly"
+                ("in_store_orders",) if meeting_report
                 and registry.get("in_store_orders", {}).get("accessMode") == "partition_extract" else ()
             ))
             for names in ([store_names[index:index+20] for index in range(0,len(store_names),20)] if store_names else [store_name_contains])
@@ -1103,7 +1106,8 @@ def main(argv: list[str]) -> int:
         registry_response = load_mcp_json(args.registry_response, "registry response")
         registry, limits = registry_by_dataset(registry_response)
         validate_config_fields(config, registry)
-        coverage, coverage_notices = load_coverage(config, registry, args.coverage_dir, args.enterprise_name, args.report_type == "weekly")
+        dining_module = f"{args.report_type}Dining" if args.report_type in MEETING_PERIODS else None
+        coverage, coverage_notices = load_coverage(config, registry, args.coverage_dir, args.enterprise_name, dining_module)
         if args.store_names and args.store_name_contains:
             raise PlanError("Choose exact store names or substring scope")
         store_name_contains = normalize_store_names(args.store_name_contains)

@@ -1,4 +1,4 @@
-"""Calculate weekly dine-in headcount and estimated table turnover from store-day extracts."""
+"""Calculate dine-in headcount and estimated table turnover from store-day extracts."""
 
 from collections import defaultdict
 from dataclasses import dataclass, field
@@ -117,7 +117,7 @@ class DiningAccumulator:
 
 
 def dining_facts(traffic, turnover, stores, window):
-    """Build daily and weekly store/enterprise facts with coverage and weighted rates."""
+    """Build daily and full-period store/enterprise facts with coverage and weighted rates."""
     if not (traffic or turnover):
         return [], []
     start, end = (date.fromisoformat(window[k]) for k in ("start", "end"))
@@ -145,6 +145,6 @@ def dining_facts(traffic, turnover, stores, window):
     scopes = [("all", "全体门店", stores)] + [("store", store, [store]) for store in stores]
     daily = [summarize(scope, label, day, [(store, day) for store in names])
              for scope, label, names in scopes for day in days]
-    weekly = [summarize(scope, label, None, [(store, day) for store in names for day in days])
+    totals = [summarize(scope, label, None, [(store, day) for store in names for day in days])
               for scope, label, names in scopes]
-    return daily, weekly
+    return daily, totals

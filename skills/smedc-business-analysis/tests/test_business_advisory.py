@@ -8,6 +8,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from datetime import date, timedelta
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -38,7 +39,7 @@ class BusinessAdvisoryTests(unittest.TestCase):
     def draft(self, mode="weekly"):
         directory = self.root / mode
         draft = prepare(directory / "facts", mode)
-        if mode == "weekly":
+        if mode != "diagnosis":
             draft["dashboard_headline"] = "先验证收入变化是否由同组门店推动。"
         filename = "store_summary.csv" if mode == "diagnosis" else f"{mode}_store_comparison.csv"
         with (directory / "facts" / filename).open(encoding="utf-8-sig") as source:
@@ -89,6 +90,8 @@ class BusinessAdvisoryTests(unittest.TestCase):
                 draft = prepare(self.root / mode / "facts", mode)
                 self.assertEqual(draft["schema_version"], 2)
                 coverage = draft["context"]["store_coverage"]
+                self.assertEqual("dashboard_headline" in draft, mode != "diagnosis")
+                self.assertNotIn("customer_voice", draft)
                 self.assertEqual(len(coverage), 2)
                 self.assertEqual({x["store_name"] for x in draft["store_reviews"]}, {x["store_name"] for x in coverage})
                 self.assertTrue(all(set(x["sections"]) == {"meal_periods", "dishes", "stalls"} for x in coverage))
@@ -101,6 +104,7 @@ class BusinessAdvisoryTests(unittest.TestCase):
                 facts, report, draft = self.draft(mode)
                 original = report.read_text(encoding="utf-8")
                 result = attach(facts, mode, report, draft)
+                attach(facts, mode, report, draft, verify=True)
                 html = report.read_text(encoding="utf-8")
                 self.assertEqual(result["findings"], 1)
                 self.assertIn("先核实门店差异再选择试点", html)
@@ -207,15 +211,17 @@ class BusinessAdvisoryTests(unittest.TestCase):
                 attach(facts, mode, report, draft)
                 self.assertIn(draft["findings"][0]["caveat"], report.read_text(encoding="utf-8"))
 
-    def test_weekly_renderer_embeds_accepted_dashboard_structure(self):
-        report = (self.root / "weekly" / "base.html").read_text()
-        structure = json.loads(report.split('<script id="report-structure" type="application/json">')[1].split("</script>")[0])
-        self.assertEqual(structure["dashboard"]["desktopColumns"], 16)
-        self.assertEqual([(panel["id"], panel["span"]) for panel in structure["dashboard"]["panels"]], [
-            ("trend", 6), ("ranking", 5), ("growth", 5), ("quadrants", 6), ("platforms", 5), ("hourly", 5)
-        ])
-        self.assertIn("px-sidebar-toggle", report)
-        self.assertIn("px-voice-lanes", report)
+    def test_period_reports_embed_accepted_dashboard_structure(self):
+        for mode in ("weekly", "monthly"):
+            with self.subTest(mode=mode):
+                report = (self.root / mode / "base.html").read_text()
+                structure = json.loads(report.split('<script id="report-structure" type="application/json">')[1].split("</script>")[0])
+                self.assertEqual(structure["dashboard"]["desktopColumns"], 16)
+                self.assertEqual([(panel["id"], panel["span"]) for panel in structure["dashboard"]["panels"]], [
+                    ("trend", 6), ("ranking", 5), ("growth", 5), ("quadrants", 6), ("platforms", 5), ("hourly", 5)
+                ])
+                self.assertIn("px-sidebar-toggle", report)
+                self.assertIn("px-voice-lanes", report)
 
     def test_supplemental_order_rows_cannot_cross_store_or_period_scope(self):
         report = (self.root / "weekly" / "base.html").read_text()
@@ -231,52 +237,84 @@ class BusinessAdvisoryTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "unexpected or duplicate"):
                 supplemental_details({"context": context, "orders": [{**row, **change}]}, payload, names)
 
-    def test_weekly_voice_is_verified_and_keeps_only_approved_excerpts(self):
-        facts, report, draft = self.draft()
+    def review_sample(self, report, draft):
         context = draft["context"]
         current = context["windows"]["current"]
         names = [entry["store_name"] for entry in context["store_coverage"]]
         page = report.with_suffix(".reviews.json")
-        request = {"enterpriseName": "示例餐饮", "storeNames": names,
+        request = {"enterpriseName": context["organization_name"], "storeNames": names,
                    "reviewedAtFrom": current["start"] + " 00:00:00",
                    "reviewedAtTo": current["end"] + " 23:59:59"}
         row = {"id": "internal-review-id", "enterpriseName": request["enterpriseName"],
-               "storeName": names[0], "reviewedAt": current["start"] + "T11:00:00+08:00",
+               "storeName": names[0], "reviewedAt": current["end"] + "T23:59:59+08:00",
                "source": "美团", "content": "午餐排队较久。这里还有未引用的正文。"}
         response = {"rows": [row], "page": {"nextCursor": None}}
+        return page, request, response
+
+    def test_period_voice_is_verified_and_keeps_only_approved_excerpts(self):
+        for mode in ("weekly", "monthly"):
+            with self.subTest(mode=mode):
+                facts, report, draft = self.draft(mode)
+                page, request, response = self.review_sample(report, draft)
+                page.write_text(json.dumps({"request": request, "response": response}, ensure_ascii=False))
+                reviews = review_facts(report, [page])
+                voice = prepare(facts, mode, reviews)["customer_voice"]
+                voice["overview"] = "先核对等待较久的环节。"
+                voice["stores"][0].update(headline="午餐先查等待", themes=[{
+                    "title": "午餐等待", "tone": "check", "cloud_label": "午餐等待",
+                    "observation": "有顾客提到午餐排队。", "judgment": "需要用现场记录定位卡点。",
+                    "action": "记录接下来一周的午餐候位和出餐时间。",
+                    "evidence": [{"review_id": "R1", "excerpt": "午餐排队较久。"}],
+                }])
+                draft["customer_voice"] = voice
+                attach(facts, mode, report, draft, reviews)
+                attach(facts, mode, report, draft, reviews, verify=True)
+                dashboard = CONTENT.search(report.read_text()).group()
+                self.assertIn("午餐排队较久", dashboard)
+                self.assertNotIn("这里还有未引用的正文", dashboard)
+                self.assertNotIn("internal-review-id", dashboard)
+                with self.assertRaisesRegex(ValueError, "readable review text"):
+                    attach(facts, mode, report, draft, verify=True)
+                draft["customer_voice"]["stores"][0]["themes"][0]["evidence"][0]["excerpt"] = "晚上服务很差。"
+                with self.assertRaisesRegex(ValueError, "verbatim"):
+                    attach(facts, mode, report, draft, reviews)
+                response["page"]["nextCursor"] = "more"
+                page.write_text(json.dumps({"request": request, "response": response}, ensure_ascii=False))
+                with self.assertRaisesRegex(ValueError, "incomplete"):
+                    review_facts(report, [page])
+
+    def test_monthly_voice_rejects_wrong_window_at_collection_prepare_and_attach(self):
+        facts, report, draft = self.draft("monthly")
+        page, request, response = self.review_sample(report, draft)
         page.write_text(json.dumps({"request": request, "response": response}, ensure_ascii=False))
         reviews = review_facts(report, [page])
-        voice = prepare(facts, "weekly", reviews)["customer_voice"]
-        voice["overview"] = "先核对等待较久的环节。"
-        voice["stores"][0].update(headline="午餐先查等待", themes=[{
-            "title": "午餐等待", "tone": "check", "cloud_label": "午餐等待",
-            "observation": "有顾客提到午餐排队。", "judgment": "需要用现场记录定位卡点。",
-            "action": "记录一周午餐候位和出餐时间。",
-            "evidence": [{"review_id": "R1", "excerpt": "午餐排队较久。"}],
-        }])
-        draft["customer_voice"] = voice
-        attach(facts, "weekly", report, draft, reviews)
-        attach(facts, "weekly", report, draft, reviews, verify=True)
-        dashboard = CONTENT.search(report.read_text()).group()
-        self.assertIn("午餐排队较久", dashboard)
-        self.assertNotIn("这里还有未引用的正文", dashboard)
-        self.assertNotIn("internal-review-id", dashboard)
-        with self.assertRaisesRegex(ValueError, "readable review text"):
-            attach(facts, "weekly", report, draft, verify=True)
-        draft["customer_voice"]["stores"][0]["themes"][0]["evidence"][0]["excerpt"] = "晚上服务很差。"
-        with self.assertRaisesRegex(ValueError, "verbatim"):
-            attach(facts, "weekly", report, draft, reviews)
-        response["page"]["nextCursor"] = "more"
+        next_day = date.fromisoformat(reviews["context"][1]["end"]) + timedelta(days=1)
+        wrong_date = copy.deepcopy(reviews)
+        wrong_date["groups"][0]["date"] = next_day.isoformat()
+        wrong_window = {**reviews, "context": [reviews["context"][0], draft["context"]["windows"]["previous"], reviews["context"][2]]}
+        for invalid in (wrong_date, wrong_window, {**wrong_window, "groups": []}):
+            with self.subTest(review_data=invalid):
+                with self.assertRaises(ValueError):
+                    prepare(facts, "monthly", invalid)
+                with self.assertRaises(ValueError):
+                    attach(facts, "monthly", report, draft, invalid)
+        response["rows"][0]["reviewedAt"] = next_day.isoformat() + "T00:00:00+08:00"
         page.write_text(json.dumps({"request": request, "response": response}, ensure_ascii=False))
-        with self.assertRaisesRegex(ValueError, "incomplete"):
+        with self.assertRaisesRegex(ValueError, "scope"):
             review_facts(report, [page])
 
-    def test_weekly_verify_rejects_tampered_dashboard_commentary(self):
-        facts, report, draft = self.draft()
-        attach(facts, "weekly", report, draft)
-        report.write_text(report.read_text().replace(draft["dashboard_headline"], "改写后的首页结论。"))
-        with self.assertRaisesRegex(ValueError, "does not match"):
-            attach(facts, "weekly", report, draft, verify=True)
+    def test_period_verify_rejects_tampered_dashboard_commentary(self):
+        for mode in ("weekly", "monthly"):
+            with self.subTest(mode=mode):
+                facts, report, draft = self.draft(mode)
+                attach(facts, mode, report, draft)
+                html = report.read_text()
+                report.write_text(html.replace(draft["dashboard_headline"], "改写后的首页结论。"))
+                with self.assertRaisesRegex(ValueError, "does not match"):
+                    attach(facts, mode, report, draft, verify=True)
+                report.write_text(CONTENT.sub("", html))
+                with self.assertRaisesRegex(ValueError, "expected generated V4 dashboard"):
+                    attach(facts, mode, report, draft, verify=True)
 
     def test_changed_scope_or_stale_facts_are_rejected(self):
         facts, report, draft = self.draft()

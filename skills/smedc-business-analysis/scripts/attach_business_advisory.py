@@ -19,7 +19,8 @@ from pathlib import Path
 from typing import Any
 
 from identity import organization_name_from_metadata
-from weekly_dashboard import PANEL_SOURCE, bind_dashboard, dining_details, voice_draft
+from report_common import MEETING_PERIODS
+from weekly_dashboard import CONTENT, PANEL_SOURCE, bind_dashboard, dining_details, voice_draft
 
 SUMMARY_FILES = {"diagnosis": "analysis_summary.json", "weekly": "weekly_meeting_summary.json",
                  "monthly": "monthly_meeting_summary.json"}
@@ -38,12 +39,11 @@ def read_table(path: Path) -> list[dict[str, str]]:
 def section_sources(report_type: str) -> dict[str, tuple[str, ...]]:
     if report_type == "diagnosis":
         return {"meal_periods": ("store_meal_period_summary.csv",), "dishes": (), "stalls": ()}
-    dish_sources = (f"{report_type}_store_product_sales_per_10k.csv", f"{report_type}_store_stall_dish_drivers.csv")
-    if report_type == "weekly":
-        dish_sources += ("weekly_store_product_previous.csv",)
     return {
         "meal_periods": (f"{report_type}_store_meal_period_comparison.csv",),
-        "dishes": dish_sources,
+        "dishes": (f"{report_type}_store_product_sales_per_10k.csv",
+                   f"{report_type}_store_stall_dish_drivers.csv",
+                   f"{report_type}_store_product_previous.csv"),
         "stalls": (f"{report_type}_store_stall_comparison.csv", f"{report_type}_store_stall_metrics.csv"),
     }
 
@@ -104,20 +104,33 @@ def prepare(facts_dir: Path, report_type: str, review_data: dict | None = None) 
     source = summary["source"] if report_type == "diagnosis" else meta
     windows = source["windows"] if report_type == "diagnosis" else meta["target_windows"]
     coverage = store_coverage(sources, report_type)
-    return {"schema_version": 2, "context": {
+    context = {
         "organization_name": organization_name_from_metadata(summary), "report_type": report_type,
         "windows": windows, "store_name_contains": source.get("store_name_contains", []),
         "facts_digest": digest,
         "store_coverage": coverage,
-    }, **({"dashboard_headline": ""} if report_type == "weekly" else {}),
-        **({"customer_voice": voice_draft(review_data)} if report_type == "weekly" and review_data and review_data["groups"] else {}),
+    }
+    advisory = {
+        "schema_version": 2,
+        "context": context,
         "store_reviews": [
-        {"store_name": item["store_name"], **{
-            section: {"status": "supported" if available else "unavailable", "observation": "" if available else "本期未覆盖该项数据。",
-                      "judgment": "", "next_step": "", "evidence": []}
-            for section, available in item["sections"].items()}}
-        for item in coverage
-    ], "findings": [], "management_questions": []}
+            {"store_name": item["store_name"], **{
+                section: {"status": "supported" if available else "unavailable",
+                          "observation": "" if available else "本期未覆盖该项数据。",
+                          "judgment": "", "next_step": "", "evidence": []}
+                for section, available in item["sections"].items()}}
+            for item in coverage
+        ],
+        "findings": [],
+        "management_questions": [],
+    }
+    if report_type in MEETING_PERIODS:
+        advisory["dashboard_headline"] = ""
+        if review_data is not None:
+            voice = voice_draft(review_data, context)
+            if voice["stores"]:
+                advisory["customer_voice"] = voice
+    return advisory
 
 
 def text_field(value: Any, name: str) -> str:
@@ -339,10 +352,13 @@ def attach(facts_dir: Path, report_type: str, report_path: Path, advisory: dict,
         current = context["windows"]["current"]
         matches = meta.get("period", "").startswith(f'{current["start"]}—{current["end"]}')
     else:
-        matches = meta.get("target_windows") == context["windows"] and meta.get("report_grain") == (
-            "week" if report_type == "weekly" else "month")
+        matches = (meta.get("target_windows") == context["windows"]
+                   and meta.get("report_grain") == MEETING_PERIODS[report_type].grain)
     if not matches:
         raise ValueError("report period does not match advisory context")
+    has_dashboard = report_type in MEETING_PERIODS
+    if has_dashboard and (PANEL_SOURCE not in html or not CONTENT.search(html)):
+        raise ValueError("expected generated V4 dashboard; rerender the report")
     has_current = payload.get("availability", {}).get("current", False)
     if not has_current and (advisory["findings"] or advisory.get("store_reviews") or advisory.get("management_questions")):
         raise ValueError("cannot attach advice without current-period evidence")
@@ -351,7 +367,7 @@ def attach(facts_dir: Path, report_type: str, report_path: Path, advisory: dict,
     if advisory["findings"] or advisory.get("store_reviews"):
         marker = MARKERS[0]
         block = f'<!-- {marker}_START -->{render_feedback(advisory)}<!-- {marker}_END -->'
-        if report_type == "weekly" and PANEL_SOURCE in html:
+        if has_dashboard:
             position = html.index(PANEL_SOURCE) + len(PANEL_SOURCE)
         else:
             position = html.index('</section>', html.index('<main')) + len('</section>')
@@ -377,11 +393,11 @@ def attach(facts_dir: Path, report_type: str, report_path: Path, advisory: dict,
                  '#business-advisory details{break-inside:avoid;}'
                  '#business-advisory details>*{display:block!important;}}')
         html = html.replace('</head>', f'<!-- {marker}_START --><style>{style}</style><!-- {marker}_END --></head>', 1)
-    if report_type == "weekly":
+    if has_dashboard:
         names = {item["store_name"] for item in context["store_coverage"]}
         html = bind_dashboard(html, advisory, review_data, has_current,
-                              dining_details(facts_dir, names, set(sources)))
-    if verify and (html != original or (report_type == "weekly" and 'id="weekly-dashboard-content"' not in html)):
+                              dining_details(facts_dir, names, set(sources), report_type=report_type))
+    if verify and html != original:
         raise ValueError("final report does not match verified facts and advisory; regenerate and attach")
     if html != original:
         with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=report_path.parent, delete=False) as stream:
@@ -407,7 +423,7 @@ def main() -> int:
         sub = commands.add_parser(command)
         sub.add_argument("--facts-dir", required=True, type=Path)
         sub.add_argument("--report-type", required=True, choices=SUMMARY_FILES)
-        sub.add_argument("--review-facts", type=Path, help="Validated weekly review facts")
+        sub.add_argument("--review-facts", type=Path, help="Validated review facts for the report period")
         if command == "prepare":
             sub.add_argument("--output", required=True, type=Path)
         else:

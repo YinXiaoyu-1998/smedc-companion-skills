@@ -1,13 +1,25 @@
 """Calendar-aligned revenue views derived only from saved daily MCP facts."""
 
+from __future__ import annotations
+
+import csv
+import re
+from calendar import monthrange
 from collections import defaultdict
 from datetime import date, timedelta
 from decimal import Decimal
 from pathlib import Path
-import csv
+from typing import Any
 
-from build_query_plan import monthly_trend_window, month_end, subtract_months, weekly_trend_window
-from report_common import rows_for, write_csv
+from build_query_plan import (
+    MONTHLY_TREND_MONTHS,
+    WEEKLY_TREND_WEEKS,
+    month_end,
+    monthly_trend_window,
+    subtract_months,
+    weekly_trend_window,
+)
+from report_common import aggregate_rows, rows_for, store_metric_rows, write_csv
 
 
 NOTES = {
@@ -15,6 +27,94 @@ NOTES = {
     "week": "最近 52 个完整周；同期按指定同比周对齐；空缺表示未取得记录。",
     "month": "最近 12 个完整自然月；同期为去年同月；空缺表示未取得记录。",
 }
+
+
+def weekly_trend_rows(bundle: dict[str, Any]) -> list[dict[str, Any]]:
+    """Sum daily service income into fixed requested-week positions, retaining gaps."""
+    groups: dict[tuple[str, str, int], list[dict[str, Any]]] = defaultdict(list)
+    windows = bundle["report"]["windows"]
+    frames = {}
+    for job_id, series, period in (
+        ("business_52_week_prior_year_store_trend", "prior_year", "yoy"),
+        ("business_52_week_store_trend", "current_year", "current"),
+    ):
+        frame = weekly_trend_window(date.fromisoformat(windows[period]["end"]))
+        frames[series] = frame
+        # Older durable bundles contain daily facts under the original job names.
+        source_job_id = job_id if job_id in bundle.get("resultsByJobId", {}) else job_id.replace("52_week", "16_week")
+        for source in rows_for(bundle, source_job_id):
+            try:
+                day = date.fromisoformat(str(source.get("business_date") or "")[:10].replace("/", "-"))
+            except ValueError:
+                continue
+            if frame.start <= day <= frame.end:
+                index = (day - frame.start).days // 7 + 1
+                groups[(series, str(source.get("store_name") or "未知门店"), index)].append(source)
+    stores = sorted({store for _, store, _ in groups})
+    output = []
+    for index in range(1, WEEKLY_TREND_WEEKS + 1):
+        for series, frame in frames.items():
+            start = frame.start + timedelta(days=(index - 1) * 7)
+            end = start + timedelta(days=6)
+            for store in stores:
+                # Only additive daily income is queried for this chart; ratios remain unknown.
+                source = {"store_name": store, **aggregate_rows(groups.get((series, store, index), []))}
+                output.extend(store_metric_rows([source], {
+                    "series_key": series, "series_label": str(frame.end.year), "window_index": index,
+                    "week_start": start.isoformat(), "week_end": end.isoformat(),
+                    "week_label": f"{start:%m/%d}-{end:%m/%d}",
+                }))
+    return output
+
+
+def normalize_business_month(value: Any) -> tuple[str, str | None, str | None]:
+    raw_label = str(value or "").strip()
+    match = re.fullmatch(r"(\d{4})[-/](\d{1,2})", raw_label)
+    if match is None:
+        return raw_label or "未知月", None, None
+
+    year, month = (int(part) for part in match.groups())
+    if not 1 <= month <= 12:
+        return raw_label, None, None
+
+    month_label = f"{year:04d}-{month:02d}"
+    return month_label, f"{month_label}-01", f"{month_label}-{monthrange(year, month)[1]:02d}"
+
+
+def monthly_trend_rows(bundle: dict[str, Any]) -> list[dict[str, Any]]:
+    """Anchor both series to the same twelve calendar positions, never observed-row ranks."""
+    current = monthly_trend_window(date.fromisoformat(bundle["report"]["windows"]["current"]["end"]))
+    starts = {"current_year": current.start, "prior_year": current.start.replace(year=current.start.year - 1)}
+    groups: dict[tuple[str, str, int], list[dict[str, Any]]] = defaultdict(list)
+    for job_id, series in (
+        ("business_12_month_prior_year_store_trend", "prior_year"),
+        ("business_12_month_store_trend", "current_year"),
+    ):
+        # Preserve monthly facts saved by older six-month report plans.
+        source_job_id = job_id if job_id in bundle.get("resultsByJobId", {}) else job_id.replace("12_month", "6_month")
+        for source in rows_for(bundle, source_job_id):
+            _, month_start, _ = normalize_business_month(source.get("business_month"))
+            if not month_start:
+                continue
+            month = date.fromisoformat(month_start)
+            first = starts[series]
+            index = (month.year - first.year) * 12 + month.month - first.month + 1
+            if 1 <= index <= MONTHLY_TREND_MONTHS:
+                groups[(series, str(source.get("store_name") or "未知门店"), index)].append(source)
+    stores = sorted({store for _, store, _ in groups})
+    output = []
+    for index in range(1, MONTHLY_TREND_MONTHS + 1):
+        for series, first in starts.items():
+            start = subtract_months(first, -(index - 1))
+            end = date(start.year, start.month, monthrange(start.year, start.month)[1])
+            for store in stores:
+                sources = groups.get((series, store, index), [])
+                source = sources[0] if len(sources) == 1 else aggregate_rows(sources)
+                output.extend(store_metric_rows([{**source, "store_name": store}], {
+                    "series_key": series, "series_label": str(start.year), "window_index": index,
+                    "month_start": start.isoformat(), "month_end": end.isoformat(), "month_label": f"{start:%Y-%m}",
+                }))
+    return output
 
 
 def trend_frames(current_end, yoy_end):

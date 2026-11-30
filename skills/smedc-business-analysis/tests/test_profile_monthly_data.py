@@ -20,7 +20,7 @@ def read_csv(path: Path) -> list[dict[str, str]]:
 class ProfileMonthlyDataTests(unittest.TestCase):
     maxDiff = None
 
-    def run_profile(self, bundle_data: dict | None = None) -> tuple[Path, dict]:
+    def run_profile(self, bundle_data: dict | None = None, store_groups: dict | None = None) -> tuple[Path, dict]:
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         output_dir = Path(tmp.name)
@@ -28,8 +28,13 @@ class ProfileMonthlyDataTests(unittest.TestCase):
         if bundle_data is not None:
             bundle_path = output_dir / "bundle.json"
             bundle_path.write_text(json.dumps(bundle_data, ensure_ascii=False, indent=2), encoding="utf-8")
+        command = [sys.executable, str(SCRIPT), "--bundle", str(bundle_path), "--output-dir", str(output_dir)]
+        if store_groups is not None:
+            groups_path = output_dir / "store-groups.json"
+            groups_path.write_text(json.dumps(store_groups, ensure_ascii=False), encoding="utf-8")
+            command.extend(["--store-groups", str(groups_path)])
         completed = subprocess.run(
-            [sys.executable, str(SCRIPT), "--bundle", str(bundle_path), "--output-dir", str(output_dir)],
+            command,
             cwd=ROOT,
             text=True,
             capture_output=True,
@@ -92,6 +97,7 @@ class ProfileMonthlyDataTests(unittest.TestCase):
                 "dish_catalog_matches.csv",
                 "monthly_store_stall_sales_mix.csv",
                 "monthly_store_product_sales_per_10k.csv",
+                "monthly_store_product_previous.csv",
                 "monthly_trend_comparison_metrics.csv",
                 "monthly_store_comparison.csv",
                 "store_driver_summary.csv",
@@ -99,6 +105,46 @@ class ProfileMonthlyDataTests(unittest.TestCase):
                 "monthly_meeting_summary.json",
             },
         )
+
+    def test_monthly_uses_the_meeting_product_and_dining_contracts(self) -> None:
+        bundle = json.loads(FIXTURE.read_text(encoding="utf-8"))
+        jobs = bundle["resultsByJobId"]
+        jobs.pop("dish_catalog_current_snapshot")
+        jobs["orders_current_dine_in_by_day"] = {"rows": [{
+            "store_name": "示例一店", "business_date": "2026-07-31", "dine_in_headcount": 20,
+            "excluded_orders": 1, "excluded_registered_headcount": 1050,
+        }]}
+        jobs["business_current_table_turnover_by_day"] = {"rows": [
+            {"store_name": "示例一店", "business_date": "2026-07-01", "table_uses": 12, "configured_tables": 4},
+            {"store_name": "示例一店", "business_date": "2026-07-31", "table_uses": 18, "configured_tables": 6},
+            {"store_name": "示例二店", "business_date": "2026-07-31", "table_uses": 20, "configured_tables": 10},
+        ]}
+        output_dir, summary = self.run_profile(bundle, {
+            "schemaVersion": 1, "groups": {"大店": ["示例一店"], "小店": ["示例二店"]},
+        })
+        self.assertEqual(summary["meta"]["store_groups"], {"示例一店": "大店", "示例二店": "小店"})
+        self.assertTrue(summary["meta"]["product_sales_per_10k"]["enabled"])
+        self.assertFalse(summary["meta"]["stall_attribution"]["enabled"])
+        self.assertNotIn("monthly_store_stall_sales_mix.csv", summary["meta"]["outputs"])
+        current = read_csv(output_dir / "monthly_store_product_sales_per_10k.csv")
+        previous = read_csv(output_dir / "monthly_store_product_previous.csv")
+        self.assertEqual(list(current[0]), list(previous[0]))
+        item = next(row for row in previous if row["门店名称"] == "示例一店" and row["原始品项"] == "牛肉面")
+        self.assertEqual((item["period_label"], item["quantity_unit"], item["quantity"]), ("上月", "原品项单位", "420.0"))
+
+        totals = read_csv(output_dir / "monthly_dine_in_totals.csv")
+        all_stores = next(row for row in totals if row["scope"] == "all")
+        self.assertEqual(all_stores["expected_store_days"], "62")
+        self.assertEqual(all_stores["dine_in_headcount"], "20")
+        self.assertEqual(all_stores["excluded_registered_headcount"], "1050")
+        self.assertEqual(all_stores["estimated_table_turnover"], "2.5")
+        self.assertEqual((all_stores["traffic_days"], all_stores["turnover_days"]), ("1", "3"))
+        daily = read_csv(output_dir / "monthly_dine_in_by_day.csv")
+        days = {row["business_date"]: row for row in daily if row["scope"] == "all"}
+        self.assertEqual(len(days), 31)
+        self.assertEqual(days["2026-07-31"]["dine_in_headcount"], "20")
+        self.assertEqual(days["2026-07-02"]["dine_in_headcount"], "")
+        self.assertEqual(days["2026-07-02"]["estimated_table_turnover"], "")
 
     def test_normalizes_slash_separated_business_months(self) -> None:
         bundle = json.loads(FIXTURE.read_text(encoding="utf-8"))

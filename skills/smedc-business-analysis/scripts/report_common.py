@@ -10,11 +10,28 @@ import shutil
 from collections import defaultdict
 from decimal import Decimal, InvalidOperation, ROUND_HALF_EVEN
 from pathlib import Path
-from typing import Any, Iterable
+from typing import Any, Iterable, NamedTuple
 
 
 ALL_STORES_LABEL = "全体门店"
 UNMATCHED_STALL = "未匹配"
+
+
+class MeetingPeriod(NamedTuple):
+    grain: str
+    unit: str
+    previous: str
+    yoy: str
+
+    @property
+    def fact_labels(self) -> dict[str, str]:
+        return {"current": f"本{self.unit}", "previous": self.previous, "yoy": self.yoy}
+
+
+MEETING_PERIODS = {
+    "weekly": MeetingPeriod("week", "周", "环比周", "同比周"),
+    "monthly": MeetingPeriod("month", "月", "上月", "去年同月"),
+}
 
 METRIC_FIELDS = [
     "rows",
@@ -870,7 +887,7 @@ def stall_and_product_outputs(
     comparison_dish_rows: dict[str, list[dict[str, Any]]] | None = None,
 ) -> dict[str, Any]:
     catalog = catalog_lookup(catalog_rows)
-    if not dish_rows or (not catalog_rows and prefix != "weekly"):
+    if not dish_rows:
         reason = "缺少菜品主题数据或菜品库，未生成档口占比。"
         return {
             "enabled": False,
@@ -994,26 +1011,27 @@ def stall_and_product_outputs(
     product_fields = ["period_key", "period_label", "门店名称", "产品名称", "原始品项", "record_kind",
                       "quantity_unit", "销售分类", "档口", "quantity", "dish_income", "order_revenue",
                       "units_per_10k", "gross_sales", "units_per_10k_gross_sales", "search_names"]
-    previous_rows = []
-    if prefix == "weekly":
-        previous_products = defaultdict(lambda: [Decimal(0), Decimal(0)])
-        for row in (comparison_dish_rows or {}).get("previous", []):
-            store = store_name(row.get("store_name"))
-            original = str(row.get("product_name") or "").strip()
-            linked = str(row.get("matched_product_name") or "").strip()
-            sales_class = "堂食" if row.get("order_category") == "店内销售" else "外卖"
-            stall, _, _ = resolve_stall(row, catalog)
-            kind = product_record_kind(original, linked, stall)
-            key = (store, linked or original or "未知产品", original, sales_class, kind, stall)
-            previous_products[key][0] += dec(row.get("dish_quantity"))
-            previous_products[key][1] += dec(row.get("dish_revenue"))
-        for (store, product, original, sales_class, kind, stall), (quantity, income) in previous_products.items():
-            previous_rows.append({
-                "period_key": "previous", "period_label": "环比周", "门店名称": store,
-                "产品名称": product, "原始品项": original, "record_kind": kind, "quantity_unit": "原品项单位",
-                "销售分类": sales_class, "档口": stall, "quantity": rounded(quantity, 2),
-                "dish_income": rounded(income, 2),
-            })
+    period_labels = MEETING_PERIODS[prefix].fact_labels
+    previous_products = defaultdict(lambda: [Decimal(0), Decimal(0)])
+    for row in (comparison_dish_rows or {}).get("previous", []):
+        store = store_name(row.get("store_name"))
+        original = str(row.get("product_name") or "").strip()
+        linked = str(row.get("matched_product_name") or "").strip()
+        sales_class = "堂食" if row.get("order_category") == "店内销售" else "外卖"
+        stall, _, _ = resolve_stall(row, catalog)
+        kind = product_record_kind(original, linked, stall)
+        key = (store, linked or original or "未知产品", original, sales_class, kind, stall)
+        previous_products[key][0] += dec(row.get("dish_quantity"))
+        previous_products[key][1] += dec(row.get("dish_revenue"))
+    previous_rows = [
+        {
+            "period_key": "previous", "period_label": period_labels["previous"], "门店名称": store,
+            "产品名称": product, "原始品项": original, "record_kind": kind, "quantity_unit": "原品项单位",
+            "销售分类": sales_class, "档口": stall, "quantity": rounded(quantity, 2),
+            "dish_income": rounded(income, 2),
+        }
+        for (store, product, original, sales_class, kind, stall), (quantity, income) in previous_products.items()
+    ]
     product_outputs = [product_name]
     if previous_rows:
         previous_name = f"{prefix}_store_product_previous.csv"
@@ -1041,11 +1059,6 @@ def stall_and_product_outputs(
             output.extend(ranked[:1])
         return output
 
-    period_labels = (
-        {"current": "本周", "previous": "环比周", "yoy": "同比周"}
-        if prefix == "weekly"
-        else {"current": "本月", "previous": "上月", "yoy": "去年同月"}
-    )
     attribution_sources = {"current": dish_rows, **(comparison_dish_rows or {})}
     period_stalls: dict[tuple[str, str, str], dict[str, Decimal]] = defaultdict(lambda: defaultdict(Decimal))
     period_products: dict[tuple[str, str, str, str, str], dict[str, Decimal]] = defaultdict(lambda: defaultdict(Decimal))

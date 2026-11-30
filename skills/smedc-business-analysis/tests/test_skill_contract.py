@@ -59,8 +59,7 @@ class SkillContractTests(unittest.TestCase):
         self.assertTrue(scripts)
         self.assertTrue({
             "scripts/run_business_report.py",
-            "scripts/run_weekly_report.py",
-            "scripts/run_monthly_report.py",
+            "scripts/run_meeting_report.py",
             "scripts/build_query_plan.py",
             "scripts/load_partition_extract.py",
             "scripts/assemble_query_bundle.py",

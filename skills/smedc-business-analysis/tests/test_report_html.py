@@ -177,7 +177,7 @@ class ReportHtmlTests(unittest.TestCase):
         assert_self_contained(self, html)
         self.assertIn("最近一年收入趋势（12 个月）", html)
         self.assertEqual(len(embedded_payload(html)["trend_entities"][0]["rows"]), 12)
-        self.assertIn("<h1>示例餐饮管理有限公司月经营会报</h1>", html)
+        self.assertIn("<title>示例餐饮管理有限公司月经营会报</title>", html)
         self.assertNotIn("示例餐饮管理有限公司月会经营报告", html)
         self.assertIn("2026-07-01", html)
         self.assertIn("2026-07-31", html)
@@ -194,6 +194,68 @@ class ReportHtmlTests(unittest.TestCase):
         forbidden = re.compile("|".join(["pro" + "fit", "monthly_" + "pro" + "fit", "利" + "润"]), re.IGNORECASE)
         self.assertNotRegex(html, forbidden)
         self.assertEqual(summary["meta"]["report_grain"], "month")
+
+    def test_shared_dashboard_consumes_period_specific_facts_with_identical_routes(self) -> None:
+        structures = []
+        for period, unit, trend_count, noon_revenue in (
+            ("weekly", "周", 52, 5600),
+            ("monthly", "月", 12, 22400),
+        ):
+            with self.subTest(period=period):
+                output_dir = self.profile_to_directory(f"profile_{period}_data.py", f"{period}_bundle.json")
+                report_path = output_dir / "report.html"
+                summary = json.loads((output_dir / f"{period}_meeting_summary.json").read_text())
+                windows = summary["meta"]["target_windows"]
+                supplemental = {
+                    "context": {
+                        "organization_name": ORG_NAME,
+                        "windows": {key: windows[key] for key in ("current", "previous")},
+                        "store_names": ["示例一店", "示例二店"],
+                    },
+                    "orders": [{"store": "示例一店", "period": "current", "group": "1–2 人", "records": 4}],
+                    "takeaway": [{"store": "示例一店", "period": "previous", "group": "美团", "platform_fee": 100}],
+                }
+                supplemental_path = output_dir / "dashboard-facts.json"
+                supplemental_path.write_text(json.dumps(supplemental, ensure_ascii=False), encoding="utf-8")
+
+                def render():
+                    return run_script(
+                        "scripts/generate_meeting_report_html.py",
+                        "--report-type", period,
+                        "--input-dir", str(output_dir),
+                        "--report", str(report_path),
+                        "--dashboard-facts", str(supplemental_path),
+                    )
+
+                result = render()
+                self.assertEqual(result.returncode, 0, result.stderr)
+                html = report_path.read_text(encoding="utf-8")
+                self.assertIn('id="weekly-panel-source" hidden', html)
+                self.assertNotIn('class="topbar"', html)
+                self.assertIn(f"本{unit} 24 小时收入分布", strip_embedded_scripts(html))
+                payload = embedded_payload(html)
+                self.assertEqual(payload["meta"]["period_labels"]["previous"], f"上{unit}")
+                self.assertEqual(len(payload["trend_entities"][0]["rows"]), trend_count)
+                self.assertEqual(payload["hourly_revenue_entities"][1]["rows"][12]["net_revenue"], noon_revenue)
+                structure = re.search(r'<script id="report-structure" type="application/json">(.*?)</script>', html, re.S)
+                self.assertIsNotNone(structure)
+                structures.append(json.loads(structure.group(1)))
+
+                content = re.search(r'<script id="weekly-dashboard-content" type="application/json">(.*?)</script>', html, re.S)
+                self.assertIsNotNone(content)
+                details = json.loads(content.group(1))["details"]
+                self.assertTrue(details["meals"])
+                self.assertTrue(any("current" in item["periods"] for item in details["products"]))
+                self.assertEqual(details["orders"][0]["records"], "4")
+                self.assertEqual(details["takeaway"][0]["platform_fee"], "100")
+
+                supplemental["context"]["windows"]["current"] = windows["previous"]
+                supplemental_path.write_text(json.dumps(supplemental, ensure_ascii=False), encoding="utf-8")
+                rejected = render()
+                self.assertEqual(rejected.returncode, 2)
+                self.assertIn("report windows and current stores", rejected.stderr)
+                self.assertEqual(report_path.read_text(encoding="utf-8"), html)
+        self.assertEqual(*structures)
 
     def test_old_product_facts_require_regeneration_instead_of_inventing_source_items(self):
         sys.path.insert(0, str(ROOT / "scripts"))
@@ -280,7 +342,7 @@ const document = {
         result = subprocess.run(["node", "-e", script], text=True, capture_output=True)
         self.assertEqual(result.returncode, 0, result.stderr)
         labels = json.loads(result.stdout)
-        self.assertIn("全体门店（2家）", labels)
+        self.assertIn("未分组（2家）", labels)
         self.assertIn("中位数 3万", labels)
 
     @unittest.skipUnless(shutil.which("node"), "Node.js is needed to execute the embedded chart")
@@ -485,7 +547,7 @@ assert.equal(elements.trendNavigator.listeners.pointerdown.length,1);
         self.assertEqual(rendered.returncode, 0, rendered.stderr)
         html = report_path.read_text(encoding="utf-8")
         payload = embedded_payload(html)
-        self.assertIn(f"<h1>{ORG_NAME}月经营会报</h1>", html)
+        self.assertIn(f"<title>{ORG_NAME}月经营会报</title>", html)
         self.assertEqual(payload["meta"]["title"], f"{ORG_NAME}月经营会报")
         self.assertEqual(payload["meta"]["organization_name"], ORG_NAME)
 
@@ -510,7 +572,7 @@ assert.equal(elements.trendNavigator.listeners.pointerdown.length,1);
         override_html = override_report.read_text(encoding="utf-8")
         override_payload = embedded_payload(override_html)
 
-        self.assertIn("<h1>董事会展示名称月经营会报</h1>", override_html)
+        self.assertIn("<title>董事会展示名称月经营会报</title>", override_html)
         self.assertEqual(override_payload["meta"]["title"], "董事会展示名称月经营会报")
         self.assertEqual(override_payload["meta"]["organization_name"], ORG_NAME)
         self.assertEqual(override_payload["meta"]["target_windows"], default_payload["meta"]["target_windows"])
