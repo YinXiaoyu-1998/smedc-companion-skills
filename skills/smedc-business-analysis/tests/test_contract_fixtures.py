@@ -89,7 +89,7 @@ class ContractFixtureTests(unittest.TestCase):
         self.assertEqual(tuple(dataset["dataset"] for dataset in registry["datasets"]), SCOPED_DATASETS)
         self.assertEqual(
             {dataset["dataset"]: len(dataset["fields"]) for dataset in registry["datasets"]},
-            {"business": 152, "dishes": 51, "dish_catalog": 14},
+            {"business": 152, "dishes": 51, "dish_catalog": 17},
         )
 
     def test_coverage_fixtures_use_dataset_specific_source_shape(self) -> None:
