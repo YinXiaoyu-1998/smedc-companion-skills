@@ -22,6 +22,8 @@ class BuildQueryPlanTests(unittest.TestCase):
         store_name_contains: list[str] | None = None,
         store_names: list[str] | None = None,
         download_mode: str | None = None,
+        order_coverage: dict | None = None,
+        windows: dict[str, tuple[str, str]] | None = None,
     ) -> tuple[subprocess.CompletedProcess[str], dict]:
         completed, output = self.run_plan_command(
             report_type=report_type,
@@ -30,6 +32,8 @@ class BuildQueryPlanTests(unittest.TestCase):
             store_name_contains=store_name_contains,
             store_names=store_names,
             download_mode=download_mode,
+            order_coverage=order_coverage,
+            windows=windows,
         )
         return completed, json.loads(output.read_text(encoding="utf-8")) if output.exists() else {}
 
@@ -42,6 +46,8 @@ class BuildQueryPlanTests(unittest.TestCase):
         store_name_contains: list[str] | None = None,
         store_names: list[str] | None = None,
         download_mode: str | None = None,
+        order_coverage: dict | None = None,
+        windows: dict[str, tuple[str, str]] | None = None,
     ) -> tuple[subprocess.CompletedProcess[str], Path]:
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
@@ -57,6 +63,30 @@ class BuildQueryPlanTests(unittest.TestCase):
                 json.dumps({"dataset": "dish_catalog", "metadataPolicy": "current", "rowCount": 0, "lastUpdatedAt": None}),
                 encoding="utf-8",
             )
+        registry_path = FIXTURES / "registry_response.json"
+        if order_coverage is not None:
+            registry = json.loads(registry_path.read_text(encoding="utf-8"))
+            registry["datasets"].append({
+                "dataset": "in_store_orders",
+                "accessMode": "partition_extract",
+                "fields": [
+                    {"canonicalName": field, "type": kind, "capabilities": {}}
+                    for field, kind in (
+                        ("store_name", "string"), ("business_date", "date"), ("order_id", "string"),
+                        ("order_status", "string"), ("dining_mode", "string"), ("diner_count", "integer"),
+                    )
+                ],
+            })
+            registry_path = run_dir / "registry.json"
+            registry_path.write_text(json.dumps(registry), encoding="utf-8")
+            (coverage_dir / "coverage_in_store_orders.json").write_text(
+                json.dumps(order_coverage, ensure_ascii=False), encoding="utf-8",
+            )
+        periods = windows or {
+            "current": ("2026-07-25", "2026-07-31"),
+            "previous": ("2026-07-18", "2026-07-24"),
+            "yoy": ("2025-07-26", "2025-08-01"),
+        }
         output = run_dir / "manifest.json"
         command = [
             sys.executable,
@@ -65,25 +95,15 @@ class BuildQueryPlanTests(unittest.TestCase):
             report_type,
             "--enterprise-name",
             "示例企业",
-            "--current-start",
-            "2026-07-25",
-            "--current-end",
-            "2026-07-31",
-            "--previous-start",
-            "2026-07-18",
-            "--previous-end",
-            "2026-07-24",
-            "--yoy-start",
-            "2025-07-26",
-            "--yoy-end",
-            "2025-08-01",
             "--registry-response",
-            str(FIXTURES / "registry_response.json"),
+            str(registry_path),
             "--coverage-dir",
             str(coverage_dir),
             "--output",
             str(output),
         ]
+        for period, (start, end) in periods.items():
+            command.extend([f"--{period}-start", start, f"--{period}-end", end])
         if current_user is not None:
             command[6:6] = ["--current-user", str(current_user)]
         if store_name_contains is not None:
@@ -160,12 +180,71 @@ class BuildQueryPlanTests(unittest.TestCase):
         jobs = {job["id"] for job in manifest["jobs"]}
         self.assertIn("business_12_month_store_trend", jobs)
         self.assertIn("business_12_month_prior_year_store_trend", jobs)
+        self.assertIn("dishes_current_product_totals", jobs)
+        self.assertIn("dishes_previous_product_totals", jobs)
+        self.assertFalse(any(job["module"] == "stallAttribution" for job in manifest["jobs"]))
         business_extracts = [entry for entry in manifest["extracts"] if entry["input"]["dataset"] == "business"]
         self.assertEqual(len(business_extracts), 24)
         self.assertEqual(business_extracts[0]["input"]["startDate"], "20240801")
         self.assertEqual(business_extracts[-1]["input"]["endDate"], "20260731")
         for extract in business_extracts:
             self.assertEqual(extract["input"]["startDate"][:6], extract["input"]["endDate"][:6])
+
+    def test_monthly_dining_plan_reuses_store_scope_in_seven_day_order_batches(self) -> None:
+        completed, manifest = self.run_plan(
+            "monthly",
+            store_names=["示例一店"],
+            windows={
+                "current": ("2026-07-01", "2026-07-31"),
+                "previous": ("2026-06-01", "2026-06-30"),
+                "yoy": ("2025-07-01", "2025-07-31"),
+            },
+            order_coverage={
+                "dataset": "in_store_orders",
+                "accessMode": "partition_extract",
+                "enterprises": [{
+                    "enterpriseName": "示例企业", "startDate": "2026-07-01", "endDate": "2026-07-31",
+                    "stores": [{"storeId": None, "storeName": "示例一店"}],
+                }],
+            },
+        )
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+        requests = [entry["input"] for entry in manifest["coverageRequests"] if entry["input"]["dataset"] == "in_store_orders"]
+        self.assertEqual(requests, [{
+            "dataset": "in_store_orders", "enterpriseName": "示例企业", "storeNameContains": ["示例一店"],
+        }])
+        extracts = [entry["input"] for entry in manifest["extracts"] if entry["input"]["dataset"] == "in_store_orders"]
+        self.assertEqual(
+            [(entry["startDate"], entry["endDate"]) for entry in extracts],
+            [("20260701", "20260707"), ("20260708", "20260714"), ("20260715", "20260721"),
+             ("20260722", "20260728"), ("20260729", "20260731")],
+        )
+        self.assertTrue(all(entry["enterpriseName"] == "示例企业" and entry["storeNameContains"] == ["示例一店"]
+                            and "storeIds" not in entry for entry in extracts))
+        dining = [job for job in manifest["jobs"] if job.get("localMetric")]
+        self.assertEqual({job["id"] for job in dining}, {
+            "orders_current_dine_in_by_day", "business_current_table_turnover_by_day",
+        })
+        self.assertTrue(all(job["input"]["filter"]["value"] == ["2026-07-01", "2026-07-31"] for job in dining))
+
+    def test_denied_order_coverage_keeps_both_meeting_plans_usable(self) -> None:
+        for report_type in ("weekly", "monthly"):
+            with self.subTest(report_type=report_type):
+                completed, manifest = self.run_plan(report_type, order_coverage={"isError": True})
+                self.assertEqual(completed.returncode, 0, completed.stderr)
+                self.assertFalse(manifest["coverage"]["in_store_orders"]["readable"])
+                self.assertFalse(any(entry["input"]["dataset"] == "in_store_orders" for entry in manifest["extracts"]))
+                self.assertIn("business_current_table_turnover_by_day", {job["id"] for job in manifest["jobs"]})
+                self.assertIn("ORDER_COVERAGE_READ_ERROR", {notice["code"] for notice in manifest["notices"]})
+
+    def test_previous_leap_february_download_includes_last_calendar_day(self) -> None:
+        completed, manifest = self.run_plan("monthly", windows={
+            "current": ("2025-02-01", "2025-02-28"),
+            "previous": ("2025-01-01", "2025-01-31"),
+            "yoy": ("2024-02-01", "2024-02-28"),
+        })
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+        self.assertEqual(manifest["report"]["trendWindows"]["priorYear"]["end"], "2024-02-29")
 
     def test_diagnosis_plan_needs_one_business_extract_and_no_row_query(self) -> None:
         completed, manifest = self.run_plan("diagnosis")
