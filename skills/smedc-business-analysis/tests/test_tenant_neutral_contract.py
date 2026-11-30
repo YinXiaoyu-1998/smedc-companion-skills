@@ -71,7 +71,7 @@ class TenantNeutralContractTests(unittest.TestCase):
         for runner, fixture_name in cases:
             with self.subTest(runner=runner):
                 html = self.render_report(runner, fixture_name)
-                headings = re.findall(r"<title>(.*?)</title>", html.split("</head>", 1)[0]) if runner == "run_weekly_report.py" else h1_texts(html)
+                headings = re.findall(r"<title>(.*?)</title>", html.split("</head>", 1)[0]) if runner != "run_business_report.py" else h1_texts(html)
                 self.assertTrue(headings, html[:500])
                 self.assertTrue(all(ORG_NAME in heading for heading in headings), headings)
 
