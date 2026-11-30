@@ -1,4 +1,4 @@
-"""Render the weekly dashboard and bind independently authored commentary to facts."""
+"""Render meeting dashboards and bind independently authored commentary to facts."""
 
 from __future__ import annotations
 
@@ -6,7 +6,7 @@ import argparse
 import hashlib
 import json
 import re
-from datetime import datetime
+from datetime import date, datetime
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -26,7 +26,7 @@ def content_tag(content: dict) -> str:
             + serialized_payload_for_html(content) + '</script>')
 
 
-def report_details(facts_dir: Path, store_names: set[str], outputs: set[str]) -> dict:
+def report_details(facts_dir: Path, store_names: set[str], outputs: set[str], report_type: str = "weekly") -> dict:
     def scoped(filename):
         if filename not in outputs:
             return []
@@ -39,12 +39,12 @@ def report_details(facts_dir: Path, store_names: set[str], outputs: set[str]) ->
             "orders": row.get(f"{period}_positive_orders"),
             "aov": row.get(f"{period}_post_discount_aov"),
         } for period in PERIODS},
-    } for row in scoped("weekly_store_meal_period_comparison.csv")]
+    } for row in scoped(f"{report_type}_store_meal_period_comparison.csv")]
 
     products = {}
     for filename, period in (
-        ("weekly_store_product_sales_per_10k.csv", "current"),
-        ("weekly_store_product_previous.csv", "previous"),
+        (f"{report_type}_store_product_sales_per_10k.csv", "current"),
+        (f"{report_type}_store_product_previous.csv", "previous"),
     ):
         for row in scoped(filename):
             fee = row.get("record_kind") == "fee"
@@ -61,15 +61,15 @@ def report_details(facts_dir: Path, store_names: set[str], outputs: set[str]) ->
                 "quantity": row.get("quantity"), "revenue": row.get("dish_income"),
             }
     return {"meals": meals, "products": list(products.values()), "orders": [], "takeaway": [],
-            "dining": dining_details(facts_dir, store_names, outputs)}
+            "dining": dining_details(facts_dir, store_names, outputs, report_type)}
 
 
-def dining_details(facts_dir: Path, store_names: set[str], outputs: set[str]) -> dict:
+def dining_details(facts_dir: Path, store_names: set[str], outputs: set[str], report_type: str = "weekly") -> dict:
     return {
         name: [row for row in read_optional_csv(facts_dir / filename)
                if row["scope"] == "all" or row["门店名称"] in store_names] if filename in outputs else []
         for name, filename in (
-            ("daily", "weekly_dine_in_by_day.csv"), ("weekly", "weekly_dine_in_totals.csv"),
+            ("daily", f"{report_type}_dine_in_by_day.csv"), (report_type, f"{report_type}_dine_in_totals.csv"),
         )
     }
 
@@ -80,7 +80,7 @@ def supplemental_details(extra: dict, payload: dict, store_names: set[str]) -> d
                 "windows": {p: payload["meta"]["target_windows"][p] for p in ("current", "previous")},
                 "store_names": sorted(store_names)}
     if extra.get("context") != expected:
-        raise ValueError("supplemental dashboard facts must match the organization, weeks and current stores")
+        raise ValueError("supplemental dashboard facts must match the organization, report windows and current stores")
     if set(extra) - {"context", "products", "orders", "takeaway"}:
         raise ValueError("unsupported supplemental dashboard fact section")
 
@@ -132,9 +132,12 @@ def supplemental_details(extra: dict, payload: dict, store_names: set[str]) -> d
     return out
 
 
-def render_dashboard(html: str, facts_dir: Path, payload: dict, outputs: set[str], extra: dict | None = None) -> str:
+def render_dashboard(
+    html: str, facts_dir: Path, payload: dict, outputs: set[str], extra: dict | None = None, *,
+    report_type: str = "weekly",
+) -> str:
     names = {row["门店名称"] for row in payload["comparison"] if row.get("current_rows")}
-    details = report_details(facts_dir, names, outputs)
+    details = report_details(facts_dir, names, outputs, report_type)
     if extra is not None:
         details.update(supplemental_details(extra, payload, names))
     content = {"headline": "", "advisory": None, "customer_voice": None, "details": details}
@@ -152,10 +155,11 @@ def digest(value: dict) -> str:
 
 
 def review_facts(report: Path, pages: list[Path]) -> dict:
-    """Compile authorized, cursor-linked responses in the exact weekly store and date scope."""
-    match = PAYLOAD.search(report.read_text(encoding="utf-8"))
-    if not match or not pages:
-        raise ValueError("expected factual weekly report and at least one complete review page")
+    """Compile authorized, cursor-linked responses in the exact report store and date scope."""
+    html = report.read_text(encoding="utf-8")
+    match = PAYLOAD.search(html)
+    if not match or not pages or not CONTENT.search(html):
+        raise ValueError("expected a factual meeting dashboard and at least one complete review page")
     payload = json.loads(match.group(1))
     window = payload["meta"]["target_windows"]["current"]
     store_names = {row["门店名称"] for row in payload["comparison"] if row.get("current_rows")}
@@ -195,7 +199,7 @@ def review_facts(report: Path, pages: list[Path]) -> dict:
             store = row["storeName"]
             if (row["enterpriseName"] != request["enterpriseName"] or store not in batch_stores
                     or not window["start"] <= date <= window["end"]):
-                raise ValueError("review outside the exact store/week scope")
+                raise ValueError("review outside the exact store and current period scope")
             if not row.get("id") or row["id"] in seen:
                 raise ValueError("missing or duplicate review identity")
             seen.add(row["id"])
@@ -220,22 +224,30 @@ def text_field(value, label: str, limit: int) -> str:
     return value.strip()
 
 
-def voice_draft(facts: dict) -> dict:
+def voice_draft(facts: dict, context: dict | None = None) -> dict:
     stores = sorted({entry["store_name"] for entry in facts["groups"]})
+    if context is not None:
+        window = context["windows"]["current"]
+        expected_stores = sorted(item["store_name"] for item in context["store_coverage"])
+        if facts["context"] != [context["organization_name"], window, expected_stores]:
+            raise ValueError("customer voice does not match the saved store and current period facts")
+        if not set(stores) <= set(expected_stores) or any(
+            not window["start"] <= date.fromisoformat(entry["date"]).isoformat() <= window["end"]
+            for entry in facts["groups"]
+        ):
+            raise ValueError("saved review outside the exact store and current period scope")
     return {"facts_digest": digest(facts), "overview": "",
             "stores": [{"store_name": name, "headline": "", "themes": []} for name in stores]}
 
 
 def render_voice(voice: dict | None, facts: dict | None, context: dict) -> dict | None:
-    if facts is None or not facts["groups"]:
+    expected = voice_draft(facts, context) if facts is not None else None
+    if not expected or not expected["stores"]:
         if voice is not None and (voice.get("overview") or voice.get("stores")):
             raise ValueError("customer voice requires readable review text")
         return None
-    expected_scope = [context["organization_name"], context["windows"]["current"],
-                      sorted(item["store_name"] for item in context["store_coverage"])]
-    expected = voice_draft(facts)
-    if facts["context"] != expected_scope or not isinstance(voice, dict) or voice.get("facts_digest") != expected["facts_digest"]:
-        raise ValueError("customer voice does not match the saved store and week facts")
+    if not isinstance(voice, dict) or voice.get("facts_digest") != expected["facts_digest"]:
+        raise ValueError("customer voice does not match the saved store and current period facts")
     by_id = {row["id"]: row for row in facts["groups"]}
     stores = voice["stores"]
     if sorted(item["store_name"] for item in stores) != [item["store_name"] for item in expected["stores"]]:
@@ -271,8 +283,9 @@ def bind_dashboard(html: str, advisory: dict, review_data: dict | None, has_curr
     if not match:
         return html
     body = json.loads(match.group().split(">", 1)[1].rsplit("</script>", 1)[0])
-    if dining and any(dining.values()) and body.get("details", {}).get("dining") != dining:
-        raise ValueError("report dining metrics do not match saved weekly facts; rerender the report")
+    if dining is not None and body.get("details", {}).get("dining") != dining:
+        period = "monthly" if "monthly" in dining else "weekly"
+        raise ValueError(f"report dining metrics do not match saved {period} facts; rerender the report")
     body["headline"] = text_field(advisory.get("dashboard_headline"), "dashboard headline", 120) if has_current else ""
     body["customer_voice"] = render_voice(advisory.get("customer_voice"), review_data, advisory["context"])
     # The dashboard only consumes these business fields. Keep filenames, row references and hashes out of its embedded data.

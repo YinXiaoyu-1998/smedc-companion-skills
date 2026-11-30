@@ -5,6 +5,8 @@
   const X = content.details;
   const V = content.customer_voice;
   const company = D.meta.company;
+  const { unit, current: currentLabel, previous: previousLabel, next: nextLabel } = D.meta.period_labels;
+  const periodKey = D.meta.report_grain === 'month' ? 'monthly' : 'weekly';
   const windowDates = D.meta.target_windows;
   const fullDate = (value) => value.replaceAll('-', '.');
   const shortDate = (value) => fullDate(value).slice(5);
@@ -54,13 +56,13 @@
     `<div class="px-data-cards" role="list" aria-label="${esc(heads.join('、'))}">${rs
       .map((r) => {
         let delta = '';
-        if (heads.length === 3 && heads[1] === '本周' && heads[2] === '上周') {
+        if (heads.length === 3 && heads[1] === currentLabel && heads[2] === previousLabel) {
           const raw = r.slice(1).map((x) => String(x).replace(/,/g, ''));
           if (raw.every((x) => /^-?\d+(\.\d+)?$/.test(x))) {
             const current = Number(raw[0]),
               previous = Number(raw[1]),
               change = current - previous;
-            delta = `<p class="px-card-delta">较上周 ${change > 0 ? '+' : ''}${num(change, Number.isInteger(current) && Number.isInteger(previous) ? 0 : 2)}${previous !== 0 ? '（' + pct(change / Math.abs(previous)) + '）' : ''}</p>`;
+            delta = `<p class="px-card-delta">较${previousLabel} ${change > 0 ? '+' : ''}${num(change, Number.isInteger(current) && Number.isInteger(previous) ? 0 : 2)}${previous !== 0 ? '（' + pct(change / Math.abs(previous)) + '）' : ''}</p>`;
           }
         }
         return `<article class="px-fact-card" role="listitem"><h3>${r[0]}</h3><dl>${r
@@ -82,9 +84,9 @@
     }
     return `<div class="px-kpis${dining ? ' px-kpis-six' : ''}">${cards.join('')}</div>`;
   }
-  const summary = (text, label = '本周判断') =>
+  const summary = (text, label = `${currentLabel}判断`) =>
     `<div class="px-summary"><label>${esc(label)}</label><p>${esc(text)}</p></div>`;
-  const heading = (title, sub = '', eyebrow = 'WEEKLY REVIEW') =>
+  const heading = (title, sub = '', eyebrow = periodKey === 'monthly' ? 'MONTHLY REVIEW' : 'WEEKLY REVIEW') =>
     `<div class="px-headline"><div><div class="px-kicker">${esc(eyebrow)}</div><h1 tabindex="-1">${esc(title)}</h1><p>${esc(sub)}</p></div></div>`;
   const reviews = new Map(
     [...document.querySelectorAll('.store-review-card')].map((n) => [
@@ -97,7 +99,7 @@
     node?.querySelectorAll(':scope>p')[i]?.textContent.replace(/^[^：]+：/, '') || '';
   const mealNode = (name) => reviews.get(name)?.querySelector('[data-review-section="meal_periods"]');
   const crumbs = (items) =>
-    `<nav class="px-breadcrumbs" aria-label="阅读路径"><a href="${route('home')}">周报总览</a>${items.map((x) => `<span aria-hidden="true">/</span>${x[1] ? `<a href="${x[1]}">${esc(x[0])}</a>` : `<span aria-current="page">${esc(x[0])}</span>`}`).join('')}</nav>`;
+    `<nav class="px-breadcrumbs" aria-label="阅读路径"><a href="${route('home')}">${unit}报总览</a>${items.map((x) => `<span aria-hidden="true">/</span>${x[1] ? `<a href="${x[1]}">${esc(x[0])}</a>` : `<span aria-current="page">${esc(x[0])}</span>`}`).join('')}</nav>`;
   const storeCrumbs = (i, ...extra) =>
     crumbs([[short(rows[i]['门店名称']), extra.length ? route('store', i) : null], ...extra]);
   let mounted = [];
@@ -229,9 +231,9 @@
   function shell(body) {
     const current = sidebarActivePage(activeRouteId);
     app.innerHTML = `
-  <aside id="px-sidebar-nav" class="px-sidebar" aria-label="周报导航">
+  <aside id="px-sidebar-nav" class="px-sidebar" aria-label="${unit}报导航">
    <div class="px-sidebar-head">
-    <a class="px-sidebar-brand" href="${route('home')}" aria-label="${esc(company)}经营周报"><span class="px-sidebar-logo" aria-hidden="true">${esc(company.slice(0, 1))}</span><span class="px-sidebar-text">${esc(company)}</span></a>
+    <a class="px-sidebar-brand" href="${route('home')}" aria-label="${esc(company)}经营${unit}报"><span class="px-sidebar-logo" aria-hidden="true">${esc(company.slice(0, 1))}</span><span class="px-sidebar-text">${esc(company)}</span></a>
     <button id="px-sidebar-toggle" type="button" aria-controls="px-sidebar-links" aria-label="收起或展开侧栏" title="收起或展开侧栏"><span aria-hidden="true">☰</span></button>
    </div>
    <nav id="px-sidebar-links" aria-label="主导航">
@@ -241,7 +243,7 @@
   <button class="px-sidebar-scrim" type="button" aria-label="关闭导航" tabindex="-1"></button>
   <header class="px-mobile-header">
    <button id="px-mobile-open" type="button" aria-label="打开导航" aria-controls="px-sidebar-nav"><span aria-hidden="true">☰</span></button>
-   <a href="${route('home')}">${esc(company)}经营周报</a>
+   <a href="${route('home')}">${esc(company)}经营${unit}报</a>
   </header>
   ${body}
   <footer class="px-footer"><span>${esc(dateRange('current', true))} · 订单营业收入</span><span><a href="${route('design')}">数据说明</a></span></footer>`;
@@ -311,7 +313,7 @@
     );
   }
   function topics() {
-    return `<div class="px-modules">${link(route('benchmark'), '门店横向对比', '按大小店看规模、增长和变化贡献', '▥')}${link(route('trends'), '收入趋势', '企业与单店，保留 52 周时间探索', '⌁')}${link(route('reviews', 'all'), '顾客声音', '逐店核心判断 → 值得保持与优先核查 → 引用证据', '◎')}</div>`;
+    return `<div class="px-modules">${link(route('benchmark'), '门店横向对比', '按大小店看规模、增长和变化贡献', '▥')}${link(route('trends'), '收入趋势', '企业与单店，查看最近一年的变化', '⌁')}${link(route('reviews', 'all'), '顾客声音', '逐店核心判断 → 值得保持与优先核查 → 引用证据', '◎')}</div>`;
   }
   let dashboardObserver = null;
   let dashboardTrendObserver = null;
@@ -607,7 +609,7 @@
       h = 220,
       plotH = h - top - bottom,
       span = w - left - right,
-      max = Math.ceil(Math.max(...rs.map((r) => r.net_revenue)) / 50000) * 50000;
+      max = Math.ceil(Math.max(1, ...rs.map((r) => r.net_revenue)) / 50000) * 50000;
     let body = '';
     for (let i = 0; i <= 4; i++) {
       const val = (max * i) / 4,
@@ -629,7 +631,7 @@
           `text-anchor="middle" class="dash-small"`,
         );
     });
-    return svgRoot(w, h, `${entity.label}本周24小时收入，单位万元`, body);
+    return svgRoot(w, h, `${entity.label}${currentLabel}24小时收入，单位万元`, body);
   }
   function chartLegend(items = []) {
     return items.map(([label, color]) => `<span><i style="background:${color}"></i>${label}</span>`).join('');
@@ -687,7 +689,7 @@
   );
   function diningMetrics(store = null) {
     const matches = (row) => store ? row.scope === 'store' && row['门店名称'] === store : row.scope === 'all';
-    const total = X.dining?.weekly.find(matches);
+    const total = X.dining?.[periodKey]?.find(matches);
     if (!total) return null;
     const measures = [
       ['堂食客流', 'dine_in_headcount', 'traffic_days', '人次', 0],
@@ -698,7 +700,7 @@
       ? `有数据 ${row[key]}/${row.expected_store_days} 个店日` : '';
     const cards = measures.map(([label, field, key, unit, digits]) => [
       label, total[field] == null ? '—' : show(total, field, digits) + ' ' + unit,
-      coverage(total, key) || '本周',
+      coverage(total, key) || currentLabel,
     ]);
     if (total.dine_in_headcount == null && total.estimated_table_turnover == null
         && !Number(total.excluded_orders)) return null;
@@ -712,7 +714,7 @@
 
   function openDiningDetail({ total, daily, measures, show, coverage }) {
     const exceptions = Number(total.excluded_orders)
-      ? `<p class="px-small-note">本周有 ${num(total.excluded_orders, 0)} 笔订单人数异常或不可用，已从客流剔除。${Number(total.excluded_registered_headcount) ? `可核对的原登记人数合计 ${num(total.excluded_registered_headcount, 0)} 人次。` : ''}</p>`
+      ? `<p class="px-small-note">${currentLabel}有 ${num(total.excluded_orders, 0)} 笔订单人数异常或不可用，已从客流剔除。${Number(total.excluded_registered_headcount) ? `可核对的原登记人数合计 ${num(total.excluded_registered_headcount, 0)} 人次。` : ''}</p>`
       : '';
     const days = daily.map((row) => `<tr><th scope="row">${esc(shortDate(row.business_date))}</th>${
       measures.map(([, field, key, , digits]) => {
@@ -762,12 +764,12 @@
       [
         '外卖收入占比',
         num(share * 100, 1) + '%',
-        `较上周 ${share - previousShare >= 0 ? '+' : ''}${num((share - previousShare) * 100, 1)} 个百分点`,
+        `较${previousLabel} ${share - previousShare >= 0 ? '+' : ''}${num((share - previousShare) * 100, 1)} 个百分点`,
       ],
     ];
     const dining = diningMetrics();
     shell(
-      `<div class="dash-title"><h1 tabindex="-1">周经营驾驶舱</h1><span>${esc(dateRange('current', true))} · ${rows.length} 家门店</span></div><div class="dash-verdict"><span>本周判断</span><p>${esc(content.headline)}</p><a href="${route('priorities')}">看依据 →</a></div>${D.availability.current ? kpis(cards, dining) : '<p>本周暂无可用经营数据。</p>'}<div class="dash-grid" style="--dash-columns:${STRUCTURE.dashboard.desktopColumns}">${panels.map(dashPanel).join('')}</div><section class="dash-store-section"><div class="dash-section-heading"><h2>进入门店</h2></div><div class="dash-store-links">${rows.map((r, i) => `<a href="${route('store', i)}"><b>${esc(short(r['门店名称']))}</b><span class="${r.wow_net_revenue_pct < 0 ? 'px-down' : 'px-up'}">${pct(r.wow_net_revenue_pct)} <i>环比</i></span><span aria-hidden="true">↗</span></a>`).join('')}</div></section>`,
+      `<div class="dash-title"><h1 tabindex="-1">${unit}经营驾驶舱</h1><span>${esc(dateRange('current', true))} · ${rows.length} 家门店</span></div><div class="dash-verdict"><span>${currentLabel}判断</span><p>${esc(content.headline)}</p><a href="${route('priorities')}">看依据 →</a></div>${D.availability.current ? kpis(cards, dining) : `<p>${currentLabel}暂无可用经营数据。</p>`}<div class="dash-grid" style="--dash-columns:${STRUCTURE.dashboard.desktopColumns}">${panels.map(dashPanel).join('')}</div><section class="dash-store-section"><div class="dash-section-heading"><h2>进入门店</h2></div><div class="dash-store-links">${rows.map((r, i) => `<a href="${route('store', i)}"><b>${esc(short(r['门店名称']))}</b><span class="${r.wow_net_revenue_pct < 0 ? 'px-down' : 'px-up'}">${pct(r.wow_net_revenue_pct)} <i>环比</i></span><span aria-hidden="true">↗</span></a>`).join('')}</div></section>`,
     );
     if (D.availability.current) bindDiningDetail(dining);
     if (document.getElementById('dash-trend-host')) {
@@ -822,8 +824,8 @@
     shell(
       `${storeCrumbs(i)}${heading(name, '先选择一个经营维度。详细表格与判断留在下一层。', 'STORE / 门店概览')}${kpis(
         [
-          ['订单营业收入', wan(r.current_net_revenue), '本周'],
-          ['收入环比', pct(r.wow_net_revenue_pct), '与上周相比'],
+          ['订单营业收入', wan(r.current_net_revenue), currentLabel],
+          ['收入环比', pct(r.wow_net_revenue_pct), `与${previousLabel}相比`],
           ['正向订单', num(r.current_positive_orders, 0) + ' 单', '营业分组表口径'],
           ['折后单均', num(r.current_post_discount_aov) + ' 元', '同口径收入 / 正向订单'],
         ],
@@ -855,15 +857,15 @@
       shell(
         `${storeCrumbs(i, ['餐段经营', route('meals', i)], [meal])}${heading(meal + ' · 经营事实', '本店整餐段汇总；可继续进入具体时段。', 'MEAL / 第三层')}${kpis(
           [
-            ['本周订单营业收入', wan(vals.current.revenue), '整餐段合计'],
-            ['上周订单营业收入', wan(vals.previous.revenue), '同一餐段'],
-            ['本周正向订单', num(vals.current.orders, 0) + ' 单', '整餐段合计'],
-            ['本周折后单均', num(vals.current.aov) + ' 元', '收入 / 正向订单'],
+            [`${currentLabel}订单营业收入`, wan(vals.current.revenue), '整餐段合计'],
+            [`${previousLabel}订单营业收入`, wan(vals.previous.revenue), '同一餐段'],
+            [`${currentLabel}正向订单`, num(vals.current.orders, 0) + ' 单', '整餐段合计'],
+            [`${currentLabel}折后单均`, num(vals.current.aov) + ' 元', '收入 / 正向订单'],
           ],
-        )}<div class="px-modules">${link(route('slots', i, meal), '继续看小时分布', '这个餐段本周、上周和同期的时段数值', '◷')}${link(route('meal-advice', i), '餐段判断与行动', '查看本店跨餐段的完整判断与下一步', '↗')}</div>${detail(
+        )}<div class="px-modules">${link(route('slots', i, meal), '继续看小时分布', `这个餐段${currentLabel}、${previousLabel}和同期的时段数值`, '◷')}${link(route('meal-advice', i), '餐段判断与行动', '查看本店跨餐段的完整判断与下一步', '↗')}</div>${detail(
           '整餐段三期数值对照',
           table(
-            ['指标', '本周', '上周', '去年同期'],
+            ['指标', currentLabel, previousLabel, '去年同期'],
             [
               [
                 '订单营业收入（元）',
@@ -898,7 +900,7 @@
       return;
     }
     shell(
-      `${storeCrumbs(i, ['餐段经营'])}${heading('餐段经营', '先看整体判断，再选择要核查的餐段。', 'OPERATIONS / 第二层')}${summary(ptext(node, 1))}<div class="px-modules">${allMeals.map((r) => link(route('meals', i, r.meal), r.meal, `本周收入 ${wan(r.periods.current.revenue)} · 上周 ${wan(r.periods.previous.revenue)}`, '◷')).join('')}${link(route('meal-advice', i), '经营判断与下一步', '本期表现、完整建议和全部引用依据', '↗')}${link(route('hourly', i), '全天时段图', '本店 24 小时收入分布', '⌁')}</div>`,
+      `${storeCrumbs(i, ['餐段经营'])}${heading('餐段经营', '先看整体判断，再选择要核查的餐段。', 'OPERATIONS / 第二层')}${summary(ptext(node, 1))}<div class="px-modules">${allMeals.map((r) => link(route('meals', i, r.meal), r.meal, `${currentLabel}收入 ${wan(r.periods.current.revenue)} · ${previousLabel} ${wan(r.periods.previous.revenue)}`, '◷')).join('')}${link(route('meal-advice', i), '经营判断与下一步', '本期表现、完整建议和全部引用依据', '↗')}${link(route('hourly', i), '全天时段图', '本店 24 小时收入分布', '⌁')}</div>`,
     );
   }
   function mealAdvice(i) {
@@ -913,7 +915,7 @@
       .sort((a, b) => a['时段'].localeCompare(b['时段']));
     shell(
       `${storeCrumbs(i, ['餐段经营', route('meals', i)], [meal, route('meals', i, meal)], ['时段明细'])}${heading(meal + ' · 时段明细', '金额单位：元。时段用于定位变化，整餐段判断见上一层。')}${table(
-        ['时段', '本周收入', '上周收入', '去年同期收入'],
+        ['时段', `${currentLabel}收入`, `${previousLabel}收入`, '去年同期收入'],
         rs.map((r) => [
           esc(r['时段']),
           num(r.current_net_revenue),
@@ -929,7 +931,7 @@
     const ps = [...a.querySelectorAll(':scope>p')];
     if (!leaf) {
       shell(
-        `${crumbs([['本周关注'], [title]])}${heading(title, '先看判断，再进入行动安排或数值依据。', 'PRIORITY / 企业重点')}${summary(ptext(a, 1))}<div class="px-modules">${link(route('advice', j, 'why'), '为什么关注', '本期表现、经营判断和可能原因', '?')}${link(route('advice', j, 'action'), '下一步怎么做', '责任角色、范围、复盘指标与调整条件', '→')}${link(route('advice', j, 'evidence'), '查数值依据', '核对支持该判断的具体经营事实', '▤')}</div>`,
+        `${crumbs([[`${currentLabel}关注`], [title]])}${heading(title, '先看判断，再进入行动安排或数值依据。', 'PRIORITY / 企业重点')}${summary(ptext(a, 1))}<div class="px-modules">${link(route('advice', j, 'why'), '为什么关注', '本期表现、经营判断和可能原因', '?')}${link(route('advice', j, 'action'), '下一步怎么做', '责任角色、范围、复盘指标与调整条件', '→')}${link(route('advice', j, 'evidence'), '查数值依据', '核对支持该判断的具体经营事实', '▤')}</div>`,
       );
       return;
     }
@@ -966,13 +968,13 @@
       shell(
         `${storeCrumbs(i, ['菜品结构', route('menu', i)], [p.category, route('menu', i, p.category)], [p.name])}${heading(p.name, '原品项独立保留；不同名称和规格不合并销量。', 'PRODUCT / 菜品详情')}${kpis(
           [
-            ['本周菜品收入', wan(c), '菜品本身收入'],
-            ['上周菜品收入', wan(pr), '未见记录显示 —'],
-            ['本周销量', num(productValue(p, 'current', 'quantity')), '原品项单位'],
-            ['上周销量', num(productValue(p, 'previous', 'quantity')), '原品项单位'],
+            [`${currentLabel}菜品收入`, wan(c), '菜品本身收入'],
+            [`${previousLabel}菜品收入`, wan(pr), '未见记录显示 —'],
+            [`${currentLabel}销量`, num(productValue(p, 'current', 'quantity')), '原品项单位'],
+            [`${previousLabel}销量`, num(productValue(p, 'previous', 'quantity')), '原品项单位'],
           ],
         )}${table(
-          ['订单分类', '本周销量', '上周销量', '本周收入（元）', '上周收入（元）'],
+          ['订单分类', `${currentLabel}销量`, `${previousLabel}销量`, `${currentLabel}收入（元）`, `${previousLabel}收入（元）`],
           [
             ...new Set([...Object.keys(p.periods.current || {}), ...Object.keys(p.periods.previous || {})]),
           ].map((ch) => [
@@ -1009,7 +1011,7 @@
           part
             .map(
               (p) =>
-                `<a class="px-store" href="${route('menu', i, category, p.id)}"><h3>${esc(p.name)}</h3><div class="px-store-revenue"><strong>${wan(productValue(p, 'current', 'revenue'))}</strong><span>本周菜品收入</span></div><p>上周 ${wan(productValue(p, 'previous', 'revenue'))}</p>${p.linked && p.linked !== p.name ? `<p>关联：${esc(p.linked)}</p>` : ''}<div class="px-store-foot">查看销量与渠道 →</div></a>`,
+                `<a class="px-store" href="${route('menu', i, category, p.id)}"><h3>${esc(p.name)}</h3><div class="px-store-revenue"><strong>${wan(productValue(p, 'current', 'revenue'))}</strong><span>${currentLabel}菜品收入</span></div><p>${previousLabel} ${wan(productValue(p, 'previous', 'revenue'))}</p>${p.linked && p.linked !== p.name ? `<p>关联：${esc(p.linked)}</p>` : ''}<div class="px-store-foot">查看销量与渠道 →</div></a>`,
             )
             .join('') || '<p>没有匹配菜品</p>';
         document.getElementById('px-product-paging').innerHTML =
@@ -1035,7 +1037,7 @@
       .filter((p) => !p.fee && productValue(p, 'current', 'revenue') !== null)
       .sort((a, b) => productValue(b, 'current', 'revenue') - productValue(a, 'current', 'revenue'));
     shell(
-      `${storeCrumbs(i, ['菜品结构'])}${heading('菜品结构', '按可核验品类组织，其余保留待确认。', 'MENU / 第二层')}${leaders.length ? summary(`${leaders[0].name}本周菜品收入为 ${wan(productValue(leaders[0], 'current', 'revenue'))}元。`, '本店收入最高的实物品项') : ''}${ptext(reviews.get(name)?.querySelector('[data-review-section="dishes"]'), 1) ? summary(ptext(reviews.get(name)?.querySelector('[data-review-section="dishes"]'), 1), '经营判断') : ''}<div class="px-modules">${cats.map((c) => link(route('menu', i, c), c, `${ps.filter((p) => p.category === c).length} 个原品项记录 · 本周收入 ${wan(ps.filter((p) => p.category === c).reduce((s, p) => s + (productValue(p, 'current', 'revenue') || 0), 0))}`, '≋')).join('')}</div><p class="px-small-note">本页为基础品类视角，不等同于厨房档口。当前目录用于导航，不回溯认定上周所属档口。金额为菜品本身收入，不与总览订单营业收入相加。</p>`,
+      `${storeCrumbs(i, ['菜品结构'])}${heading('菜品结构', '按可核验品类组织，其余保留待确认。', 'MENU / 第二层')}${leaders.length ? summary(`${leaders[0].name}${currentLabel}菜品收入为 ${wan(productValue(leaders[0], 'current', 'revenue'))}元。`, '本店收入最高的实物品项') : ''}${ptext(reviews.get(name)?.querySelector('[data-review-section="dishes"]'), 1) ? summary(ptext(reviews.get(name)?.querySelector('[data-review-section="dishes"]'), 1), '经营判断') : ''}<div class="px-modules">${cats.map((c) => link(route('menu', i, c), c, `${ps.filter((p) => p.category === c).length} 个原品项记录 · ${currentLabel}收入 ${wan(ps.filter((p) => p.category === c).reduce((s, p) => s + (productValue(p, 'current', 'revenue') || 0), 0))}`, '≋')).join('')}</div><p class="px-small-note">本页为基础品类视角，不等同于厨房档口。当前目录用于导航，不回溯认定${previousLabel}所属档口。金额为菜品本身收入，不与总览订单营业收入相加。</p>`,
     );
   }
   function orders(i, group) {
@@ -1044,7 +1046,7 @@
     if (!X.orders.some((item) => item.store === name)) {
       shell(
         `${storeCrumbs(i, ['堂食订单结构'])}${heading('堂食订单结构', '营业汇总口径', 'ORDERS / 堂食')}${table(
-          ['指标', '本周', '上周'],
+          ['指标', currentLabel, previousLabel],
           [
             [
               '正向订单',
@@ -1053,7 +1055,7 @@
             ],
             ['订单营业收入（元）', num(row.current_dine_in_revenue), num(row.previous_dine_in_revenue)],
           ],
-        )}<p class="px-small-note">用餐人数分组需同周已结账订单明细。</p>`,
+        )}<p class="px-small-note">用餐人数分组需同期已结账订单明细。</p>`,
       );
       return;
     }
@@ -1064,7 +1066,7 @@
     if (group) {
       shell(
         `${storeCrumbs(i, ['堂食订单结构', route('orders', i)], [group])}${heading(group + ' · 堂食已结账订单', '按源表用餐人数分组，保留已结账范围。')}${table(
-          ['指标', '本周', '上周'],
+          ['指标', currentLabel, previousLabel],
           [
             ['记录数', num(c(group)?.records, 0), num(p(group)?.records, 0)],
             ['订单收入（元）', num(c(group)?.income), num(p(group)?.income)],
@@ -1075,12 +1077,12 @@
             ],
             ['订单优惠（元）', num(c(group)?.discount), num(p(group)?.discount)],
           ],
-        )}<p class="px-small-note">本周 ${esc(dateRange('current'))}，上周 ${esc(dateRange('previous'))}。订单明细与营业汇总分别呈现，不重复加总收入。</p>`,
+        )}<p class="px-small-note">${currentLabel} ${esc(dateRange('current'))}，${previousLabel} ${esc(dateRange('previous'))}。订单明细与营业汇总分别呈现，不重复加总收入。</p>`,
       );
       return;
     }
     shell(
-      `${storeCrumbs(i, ['堂食订单结构'])}${heading('堂食订单结构', '从总收入变化，进一步看不同用餐人数的订单。', 'ORDERS / 新增数据')}${summary('按已结账堂食订单的用餐人数分组，比较本周和上周。', '统计口径')}<div class="px-modules">${gs.map((g) => link(route('orders', i, g), g, `本周 ${num(c(g)?.records, 0)} 条 · 上周 ${num(p(g)?.records, 0)} 条；收入 ${wan(c(g)?.income)}`, '▤')).join('')}</div><p class="px-small-note">仅使用用餐方式为“堂食”的已结账记录；人数分组不等同于桌台类型，不据此推算取消率或未结账损失。</p>`,
+      `${storeCrumbs(i, ['堂食订单结构'])}${heading('堂食订单结构', '从总收入变化，进一步看不同用餐人数的订单。', 'ORDERS / 新增数据')}${summary(`按已结账堂食订单的用餐人数分组，比较${currentLabel}和${previousLabel}。`, '统计口径')}<div class="px-modules">${gs.map((g) => link(route('orders', i, g), g, `${currentLabel} ${num(c(g)?.records, 0)} 条 · ${previousLabel} ${num(p(g)?.records, 0)} 条；收入 ${wan(c(g)?.income)}`, '▤')).join('')}</div><p class="px-small-note">仅使用用餐方式为“堂食”的已结账记录；人数分组不等同于桌台类型，不据此推算取消率或未结账损失。</p>`,
     );
   }
   function takeaway(i, platform) {
@@ -1095,13 +1097,13 @@
       ];
       shell(
         `${storeCrumbs(i, ['外卖渠道与费用'])}${heading('外卖渠道与费用', '营业汇总口径', 'DELIVERY / 外卖')}${table(
-          ['平台收入（元）', '本周', '上周'],
+          ['平台收入（元）', currentLabel, previousLabel],
           channels.map(([label, key]) => [
             label,
             num(row['current_' + key + '_delivery_revenue']),
             num(row['previous_' + key + '_delivery_revenue']),
           ]),
-        )}<p class="px-small-note">费用、退款与订单状态需同周平台订单明细。</p>`,
+        )}<p class="px-small-note">费用、退款与订单状态需同期平台订单明细。</p>`,
       );
       return;
     }
@@ -1112,7 +1114,7 @@
         p = get(platform, 'previous');
       shell(
         `${storeCrumbs(i, ['外卖渠道与费用', route('takeaway', i)], [platform])}${heading(platform + ' · 收入与费用', '费用保留源表口径，可用于核查增长质量。', 'CHANNEL / 平台详情')}${table(
-          ['指标', '本周', '上周'],
+          ['指标', currentLabel, previousLabel],
           [
             ['订单记录数', num(c?.records, 0), num(p?.records, 0)],
             ...[
@@ -1125,21 +1127,21 @@
           ],
         )}${detail(
           '查看订单状态范围',
-          `<p>本周：${esc(
+          `<p>${currentLabel}：${esc(
             Object.entries(c?.statuses || {})
               .map(([k, v]) => `${k} ${v} 条`)
               .join('；'),
-          )}</p><p>上周：${esc(
+          )}</p><p>${previousLabel}：${esc(
             Object.entries(p?.statuses || {})
               .map(([k, v]) => `${k} ${v} 条`)
               .join('；'),
           )}</p>`,
-        )}<p class="px-small-note">费用、收入和顾客实付是不同源字段，不重复扣减，也不据此称为利润；包含源表有效订单范围内尚未完成的记录。</p>`,
+        )}<p class="px-small-note">费用、收入和顾客实付分别取自订单明细字段。统计包含源表有效订单范围内尚未完成的记录。</p>`,
       );
       return;
     }
     shell(
-      `${storeCrumbs(i, ['外卖渠道与费用'])}${heading('外卖渠道与费用', '先选择平台，再查看费用、退款与订单状态。', 'DELIVERY / 新增数据')}<div class="px-modules">${gs.map((g) => link(route('takeaway', i, g), g, `本周营业收入 ${wan(get(g, 'current')?.income)}；${num(get(g, 'current')?.records, 0)} 条订单记录`, '↗')).join('')}</div>${summary('营业收入、商家活动支出和退款按平台分别汇总。', '统计口径')}`,
+      `${storeCrumbs(i, ['外卖渠道与费用'])}${heading('外卖渠道与费用', '先选择平台，再查看费用、退款与订单状态。', 'DELIVERY / 新增数据')}<div class="px-modules">${gs.map((g) => link(route('takeaway', i, g), g, `${currentLabel}营业收入 ${wan(get(g, 'current')?.income)}；${num(get(g, 'current')?.records, 0)} 条订单记录`, '↗')).join('')}</div>${summary('营业收入、商家活动支出和退款按平台分别汇总。', '统计口径')}`,
     );
   }
   function voiceStore(i) {
@@ -1150,7 +1152,7 @@
   }
   const voiceTone = (t) => ({ keep: '值得保持', priority: '优先核实', check: '先做核查' })[t];
   function voiceCloud(items) {
-    return `<div class="px-wordcloud" aria-label="本周评价主题词云">${items.map((v, j) => `<a class="px-cloud-${v.tone} px-cloud-size-${v.tone === 'priority' ? 0 : v.tone === 'check' ? 1 : 2}" href="${v.href}">${esc(v.label)}</a>`).join('')}</div><p class="px-small-note">绿色为值得保持，暖色为待核查；字号仅强调阅读重点，不表示提及次数或满意率。</p>`;
+    return `<div class="px-wordcloud" aria-label="${currentLabel}评价主题词云">${items.map((v, j) => `<a class="px-cloud-${v.tone} px-cloud-size-${v.tone === 'priority' ? 0 : v.tone === 'check' ? 1 : 2}" href="${v.href}">${esc(v.label)}</a>`).join('')}</div><p class="px-small-note">绿色为值得保持，暖色为待核查；字号仅强调阅读重点，不表示提及次数或满意率。</p>`;
   }
   function customerReviews(key) {
     if (key === 'all') {
@@ -1178,7 +1180,7 @@
           href: route('review-topic', voiceIndex(theme.store_name), theme.id),
         }));
       shell(
-        `${crumbs([['顾客声音']])}${heading('顾客记住了什么，哪里值得先改。', '先读经营判断，再按门店查看主题；原文只在证据层出现。', 'VOICE / 经营解读')}${summary(V.overview, '本周判断')}<section class="px-section"><div class="px-section-head"><h2>本周先看这三件事</h2></div><div class="px-priorities">${priorities.map((p) => `<a class="px-priority" href="${route('review-topic', voiceIndex(p.store_name), p.theme_id)}"><span class="px-muted">建议核查</span><h3>${esc(p.title)}</h3><p>${esc(p.reason)}</p><span class="px-link">看判断与行动 →</span></a>`).join('')}</div></section><section class="px-section"><h2>一眼看见本周的主题</h2>${voiceCloud(clouds)}</section><section class="px-section"><div class="px-section-head"><h2>逐店读一句话</h2><p>选择门店，继续看值得保持和优先核查的事</p></div><div class="px-stores">${V.stores.map((s) => `<a class="px-store px-voice-store" href="${route('reviews', voiceIndex(s.store_name))}"><span class="px-muted">${esc(short(s.store_name))}</span><h3>${esc(s.headline)}</h3><div class="px-store-foot">进入本店解读 →</div></a>`).join('')}</div></section><p class="px-small-note">只基于本周已同步评价，保留正反反馈并合并相同正文。评价是核查线索，不直接解释营业变化。</p>`,
+        `${crumbs([['顾客声音']])}${heading('顾客记住了什么，哪里值得先改。', '先读经营判断，再按门店查看主题；原文只在证据层出现。', 'VOICE / 经营解读')}${summary(V.overview, `${currentLabel}判断`)}<section class="px-section"><div class="px-section-head"><h2>${currentLabel}先看这三件事</h2></div><div class="px-priorities">${priorities.map((p) => `<a class="px-priority" href="${route('review-topic', voiceIndex(p.store_name), p.theme_id)}"><span class="px-muted">建议核查</span><h3>${esc(p.title)}</h3><p>${esc(p.reason)}</p><span class="px-link">看判断与行动 →</span></a>`).join('')}</div></section><section class="px-section"><h2>一眼看见${currentLabel}的主题</h2>${voiceCloud(clouds)}</section><section class="px-section"><div class="px-section-head"><h2>逐店读一句话</h2><p>选择门店，继续看值得保持和优先核查的事</p></div><div class="px-stores">${V.stores.map((s) => `<a class="px-store px-voice-store" href="${route('reviews', voiceIndex(s.store_name))}"><span class="px-muted">${esc(short(s.store_name))}</span><h3>${esc(s.headline)}</h3><div class="px-store-foot">进入本店解读 →</div></a>`).join('')}</div></section><p class="px-small-note">只基于${currentLabel}已同步评价，保留正反反馈并合并相同正文。评价是核查线索，不直接解释营业变化。</p>`,
       );
       return;
     }
@@ -1207,7 +1209,7 @@
         )
         .join(
           '',
-        )}</div>${priority ? summary(priority.action, '下周先做一件事') : ''}<p class="px-small-note">这里给出经营解读；需要核对时，进入相应主题查看证据。相同正文已合并，不将纯评分解释成具体菜品意见。</p>`,
+        )}</div>${priority ? summary(priority.action, `${nextLabel}先做一件事`) : ''}<p class="px-small-note">这里给出经营解读；需要核对时，进入相应主题查看证据。相同正文已合并，不将纯评分解释成具体菜品意见。</p>`,
     );
   }
   function voiceTopic(i, id, evidence = false) {
@@ -1258,7 +1260,7 @@
        '门店 → 堂食订单结构或外卖渠道与费用',
        '有同域明细时展示用餐人数、平台费用和订单状态',
      ],
-     ['顾客评价', '顾客声音 → 主题 → 引用依据', '本周已同步评价，引用最小正文片段'],
+     ['顾客评价', '顾客声音 → 主题 → 引用依据', `${currentLabel}已同步评价，引用最小正文片段`],
    ],
  )}`);
   }
@@ -1282,7 +1284,7 @@
       else if (page === 'allstores') home(true);
       else if (page === 'priorities')
         shell(
-          `${crumbs([['经营建议']])}${heading('本周经营建议', '选择一个问题，再查看判断、行动与依据。')}${priorityCards()}<section class="px-section">${link(route('reviews', 'all'), '顾客声音解读', '逐店看值得保持与优先核查的体验问题', '◎')}</section>`,
+          `${crumbs([['经营建议']])}${heading(`${currentLabel}经营建议`, '选择一个问题，再查看判断、行动与依据。')}${priorityCards()}<section class="px-section">${link(route('reviews', 'all'), '顾客声音解读', '逐店看值得保持与优先核查的体验问题', '◎')}</section>`,
         );
       else if (page === 'store') store(Number(arg));
       else if (page === 'meals') meals(Number(arg), arg2);
