@@ -1041,17 +1041,37 @@
     }).join('')}</ul>`;
   }
 
+  function mealComparisonChart(meals, format) {
+    const entries = meals.filter((meal) => [meal.periods.current.revenue, meal.periods.previous.revenue].some(measured));
+    if (!entries.length) return '<p class="px-module-empty">暂无可用餐段数据</p>';
+    const amounts = entries.flatMap((meal) => [meal.periods.current.revenue, meal.periods.previous.revenue]).filter(measured).map(Number);
+    const low = Math.min(0, ...amounts), span = Math.max(0, ...amounts) - low || 1;
+    return `<ul class="px-module-bars">${entries.map((meal) => {
+      const bars = ['current', 'previous'].map((key, index) => {
+        const value = meal.periods[key].revenue;
+        if (!measured(value)) return '';
+        return `<rect class="px-meal-${key}" x="${100 * (Math.min(0, value) - low) / span}" y="${index * 9}" width="${100 * Math.abs(value) / span}" height="7"/>`;
+      }).join('');
+      const current = format(meal.periods.current.revenue), previous = format(meal.periods.previous.revenue);
+      return `<li><span>${esc(meal.meal)}</span><svg viewBox="0 0 100 16" preserveAspectRatio="none" role="img" aria-label="本期 ${esc(current)}，上期 ${esc(previous)}"><title>本期 ${esc(current)} · 上期 ${esc(previous)}</title>${bars}</svg><strong>${esc(current)}</strong></li>`;
+    }).join('')}</ul>`;
+  }
+
+  function storeWordCloud(voice) {
+    if (!voice?.words?.length) return '<p class="px-module-empty">本期暂无可展示的评价词</p>';
+    const terms = cloudLayout(voice.words, 350, 190).map(({ x, y, font, word, index }) =>
+      `<text class="px-cloud-color-${index % 4}" x="${x}" y="${y}" font-size="${font}" text-anchor="middle" dominant-baseline="central"><title>${esc(word.label)} · ${word.count} 条</title>${esc(word.label)}</text>`).join('');
+    return `<svg viewBox="0 0 350 190" role="img" aria-label="本店顾客评价词云">${terms}</svg>`;
+  }
+
   function store(i) {
     const row = rows[i], name = row['门店名称'];
     const revenue = (amount) => kpiValue(kpiCatalog.net_revenue, amount);
     const counts = (amount) => num(amount, 0) + ' 单';
-    const categories = new Map();
-    for (const product of X.products.filter((item) => item.store === name && !item.fee)) {
-      const value = productValue(product, 'current', 'revenue');
-      if (measured(value)) categories.set(product.category, (categories.get(product.category) || 0) + value);
-    }
-    const mealRows = X.meals.filter((meal) => meal.store === name)
-      .map((meal) => [meal.meal, meal.periods.current.revenue]);
+    const products = X.products.filter((item) => item.store === name && !item.fee)
+      .map((item) => [item.name, productValue(item, 'current', 'revenue')])
+      .filter((entry) => measured(entry[1])).sort((a, b) => b[1] - a[1]);
+    const meals = X.meals.filter((meal) => meal.store === name);
     const currentOrders = X.orders.filter((order) => order.store === name && order.period === 'current');
     const orderRows = currentOrders.map((order) => [order.group, order.records]);
     const channelRows = [
@@ -1059,7 +1079,6 @@
       ['淘宝闪购／饿了么', 'eleme'],
       ['京东', 'jd'],
     ].map(([label, key]) => [label, row['current_' + key + '_delivery_revenue']]);
-    const reviewRows = (voiceStore(i)?.words || []).map((word) => [word.label, word.count]);
     const netHistory = kpiEntities[name]?.history?.[defaultGrain]?.slice(-9) || [];
     const trendAvailable = netHistory.some((slot) => [slot.current?.net_revenue, slot.prior?.net_revenue].some(measured));
     const trend = trendAvailable ? kpiGraphic(kpiCatalog.net_revenue, 'net_revenue', netHistory, 300, true).html
@@ -1068,11 +1087,11 @@
     const orderCoverage = observedDays < expectedDays ? ` · 覆盖 ${observedDays}/${expectedDays} 天` : '';
     const orderHint = orderRows.length ? '按用餐人数 · 订单数' + orderCoverage : '缺少同期堂食订单明细';
     const previews = [
-      ['餐段经营', '各餐段订单营业收入', route('meals', i), miniBars(mealRows, revenue)],
-      ['菜品结构', '收入前五的菜品分类', route('menu', i), miniBars([...categories].sort((a, b) => b[1] - a[1]), revenue)],
+      ['餐段经营', '本期（紫）与上期（灰）收入', route('meals', i), mealComparisonChart(meals, revenue)],
+      ['菜品结构', '菜品收入前五', route('menu', i), miniBars(products, revenue)],
       ['堂食订单结构', orderHint, route('orders', i), miniBars(orderRows, counts)],
       ['外卖渠道与费用', '各平台外卖收入', route('takeaway', i), miniBars(channelRows, revenue)],
-      ['顾客声音', '评价主题 · 提及条数', route('reviews', i), miniBars(reviewRows, (count) => num(count, 0) + ' 条')],
+      ['顾客声音', '本期评价提及的词语', route('reviews', i), storeWordCloud(voiceStore(i))],
       ['收入趋势', '本期历史与去年同期', route('kpi', 'net_revenue', name), trend],
     ];
     shell(`${storeCrumbs(i)}${heading(name, `${periodKey === 'monthly' ? '月度' : '周度'} · ${dateRange('current', true)}`)}

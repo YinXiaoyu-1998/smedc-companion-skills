@@ -1938,6 +1938,9 @@ body.px-sidebar-collapsed {
   text-align: right;
   font-variant-numeric: tabular-nums;
 }
+.px-module-bars li > svg { height: 16px; }
+.px-meal-current { fill: var(--px-accent); }
+.px-meal-previous { fill: #8590a8; }
 .px-module-bars li > i {
   position: relative;
   height: 8px;
