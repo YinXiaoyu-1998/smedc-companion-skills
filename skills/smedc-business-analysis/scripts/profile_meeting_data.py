@@ -8,6 +8,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+from cockpit_kpis import cockpit_kpis, dining_rows
 from identity import organization_name_from_current_user_file, organization_name_from_metadata
 from report_common import (
     COMPARISON_METRICS,
@@ -32,7 +33,7 @@ from report_common import (
     write_json,
 )
 from revenue_trend import monthly_trend_rows, weekly_trend_rows, write_revenue_views
-from weekly_dining import FACT_FIELDS, TRAFFIC, TURNOVER, dining_facts
+from weekly_dining import FACT_FIELDS, TRAFFIC, TURNOVER, dining_facts, order_size_rows
 
 
 def comparison_fieldnames() -> list[str]:
@@ -115,12 +116,16 @@ def profile_meeting_data(
         ("store_driver_summary.csv", drivers, list(drivers[0]) if drivers else ["门店名称", "basis"]),
         ("star_problem_stores.csv", store_segments, list(store_segments[0]) if store_segments else ["门店名称", "segment"]),
     ]
-    dining_daily, dining_totals = dining_facts(
-        rows_for(bundle, TRAFFIC),
-        rows_for(bundle, TURNOVER),
-        sorted(row["门店名称"] for row in comparisons if row.get("current_rows")),
-        windows["current"],
-    )
+    current_stores = sorted(row["门店名称"] for row in comparisons if row.get("current_rows"))
+    traffic, turnover = dining_rows(bundle, TRAFFIC), dining_rows(bundle, TURNOVER)
+    dining_daily, dining_totals = dining_facts(traffic, turnover, current_stores, windows["current"])
+    cockpit_filename = f"{report_type}_cockpit_kpis.json"
+    write_json(output_dir / cockpit_filename, cockpit_kpis(bundle, current_stores, traffic, turnover))
+    order_size_output = []
+    if order_sizes := order_size_rows(traffic, current_stores, windows):
+        filename = f"{report_type}_dine_in_order_sizes.json"
+        write_json(output_dir / filename, {"rows": order_sizes})
+        order_size_output.append(filename)
     dining_tables = [
         (f"{report_type}_dine_in_{suffix}.csv", rows, FACT_FIELDS)
         for suffix, rows in (("by_day", dining_daily), ("totals", dining_totals))
@@ -131,6 +136,8 @@ def profile_meeting_data(
 
     summary_name = f"{report_type}_meeting_summary.json"
     outputs = [
+        cockpit_filename,
+        *order_size_output,
         *(filename for filename, _, _ in dining_tables),
         *write_revenue_views(bundle, output_dir, report_type),
         *(filename for filename, _, _ in store_tables),

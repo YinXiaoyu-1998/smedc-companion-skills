@@ -165,6 +165,22 @@ class PartitionExtractTests(unittest.TestCase):
                 self.assertEqual(bundle['resultsByJobId']['total']['rows'], [{'revenue': 30 if report_id == 'one' else 10}])
                 self.assertEqual(bundle['sharedDownload']['reportId'], report_id)
 
+    def test_cockpit_aggregates_preserve_missing_values_and_real_zero(self):
+        import partition_download_plan as planner
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            responses = root / "responses"
+            extract = planner.make_extract({"dataset": "business", "enterpriseName": "企业",
+                                            "startDate": "20240201", "endDate": "20240202"})
+            self.save_download(root, responses, extract, [("2024-02-01", ""), ("2024-02-02", 0)], "missing")
+            manifest = self.aggregate_manifest([extract])
+            manifest["jobs"][0]["input"]["groupBy"] = ["business_date"]
+            manifest["jobs"][0]["preserveMissingSums"] = True
+            loader.materialize(manifest, json.loads(REGISTRY.read_text()), responses)
+            rows = json.loads((responses / "query-results/total.json").read_text())["rows"]
+            self.assertEqual(rows, [{"business_date": "2024-02-01", "revenue": None},
+                                    {"business_date": "2024-02-02", "revenue": 0}])
+
     def test_duplicate_partition_identity_does_not_double_count(self):
         import partition_download_plan as planner
         with tempfile.TemporaryDirectory() as temporary:

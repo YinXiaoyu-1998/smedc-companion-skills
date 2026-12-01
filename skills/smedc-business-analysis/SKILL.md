@@ -76,6 +76,7 @@ verified service rollout and tenant configuration, in addition to the core-appro
    coverage_business.json
    coverage_dishes.json
    coverage_dish_catalog.json
+   coverage_in_store_orders.json
    query_manifest.json
    partition-extracts/
    query-results/
@@ -89,7 +90,7 @@ verified service rollout and tenant configuration, in addition to the core-appro
 
 4. Call `list_structured_datasets` and save the full returned envelope as `registry_response.json`.
 
-5. For weekly and monthly reports, read [the dashboard procedure](references/weekly-dashboard.md#堂食客流与估算翻台) before requesting coverage and preparing headcount exclusions. Call `describe_structured_dataset_coverage` once for each canonical dataset, in this order: `business`, `dishes`, `dish_catalog`. Save the envelopes as `coverage_business.json`, `coverage_dishes.json`, and `coverage_dish_catalog.json`. After selecting `enterpriseName`, obtain scoped business/dishes coverage with that enterprise and the same `storeNameContains` used for the report, once the release gate is met. Generated `coverageRequests[]` records these exact inputs; repeat coverage and regenerate the plan if the selection changes. Do not infer `storeIds` from coverage.
+5. For weekly and monthly reports, read [the dashboard procedure](references/weekly-dashboard.md#堂食客流与估算翻台) before requesting coverage and preparing headcount exclusions. Call `describe_structured_dataset_coverage` once for each canonical dataset, in this order: `business`, `dishes`, `dish_catalog`. Save the envelopes as `coverage_business.json`, `coverage_dishes.json`, and `coverage_dish_catalog.json`. After selecting `enterpriseName`, obtain scoped business/dishes coverage, and scoped `in_store_orders` coverage for weekly and monthly reports, using that enterprise and the report's store selection. Save the order coverage as `coverage_in_store_orders.json`. Generated `coverageRequests[]` records these exact inputs; repeat coverage and regenerate the plan if the selection changes. Do not infer `storeIds` from coverage.
 
 6. Choose the exact `enterpriseName` shown in both partition coverage responses, then run `python3 scripts/build_query_plan.py` with that selector, the saved current-user response, the requested report type, and date windows:
 
@@ -111,7 +112,7 @@ verified service rollout and tenant configuration, in addition to the core-appro
      --output runs/RUN_ID/query_manifest.json
    ```
 
-   Use `--report-type diagnosis`, `weekly`, or `monthly`. For an explicit list of stores, pass `--store-names` followed by their exact full names. Add `--store-name-contains` only when the employee requests a store-name scope; omit it for the complete enterprise. The option accepts 1–20 trimmed, NFC-normalized nonblank fragments of at most 255 characters each and keeps a store when its name contains any fragment (case-sensitive). The same filter applies to business and dishes before local aggregation, across current, previous, YoY, and trend windows. `全体门店` in a filtered report means the selected stores' combined total. Every extract selector and business/dishes coverage request carries the same service-side scope. Local name checks validate the service result; a scoped download containing an out-of-scope store is a contract failure, not a reason to silently drop its rows. Do not narrow it using `storeIds` inferred from coverage, which can omit stores without merchant IDs. Do not apply a one-off filter only to the rendered report or only to the current period. Data coverage decides which modules can be shown; it must never change the requested reporting period.
+   Use `--report-type diagnosis`, `weekly`, or `monthly`. For an explicit list of stores, pass `--store-names` followed by their exact full names. Add `--store-name-contains` only when the employee requests a store-name scope; omit it for the complete enterprise. The option accepts 1–20 trimmed, NFC-normalized nonblank fragments of at most 255 characters each and keeps a store when its name contains any fragment (case-sensitive). The same filter applies before local aggregation to business, dishes, and available store orders across their reporting and history windows. `全体门店` in a filtered report means the selected stores' combined total. Every partition extract selector and scoped coverage request carries the same service-side selection. Local name checks validate the service result; a scoped download containing an out-of-scope store is a contract failure, not a reason to silently drop its rows. Do not narrow it using `storeIds` inferred from coverage, which can omit stores without merchant IDs. Do not apply a one-off filter only to the rendered report or only to the current period. Data coverage decides which modules can be shown; it must never change the requested reporting period.
 
 7. Check `releaseGate` before executing any generated extract. Business slices stay within a natural month; dishes and store-order slices contain at most seven inclusive days. Adjacent/overlapping reporting windows are merged before slicing, so current/previous/YoY/year-trend coverage does not duplicate downloads.
 
@@ -129,6 +130,8 @@ verified service rollout and tenant configuration, in addition to the core-appro
      --registry-response runs/RUN_ID/registry_response.json \
      --responses-dir runs/RUN_ID
    ```
+
+   Read the dashboard procedure for checking unusual party sizes across all downloaded dates. Pass the reviewed private ledger with `--headcount-exclusions` when applicable. Store-day facts keep only sanitized counts and sums.
 
 10. Run `python3 scripts/assemble_query_bundle.py` to assemble the bundle:
 
@@ -209,11 +212,11 @@ python3 scripts/partition_download_plan.py release-report --index runs/shared_do
 
 Release is idempotent; the ledger persists after source CSV cleanup. Release and result-recording CLI updates serialize on a local ledger lock (POSIX flock or Windows byte-range locking). Plan merging/splitting must finish before concurrent consumers read or release that ledger.
 
-## Revenue Trend Interaction
+## 企业全景驾驶舱 KPI History
 
-Weekly reports download and aggregate the latest 52 complete seven-day windows ending on the requested current-period end, plus 52 matching windows ending on the requested YoY-period end. Treat this as a rolling year (364 days), not a calendar year. Keep the requested reporting period and other report modules unchanged. Missing weeks retain their positions and unknown values; do not connect lines across gaps.
+Weekly and monthly reports show the same six KPI cards for the enterprise and every current-period store, with the current value followed by the relative year-over-year and period-over-period changes. Open any card to see the rolling year. The daily view has 365 calendar positions with prior-year month/day alignment. The weekly view has 52 seven-day windows ending on the requested current and YoY endpoints. The monthly view has 12 complete calendar months, paired with the same months one year earlier. The report type determines the default history grain. Each view supports selecting a date range and shows current bars alongside prior-year points and lines. Missing values retain their calendar position and break the line. An unmatched February 29 has an empty prior slot.
 
-The self-contained HTML starts with the full year. Employees can drag either edge of the overview to resize the displayed interval, drag the selected interval to move it, or choose its start and end from labeled selectors. Shortcuts show the latest 2, 5, or 16 weeks and restore the full year. The current-period bars and prior-year line with points share the same selected positions. Switching stores preserves the interval. Monthly reports download and aggregate the latest 12 complete calendar months, plus the matching 12 months from the previous year. If the requested end falls within an incomplete month, end the trend at the last complete month. Month-specific controls show the latest two months or restore the full year; arbitrary monthly intervals use the same overview and selectors. Previously generated HTML is static; generate a new report with a new query plan to obtain the expanded history.
+Business, table-turnover and authorized settled dine-in facts come from store-day aggregates. Weekly and monthly planners request the covered portion of the shared current/prior history for store orders. Review the [calculation and coverage rules](references/weekly-dashboard.md#六项指标与同比环比) before writing operating judgments. Older saved bundles retain any supported current values and available trend positions. Generate a new plan and report to acquire expanded histories.
 
 ## Partial Reports
 

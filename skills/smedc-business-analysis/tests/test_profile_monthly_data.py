@@ -103,6 +103,7 @@ class ProfileMonthlyDataTests(unittest.TestCase):
                 "store_driver_summary.csv",
                 "star_problem_stores.csv",
                 "monthly_meeting_summary.json",
+                "monthly_cockpit_kpis.json",
             },
         )
 
