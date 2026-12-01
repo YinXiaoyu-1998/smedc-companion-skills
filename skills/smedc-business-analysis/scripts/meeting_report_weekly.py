@@ -610,7 +610,7 @@ def build_payload(
 
     return {
         "meta": {
-            "title": f"{report_company}{unit}经营会报",
+            "title": f"{report_company} · 企业全景驾驶舱（自然{unit}）",
             "company": report_company,
             "generated": date.today().isoformat(),
             **summary["meta"],

@@ -55,7 +55,7 @@ class BusinessAdvisoryTests(unittest.TestCase):
                           "value": row[field], "label": "该门店本期订单营业收入（元）", "format": "number"}],
             "action": {"owner_role": "运营督导", "scope": row["门店名称"],
                        "steps": ["核对营业天数和渠道结构，选择一家条件接近的试点店。"],
-                       "review_after": "下次经营会", "primary_metric": "同口径订单营业收入",
+                       "review_after": "七个营业日后", "primary_metric": "同口径订单营业收入",
                        "guardrail": "折扣率与订单量", "stop_rule": "可比条件不成立时停止复制。"},
         }]
         for review in draft["store_reviews"]:
@@ -76,6 +76,44 @@ class BusinessAdvisoryTests(unittest.TestCase):
         report.write_text((directory / "base.html").read_text(encoding="utf-8"), encoding="utf-8")
         return directory / "facts", report, draft
 
+    @unittest.skipUnless(shutil.which("node"), "Node.js is required for the dashboard renderer check")
+    def test_advice_index_summarizes_each_finding_and_opens_one_detail(self):
+        dashboard = (ROOT / "assets/weekly/dashboard.js").read_text(encoding="utf-8")
+        index_code = dashboard[dashboard.index("  function evidenceValue("):dashboard.index("  function cards(")]
+        detail_code = dashboard[dashboard.index("  function advicePage("):dashboard.index("  function productValue(")]
+        harness = """
+const assert = require("node:assert/strict");
+const findings = ["核实午餐", "复盘晚餐", "安排试点"].map((title, i) => ({
+  title, observation: "观察" + i + "。后续观察。", interpretation: "判断" + i,
+  evidence: [{label: "收入", value: 100}], action: {steps: ["行动" + i]},
+}));
+const esc = String, measured = Number.isFinite;
+const route = (...parts) => "#/alpha/" + parts.join("/");
+const heading = (title) => "<h1>" + title + "</h1>";
+const crumbs = (items) => items.map((item) => item[1] || "").join("");
+let output;
+const shell = (html) => { output = html; };
+"""
+        assertions = """
+priorities();
+assert.equal(output.match(/class="px-advice-summary"/g).length, 3);
+assert.doesNotMatch(output, /px-advice-flow|后续观察/);
+findings.forEach((finding, i) => {
+  assert.ok(output.includes(`href="#/alpha/advice/${i}"`));
+  assert.ok(output.includes(finding.title) && output.includes("观察" + i + "。"));
+});
+advicePage(1);
+assert.equal(output.match(/class="px-advice-flow"/g).length, 1);
+assert.equal(output.match(/复盘晚餐/g).length, 1);
+assert.ok(output.includes("<h1>复盘晚餐</h1>") && output.includes("#/alpha/priorities"));
+assert.doesNotMatch(output, /核实午餐|安排试点|判断0|行动2/);
+"""
+        completed = subprocess.run(
+            ["node", "-"], input=harness + index_code + detail_code + assertions,
+            capture_output=True, text=True,
+        )
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+
     def test_missing_store_review_cannot_silently_become_a_complete_report(self):
         facts, report, draft = self.draft()
         original = report.read_bytes()
@@ -83,6 +121,18 @@ class BusinessAdvisoryTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "every current-period store"):
             attach(facts, "weekly", report, draft)
         self.assertEqual(report.read_bytes(), original)
+
+    def test_final_verification_checks_cockpit_history_against_saved_facts(self):
+        facts, report, draft = self.draft()
+        attach(facts, "weekly", report, draft)
+        html = report.read_text(encoding="utf-8")
+        match = CONTENT.search(html)
+        body = json.loads(match.group(0).split(">", 1)[1].rsplit("</script>", 1)[0])
+        body["cockpitKpis"]["entities"]["__all__"]["history"]["day"][-1]["current"]["net_revenue"] = -12345
+        from weekly_dashboard import content_tag
+        report.write_text(html[:match.start()] + content_tag(body) + html[match.end():], encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "cockpit KPIs do not match"):
+            attach(facts, "weekly", report, draft, verify=True)
 
     def test_prepare_identifies_all_current_stores_and_section_availability(self):
         for mode in ("diagnosis", "weekly", "monthly"):
@@ -247,7 +297,7 @@ class BusinessAdvisoryTests(unittest.TestCase):
                    "reviewedAtTo": current["end"] + " 23:59:59"}
         row = {"id": "internal-review-id", "enterpriseName": request["enterpriseName"],
                "storeName": names[0], "reviewedAt": current["end"] + "T23:59:59+08:00",
-               "source": "美团", "content": "午餐排队较久。这里还有未引用的正文。"}
+               "source": "美团", "content": "午餐排队较久。这里还有未引用的正文。手机号：13800138000"}
         response = {"rows": [row], "page": {"nextCursor": None}}
         return page, request, response
 
@@ -273,6 +323,11 @@ class BusinessAdvisoryTests(unittest.TestCase):
                 self.assertIn("午餐排队较久", dashboard)
                 self.assertNotIn("这里还有未引用的正文", dashboard)
                 self.assertNotIn("internal-review-id", dashboard)
+                self.assertNotIn("13800138000", dashboard)
+                public = json.loads(dashboard.split(">", 1)[1].rsplit("</script>", 1)[0])["customer_voice"]
+                queue = next(item for item in public["words"] if item["label"] == "排队")
+                self.assertEqual(queue["count"], 1)
+                self.assertEqual(queue["evidence"][0]["excerpt"], "午餐排队")
                 with self.assertRaisesRegex(ValueError, "readable review text"):
                     attach(facts, mode, report, draft, verify=True)
                 draft["customer_voice"]["stores"][0]["themes"][0]["evidence"][0]["excerpt"] = "晚上服务很差。"

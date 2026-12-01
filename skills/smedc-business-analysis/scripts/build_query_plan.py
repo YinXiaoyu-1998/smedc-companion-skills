@@ -13,7 +13,7 @@ from typing import Any
 
 from identity import ORGANIZATION_ERROR, organization_name_from_current_user_file
 from report_common import MEETING_PERIODS
-from weekly_dining import METRICS
+from weekly_dining import HISTORY_JOBS, METRICS, TRAFFIC
 from partition_download_plan import BUNDLE_RELEASE_GATE, RELEASE_GATE, make_extract, normalize_store_names, normalize_exact_store_names, split_download_windows
 
 
@@ -166,6 +166,17 @@ def monthly_trend_window(current_end: date) -> DateWindow:
     current_month_end = month_end(current_end.year, current_end.month)
     end = current_end if current_end == current_month_end else date(current_end.year, current_end.month, 1) - timedelta(days=1)
     return DateWindow("trend", subtract_months(end, MONTHLY_TREND_MONTHS - 1), end)
+
+
+def meeting_history_window(windows: dict[str, DateWindow]) -> DateWindow:
+    current_end = windows["current"].end
+    return DateWindow("daily_history", min(
+        weekly_trend_window(current_end).start,
+        weekly_trend_window(windows["yoy"].end).start,
+        same_date_previous_year(current_end - timedelta(days=364)),
+        same_date_previous_year(monthly_trend_window(current_end).start),
+        *(window.start for window in windows.values()),
+    ), current_end)
 
 
 def registry_by_dataset(registry: dict[str, Any]) -> tuple[dict[str, dict[str, Any]], dict[str, int]]:
@@ -806,7 +817,7 @@ def build_plan(
         output_file: str,
         *,
         notice_partial: bool = False,
-        daily_trend: bool = False,
+        selected_aggregates: list[dict[str, str]] | None = None,
     ) -> None:
         add_if_covered(
             jobs,
@@ -820,7 +831,7 @@ def build_plan(
                 window=window,
                 date_field=business_date,
                 group_by=group_by,
-                aggregates=[{"op": "sum", "field": require_field(config, registry, "business.orderRevenue", "aggregate").canonical, "as": "order_revenue"}] if daily_trend else business_aggs,
+                aggregates=business_aggs if selected_aggregates is None else selected_aggregates,
                 output_file=output_file,
                 limits=limits,
             ),
@@ -829,7 +840,7 @@ def build_plan(
             module=module,
             notice_partial=notice_partial,
         )
-        if not daily_trend and jobs and jobs[-1]["id"] == job_id:
+        if selected_aggregates is None and jobs and jobs[-1]["id"] == job_id:
             for suffix, aggregates in business_supplemental_sets:
                 jobs.append(
                     aggregate_job(
@@ -861,20 +872,28 @@ def build_plan(
             )
 
     if meeting_report:
+        history_window = meeting_history_window(windows)
         dining_module = f"{report_type}Dining"
         for metric, (dataset_name, metric_fields) in METRICS.items():
             dataset = registry.get(dataset_name, {})
             if (dataset.get("accessMode") != "partition_extract"
                     or not metric_fields <= dataset["_fields"].keys() or dataset_name not in coverage):
                 continue
+            window = history_window
+            if metric == TRAFFIC:
+                observed = observed_window_intersections(coverage[dataset_name], window)
+                if observed:
+                    window = DateWindow(window.name, date.fromisoformat(observed[0]["startDate"]),
+                                        max(date.fromisoformat(item["endDate"]) for item in observed))
+            job_id = HISTORY_JOBS[metric]
             job = aggregate_job(
-                job_id=metric, module=dining_module, dataset_name=dataset_name, registry=registry,
-                window=windows["current"], date_field="business_date", group_by=["store_name", "business_date"],
-                aggregates=[], output_file=metric, limits=limits,
+                job_id=job_id, module=dining_module, dataset_name=dataset_name, registry=registry,
+                window=window, date_field="business_date", group_by=["store_name", "business_date"],
+                aggregates=[], output_file=job_id, limits=limits,
             )
             add_if_covered(
                 jobs, notices, coverage, job={**job, "localMetric": metric},
-                datasets=[dataset_name], window=windows["current"], module=dining_module,
+                datasets=[dataset_name], window=window, module=dining_module,
             )
 
     if report_type == "diagnosis":
@@ -925,7 +944,10 @@ def build_plan(
             trend_group = [business_store, business_month]
             trend_module = "monthlyTrend"
         trend_windows["current"] = trend_window.as_json()
-        add_business_window(trend_id, trend_module, trend_window, trend_group, trend_id, notice_partial=True, daily_trend=report_type == "weekly")
+        income_only = supplemental_aggregates(config, registry, [("business.orderRevenue", "order_revenue")])
+        legacy_trend_aggregates = income_only if report_type == "weekly" else None
+        add_business_window(trend_id, trend_module, trend_window, trend_group, trend_id,
+                            notice_partial=True, selected_aggregates=legacy_trend_aggregates)
 
         prior_window = (
             DateWindow(
@@ -953,24 +975,20 @@ def build_plan(
             trend_group,
             prior_trend_id,
             notice_partial=True,
-            daily_trend=report_type == "weekly",
+            selected_aggregates=legacy_trend_aggregates,
         )
 
-        # One daily income series supplies all calendar views; overlapping extracts
-        # are merged by the existing partition planner.
-        month_frame = monthly_trend_window(windows["current"].end)
-        daily_start = windows["current"].end - timedelta(days=364)
-        history_window = DateWindow("daily_history", min(
-            weekly_trend_window(windows["current"].end).start,
-            weekly_trend_window(windows["yoy"].end).start,
-            same_date_previous_year(daily_start),
-            same_date_previous_year(month_frame.start),
-        ), windows["current"].end)
+        # Store-day numerators and denominators supply the three calendar views.
+        cockpit_aggregates = income_only + supplemental_aggregates(config, registry, [
+            ("business.positiveOrders", "positive_orders"), ("business.deliveryRevenue", "delivery_revenue"),
+        ])
         add_business_window(
             "business_daily_store_trend", trend_module, history_window,
             [business_store, require_field(config, registry, "business.date", "group").canonical],
-            "business_daily_store_trend", notice_partial=True, daily_trend=True,
+            "business_daily_store_trend", notice_partial=True, selected_aggregates=cockpit_aggregates,
         )
+        if jobs and jobs[-1]["id"] == "business_daily_store_trend":
+            jobs[-1]["preserveMissingSums"] = True
 
         for window_name in WINDOW_NAMES:
             add_business(

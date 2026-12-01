@@ -13,6 +13,7 @@ import sys
 from collections import defaultdict
 from dataclasses import dataclass, field
 from decimal import Decimal, InvalidOperation
+from itertools import groupby
 from pathlib import Path
 from typing import Any
 
@@ -168,7 +169,7 @@ class JobAccumulator:
             for aggregate in query.get("aggregates", []):
                 alias = aggregate["as"]
                 if aggregate["op"] == "sum":
-                    row[alias] = state.sums[alias]
+                    row[alias] = state.sums.get(alias) if self.job.get("preserveMissingSums") else state.sums[alias]
                 else:
                     denominator = state.weighted_denominators[alias]
                     row[alias] = state.weighted_numerators[alias] / denominator if denominator else None
@@ -320,6 +321,7 @@ def materialize(manifest: dict[str, Any], registry_response: dict[str, Any], res
     }
     seen_directories: set[Path] = set()
     seen_partitions: dict[tuple[str, str, str, str], tuple[str, int]] = {}
+    order_files = []
     for extract_spec in extracts:
         if not isinstance(extract_spec, dict) or extract_spec.get("tool") != "download_structured_partitions":
             raise ExtractError("manifest contains a malformed partition extract")
@@ -358,7 +360,27 @@ def materialize(manifest: dict[str, Any], registry_response: dict[str, Any], res
                     raise ExtractError("partition identity has conflicting checksums")
                 continue
             seen_partitions[identity] = (checksum, metadata_count(file_spec.get("rowCount"), "rowCount"))
-            process_file(dataset, directory, file_spec, fields_by_dataset[dataset], dataset_accumulators, store_name_contains, "storeNameContains" in extract_spec["input"], store_names)
+            validate_service_scope = "storeNameContains" in extract_spec["input"]
+            if dataset == "in_store_orders":
+                order_files.append((file_spec, directory, validate_service_scope))
+            else:
+                process_file(dataset, directory, file_spec, fields_by_dataset[dataset], dataset_accumulators,
+                             store_name_contains, validate_service_scope, store_names)
+
+    if order_files:
+        dataset = "in_store_orders"
+        dataset_accumulators = [item for item in accumulators.values() if item.job["input"]["dataset"] == dataset]
+
+        def file_day(item):
+            return item[0]["businessDate"]
+
+        for day, files in groupby(sorted(order_files, key=file_day), key=file_day):
+            for file_spec, directory, validate_service_scope in files:
+                process_file(dataset, directory, file_spec, fields_by_dataset[dataset], dataset_accumulators,
+                             store_name_contains, validate_service_scope, store_names)
+            for accumulator in dataset_accumulators:
+                if isinstance(accumulator, DiningAccumulator):
+                    accumulator.flush_day(day)
 
     if reviewed and not any(
         item.matched == reviewed for item in accumulators.values() if isinstance(item, DiningAccumulator)

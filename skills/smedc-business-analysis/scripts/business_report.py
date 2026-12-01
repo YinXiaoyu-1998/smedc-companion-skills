@@ -554,7 +554,7 @@ HTML_TEMPLATE = r'''<!doctype html>
             <div class="section-kicker">03 Store Portfolio</div>
             <h2>门店组合：同规模比较收入与客单</h2>
           </div>
-          <p class="section-note">门店分型基于收入、折后单均、折扣率和收入结构，适合作为经营会的讨论起点。</p>
+          <p class="section-note">门店分型基于收入、折后单均、折扣率和收入结构，可点进门店核对变化。</p>
         </div>
         <label>门店规模 <select id="storeSizeSelect" aria-label="门店规模"></select></label>
         <div class="grid-2">

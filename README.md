@@ -8,8 +8,8 @@ Each `skills/<name>/` subtree owns its guidance, references, scripts, configurat
 
 | Skill | Purpose and prerequisites |
 | --- | --- |
-| [smedc-workflows](skills/smedc-workflows/SKILL.md) | Independently select daily ingestion, review operations or weekly reports; versioned Codex/Gmail adapters, readiness, bounded migration and recovery. Requires compatible released service/launcher; installation does not enable tasks. |
-| [smedc-business-analysis](skills/smedc-business-analysis/SKILL.md) | Operating diagnosis, weekly and monthly HTML reports from authorized SMEDC data; requires the core Skill and an authenticated session. |
+| [smedc-workflows](skills/smedc-workflows/SKILL.md) | Independently select daily ingestion, review operations or the weekly enterprise cockpit; versioned Codex/Gmail adapters, readiness, bounded migration and recovery. Requires compatible released service/launcher; installation does not enable tasks. |
+| [smedc-business-analysis](skills/smedc-business-analysis/SKILL.md) | Operating diagnosis and the weekly or monthly Enterprise Cockpit in offline HTML from authorized SMEDC data; requires the core Skill and an authenticated session. |
 | [smedc-delivery-ledger](skills/smedc-delivery-ledger/SKILL.md) | Original receipt uploads, linked quarantine photos and service-generated daily PDF/ZIP delivery; requires the core Skill and enabled archive delivery. No local ledger generation. |
 | [smedc-inspection](skills/smedc-inspection/SKILL.md) | Read and fill authorized store inspection sheets or prepare template drafts. Candidate source. Live use requires the four inspection tools, a compatible launcher and service, and current permissions. |
 | [download-meituan-business-data](skills/download-meituan-business-data/SKILL.md) | Export original business XLSX files. |

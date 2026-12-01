@@ -7,6 +7,10 @@ from decimal import Decimal
 
 TRAFFIC = "orders_current_dine_in_by_day"
 TURNOVER = "business_current_table_turnover_by_day"
+HISTORY_JOBS = {
+    TRAFFIC: "orders_dine_in_by_day",
+    TURNOVER: "business_table_turnover_by_day",
+}
 METRICS = {
     TRAFFIC: ("in_store_orders", {
         "store_name", "business_date", "order_id", "order_status", "dining_mode", "diner_count",
@@ -16,6 +20,9 @@ METRICS = {
     }),
 }
 HEADCOUNT_REVIEW_LIMIT = 1000
+ORDER_SIZE_GROUPS = {
+    1: "1 人", 2: "2 人", 4: "3–4 人", 6: "5–6 人", HEADCOUNT_REVIEW_LIMIT - 1: "7 人及以上",
+}
 FACT_FIELDS = [
     "scope", "门店名称", "business_date", "dine_in_headcount", "table_uses", "configured_tables",
     "estimated_table_turnover", "excluded_orders", "excluded_registered_headcount",
@@ -61,6 +68,7 @@ class DiningAccumulator:
     reviewed: set
     groups: dict = field(default_factory=lambda: defaultdict(DiningDay))
     matched: set = field(default_factory=set)
+    completed: list = field(default_factory=list)
 
     def add(self, row):
         day = row["business_date"]
@@ -90,30 +98,63 @@ class DiningAccumulator:
                 else:
                     data.missing_table_uses = True
 
-    def rows(self):
-        result = []
-        for (store, day), data in sorted(self.groups.items()):
-            row = {"store_name": store, "business_date": day}
-            if self.job["localMetric"] == TRAFFIC:
-                included, headcount, excluded_people = 0, 0, 0
-                excluded_orders = data.missing_order_ids
-                for order_id, counts in data.orders.items():
-                    count = next(iter(counts)) if len(counts) == 1 else None
-                    if not whole_count(count):
-                        excluded_orders += 1
-                    elif count >= HEADCOUNT_REVIEW_LIMIT or (store, day, order_id) in self.reviewed:
-                        excluded_orders += 1
-                        excluded_people += int(count)
-                    else:
-                        included += 1
-                        headcount += int(count)
-                row.update(dine_in_headcount=headcount if included or not excluded_orders else None,
-                           excluded_orders=excluded_orders, excluded_registered_headcount=excluded_people)
+    def daily_row(self, store, day, data):
+        row = {"store_name": store, "business_date": day}
+        if self.job["localMetric"] != TRAFFIC:
+            tables = next(iter(data.table_counts)) if len(data.table_counts) == 1 else None
+            return {**row, "table_uses": None if data.missing_table_uses else data.table_uses,
+                    "configured_tables": tables}
+
+        headcount, excluded_people = 0, 0
+        excluded_orders = data.missing_order_ids
+        sizes = dict.fromkeys(ORDER_SIZE_GROUPS.values(), 0)
+        for order_id, counts in data.orders.items():
+            count = next(iter(counts)) if len(counts) == 1 else None
+            if not whole_count(count) or count == 0:
+                excluded_orders += 1
+            elif count >= HEADCOUNT_REVIEW_LIMIT or (store, day, order_id) in self.reviewed:
+                excluded_orders += 1
+                excluded_people += int(count)
             else:
-                tables = next(iter(data.table_counts)) if len(data.table_counts) == 1 else None
-                row.update(table_uses=None if data.missing_table_uses else data.table_uses, configured_tables=tables)
-            result.append(row)
-        return result
+                headcount += int(count)
+                group = next(group for upper, group in ORDER_SIZE_GROUPS.items() if count <= upper)
+                sizes[group] += 1
+        covered = bool(headcount) or not excluded_orders
+        return {**row, "dine_in_headcount": headcount if covered else None,
+                "order_sizes": sizes if covered else None,
+                "excluded_orders": excluded_orders, "excluded_registered_headcount": excluded_people}
+
+    def flush_day(self, business_date):
+        """Keep raw order identities only until all partitions for their day are processed."""
+        for store, day in sorted(self.groups):
+            if day == business_date:
+                self.completed.append(self.daily_row(store, day, self.groups.pop((store, day))))
+
+    def rows(self):
+        remaining = [self.daily_row(store, day, data) for (store, day), data in self.groups.items()]
+        return sorted([*self.completed, *remaining], key=lambda row: (row["store_name"], row["business_date"]))
+
+
+def order_size_rows(traffic, stores, windows):
+    groups = defaultdict(list)
+    for row in traffic:
+        sizes = row.get("order_sizes")
+        if row["store_name"] in stores and sizes is not None:
+            groups[row["store_name"]].append((row["business_date"], sizes))
+    result = []
+    for store, days in sorted(groups.items()):
+        for period in ("current", "previous"):
+            start, end = (windows[period][key] for key in ("start", "end"))
+            selected = [sizes for day, sizes in days if start <= day <= end]
+            if not selected:
+                continue
+            expected = (date.fromisoformat(end) - date.fromisoformat(start)).days + 1
+            for group in ORDER_SIZE_GROUPS.values():
+                result.append({"store": store, "period": period, "group": group,
+                               "records": sum(sizes[group] for sizes in selected),
+                               "income": None, "discount": None,
+                               "observedDays": len(selected), "expectedDays": expected})
+    return result
 
 
 def dining_facts(traffic, turnover, stores, window):

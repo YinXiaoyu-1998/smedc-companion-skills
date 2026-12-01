@@ -206,6 +206,20 @@
       "depth": 1,
       "template": "finding_index",
       "parent": "home"
+    },
+    {
+      "id": "metric_trend",
+      "pattern": "kpi/:metric/:store",
+      "depth": 2,
+      "template": "metric_trend",
+      "parent": "home"
+    },
+    {
+      "id": "review_word",
+      "pattern": "review-word/:store/:word",
+      "depth": 3,
+      "template": "voice_evidence",
+      "parent": "reviews_all"
     }
   ],
   "voiceStoreSlots": [
@@ -227,10 +241,12 @@
   "voiceCountsPlacement": "evidence_or_scope_only",
   "dashboard": {
     "kpis": [
-      "order_revenue",
+      "net_revenue",
       "positive_orders",
       "post_discount_aov",
-      "delivery_share"
+      "delivery_revenue_share",
+      "dine_in_headcount",
+      "estimated_table_turnover"
     ],
     "storeEntriesAfterCharts": true,
     "panels": [

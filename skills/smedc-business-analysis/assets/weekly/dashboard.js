@@ -4,8 +4,7 @@
   const content = JSON.parse(document.getElementById('weekly-dashboard-content').textContent);
   const X = content.details;
   const V = content.customer_voice;
-  const company = D.meta.company;
-  const { unit, current: currentLabel, previous: previousLabel, next: nextLabel } = D.meta.period_labels;
+  const { current: currentLabel, previous: previousLabel, next: nextLabel } = D.meta.period_labels;
   const periodKey = D.meta.report_type;
   const windowDates = D.meta.target_windows;
   const fullDate = (value) => value.replaceAll('-', '.');
@@ -38,11 +37,11 @@
       (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c],
     );
   const num = (v, d = 2) =>
-    v === null || v === undefined || !Number.isFinite(Number(v))
+    v === null || v === undefined || v === '' || !Number.isFinite(Number(v))
       ? '—'
       : Number(v).toLocaleString('zh-CN', { maximumFractionDigits: d, minimumFractionDigits: d });
   const wan = (v) => (v === null || v === undefined ? '—' : num(Number(v) / 10000, 2) + ' 万');
-  const pct = (v) => (v === null || v === undefined ? '—' : (v >= 0 ? '+' : '') + num(v * 100, 1) + '%');
+  const pct = (v) => (v === null || v === undefined || v === '' || !Number.isFinite(Number(v)) ? '—' : (v >= 0 ? '+' : '') + num(v * 100, 1) + '%');
   const short = (s) => s.match(/[（(]([^）()]+)[）)]$/)?.[1] || s;
   const route = (...xs) => {
     if (!resolveRoute(xs.map(String))) throw Error('Unregistered report route');
@@ -72,34 +71,360 @@
       })
       .join('')}</div>`;
 
-  function kpis(items, dining = null) {
-    const cardText = ([label, value, note]) =>
-      `<span class="px-kpi-label">${esc(label)}</span><strong>${esc(value)}</strong><small>${esc(note || '')}</small>`;
-    const cards = items.map((item) => `<div class="px-kpi">${cardText(item)}</div>`);
-    if (dining) {
-      cards.push(
-        `<button type="button" class="px-kpi px-kpi-action" data-dining-detail aria-haspopup="dialog">${cardText(dining.cards[0])}<span class="px-kpi-detail-label">逐日明细 <span aria-hidden="true">↗</span></span></button>`,
-        `<div class="px-kpi">${cardText(dining.cards[1])}</div>`,
-      );
-    }
-    return `<div class="px-kpis${dining ? ' px-kpis-six' : ''}">${cards.join('')}</div>`;
+  function kpis(items) {
+    return `<div class="px-kpis">${items.map(([label, value, note]) =>
+      `<div class="px-kpi"><span class="px-kpi-label">${esc(label)}</span><strong>${esc(value)}</strong><small>${esc(note || '')}</small></div>`).join('')}</div>`;
   }
+  const kpiCatalog = {
+    net_revenue: { label: '订单营业收入', unit: '元', decimals: 0 },
+    positive_orders: { label: '正向订单', unit: '单', decimals: 0 },
+    post_discount_aov: { label: '折后单均', unit: '元', decimals: 2 },
+    delivery_revenue_share: { label: '外卖收入占比', unit: '%', decimals: 1 },
+    dine_in_headcount: { label: '堂食客流', unit: '人次', decimals: 0 },
+    estimated_table_turnover: { label: '估算翻台率', unit: '轮/桌/天', decimals: 2 },
+  };
+  const kpiEntities = content.cockpitKpis?.entities || {};
+  const measured = (value) => value !== null && value !== undefined && value !== '' && Number.isFinite(Number(value));
+  const kpiValue = ({ unit, decimals }, value, showUnit = true) => {
+    if (!measured(value)) return '—';
+    if (unit === '%') return num(value * 100, decimals) + '%';
+    if (unit === '元' && decimals === 0 && Math.abs(value) >= 10000) return num(value / 10000, 2) + ' 万元';
+    return num(value, decimals) + (showUnit ? ' ' + unit : '');
+  };
+
+  function legacyKpis(name) {
+    const row = rows.find((item) => item['门店名称'] === name);
+    const aggregate = (field) => row ? row[field] : dashSum(field);
+    const revenue = name === '__all__' ? D.kpis.current_revenue : aggregate('current_net_revenue');
+    const orders = aggregate('current_positive_orders');
+    const delivery = aggregate('current_delivery_revenue');
+    const dining = diningMetrics(name === '__all__' ? null : name)?.total;
+    return {
+      net_revenue: { value: revenue, yoy: row?.yoy_net_revenue_pct, previous: row ? row.wow_net_revenue_pct : D.kpis.wow_pct },
+      positive_orders: { value: orders },
+      post_discount_aov: { value: measured(revenue) && orders > 0 ? revenue / orders : null },
+      delivery_revenue_share: { value: measured(delivery) && revenue > 0 ? delivery / revenue : null },
+      dine_in_headcount: { value: dining?.dine_in_headcount },
+      estimated_table_turnover: { value: dining?.estimated_table_turnover },
+    };
+  }
+  function cockpitCards(name = '__all__') {
+    const metrics = kpiEntities[name]?.metrics || legacyKpis(name);
+    return `<div class="px-kpis px-kpis-six px-cockpit-kpis">${Object.entries(kpiCatalog).map(([id, metric]) => {
+      const current = metrics[id] || {};
+      const { observed, expected } = current.coverage || {};
+      const comparable = ['yoy', 'previous'].map((key) => current.comparisons?.[key]);
+      const partial = comparable.map((item, index) => item?.stores < item?.totalStores
+        ? `${index === 0 ? '同比' : '环比'}可比 ${item.stores}/${item.totalStores} 店` : '').filter(Boolean).join(' · ');
+      const coverage = measured(observed) && measured(expected) && observed < expected ? `有数据 ${observed}/${expected} 个店日` : '';
+      return `<a class="px-kpi" href="${route('kpi', id, name)}">
+        <span class="px-kpi-label">${metric.label} <span aria-hidden="true">↗</span></span>
+        <strong>${kpiValue(metric, current.value)}</strong>
+        <small>同比 <b class="${current.yoy < 0 ? 'px-down' : 'px-up'}">${pct(current.yoy)}</b> · 环比 <b class="${current.previous < 0 ? 'px-down' : 'px-up'}">${pct(current.previous)}</b></small>
+        ${[coverage, partial].filter(Boolean).map((line) => `<small class="px-kpi-scope">${line}</small>`).join('')}
+      </a>`;
+    }).join('')}</div>`;
+  }
+
+  const grains = { day: '日', week: '周', month: '月' };
+  const windows = { day: [7, 30, 90], week: [2, 5, 16], month: [2, 6] };
+  const defaultGrain = periodKey === 'monthly' ? 'month' : 'week';
+  const historyRanges = new Map();
+  let activeGrain = defaultGrain;
+
+  function kpiComparisonNote(card) {
+    if (!card) return '';
+    const notes = [];
+    const partial = [];
+    for (const [key, label] of [['yoy', '同比'], ['previous', '环比']]) {
+      const basis = card.comparisons?.[key];
+      if (!measured(card[key])) {
+        notes.push(`${label}未计算，${measured(basis?.baseline) && Number(basis.baseline) === 0
+          ? '基期为零' : '可比店日不足或基期无有效值'}`);
+      } else if (basis?.stores < basis?.totalStores) {
+        partial.push(`${label} ${basis.stores}/${basis.totalStores} 店`);
+      }
+    }
+    if (partial.length) {
+      notes.unshift(`图中两期各汇总当期有数据的门店。卡片涨跌按两期均完整的可比门店计算（${partial.join('，')}）`);
+    }
+    return notes.length ? notes.join('。') + '。' : '';
+  }
+
+  function kpiGraphic(metric, id, slots, width, compact = false) {
+    const height = compact ? 78 : 286;
+    const inset = compact ? { top: 8, right: 0, bottom: 22, left: 0 } : { top: 15, right: 17, bottom: 34, left: 61 };
+    const plotWidth = width - inset.left - inset.right;
+    const plotHeight = height - inset.top - inset.bottom;
+    const values = slots.flatMap((slot) => [slot.current?.[id], slot.prior?.[id]]).filter(measured).map(Number);
+    const min = Math.min(0, ...values), max = Math.max(0, ...values) || (min === 0 ? 1 : 0);
+    const span = max - min;
+    const stride = plotWidth / slots.length;
+    const x = (index) => inset.left + stride * (index + 0.5);
+    const y = (value) => inset.top + (max - Number(value)) / span * plotHeight;
+    const bottom = height - inset.bottom;
+    const barWidth = Math.max(0.35, Math.min(stride * 0.66, 45));
+    const currentValues = slots.map((slot) => slot.current?.[id]).filter(measured).map(Number);
+    const [lowest, highest] = [Math.min(...currentValues), Math.max(...currentValues)];
+    const extremes = compact || lowest >= highest ? [] : [['high', highest], ['low', lowest]];
+    let prior = '', priorMarks = '', currentBars = '';
+    slots.forEach((slot, index) => {
+      const current = slot.current?.[id], previous = slot.prior?.[id];
+      if (measured(current)) {
+        const barY = Math.min(y(current), y(0));
+        currentBars += `<rect class="px-history-bar" x="${x(index) - barWidth / 2}" y="${barY}" width="${barWidth}" height="${Math.max(1, Math.abs(y(current) - y(0)))}"/>`;
+      }
+      if (measured(previous)) {
+        prior += `${measured(slots[index - 1]?.prior?.[id]) ? 'L' : 'M'}${x(index)},${y(previous)} `;
+        if (stride >= 5 || !measured(slots[index - 1]?.prior?.[id]) || !measured(slots[index + 1]?.prior?.[id])) {
+          priorMarks += `<circle class="px-history-dot" cx="${x(index)}" cy="${y(previous)}" r="${stride >= 12 ? 2.8 : 1.65}"/>`;
+        }
+      }
+    });
+    const grid = compact ? [] : Array.from({ length: 5 }, (_, i) => min + (max - min) * i / 4)
+      .filter((_, i) => max !== min || !i);
+    const division = Math.max(1, Math.ceil(slots.length / (compact ? 3 : width >= 600 ? 8 : 4)));
+    const ticks = slots.map((slot, index) => {
+      if (index % division !== 0 && index !== slots.length - 1) return '';
+      if (index !== slots.length - 1 && slots.length - index < Math.ceil(division / 2)) return '';
+      const label = String(slot.currentRange || slot.label || '').slice(0, 10).replace(/^\d{4}-/, '');
+      const tickX = Math.max(21, Math.min(width - 23, x(index)));
+      return svgText(tickX, bottom + 19, label, 'text-anchor="middle" class="px-history-tick"');
+    }).join('');
+    const gridlines = grid.map((value) => {
+      const row = y(value);
+      const shortLabel = metric.unit === '元' && metric.decimals === 0 && Math.abs(value) >= 10000
+        ? num(value / 10000, 1) + '万' : kpiValue(metric, value, false);
+      return `<path class="px-history-grid" d="M${inset.left},${row}H${width - inset.right}"/>${svgText(inset.left - 7, row + 4, shortLabel, 'text-anchor="end" class="px-history-tick"')}`;
+    }).join('');
+    const extremeMarks = extremes.map(([kind, value]) => {
+      const position = slots.findIndex((slot) => measured(slot.current?.[id]) && Number(slot.current[id]) === value);
+      const cx = x(position), cy = y(value) - 6, direction = kind === 'high' ? -1 : 1;
+      return `<path class="px-history-extreme" data-kpi-extreme="${kind}" d="M${cx - 4},${cy - direction * 3}h8l-4,${direction * 7}Z"/>`;
+    }).join('');
+    const marker = compact ? '' : `<path class="px-history-marker" data-history-marker hidden d="M0,${inset.top}V${bottom}"/>`;
+    const html = svgRoot(width, height, metric.label + '趋势', gridlines + currentBars
+      + `<path class="px-history-prior" d="${prior}"/>` + priorMarks + marker + extremeMarks + ticks);
+    return { html, x, left: inset.left, width, stride, extremes };
+  }
+  function kpiPage(id, name) {
+    const metric = kpiCatalog[id];
+    if (!Object.hasOwn(kpiCatalog, id) || (name !== '__all__' && !rows.some((row) => row['门店名称'] === name))) {
+      throw Error('Unknown KPI or store');
+    }
+    const detailStore = rows.findIndex((row) => row['门店名称'] === name);
+    const path = detailStore < 0 ? crumbs([[metric.label]]) : storeCrumbs(detailStore, [metric.label]);
+    const options = [['__all__', '全体门店'], ...rows.map((row) => [row['门店名称'], row['门店名称']])];
+    const dining = id === 'dine_in_headcount' || id === 'estimated_table_turnover'
+      ? diningMetrics(name === '__all__' ? null : name) : null;
+    const comparisonNote = kpiComparisonNote(kpiEntities[name]?.metrics?.[id]);
+    shell(`${path}${heading(metric.label, name === '__all__' ? '全体门店' : name)}
+      <section class="px-history" aria-label="${metric.label}历史对比">
+        <div class="px-history-filters">
+          <label>指标 <select id="px-kpi-metric">${Object.entries(kpiCatalog).map(([key, item]) => `<option value="${key}" ${key === id ? 'selected' : ''}>${item.label}</option>`).join('')}</select></label>
+          <label>范围 <select id="px-kpi-store">${options.map(([key, label]) => `<option value="${esc(key)}" ${key === name ? 'selected' : ''}>${esc(label)}</option>`).join('')}</select></label>
+          <div class="px-tools" role="group" aria-label="时间粒度">${Object.entries(grains).map(([key, label]) => `<button type="button" data-kpi-grain="${key}">${label}</button>`).join('')}</div>
+        </div>
+        <div class="px-history-legend"><span><i></i>本期历史</span><span><i></i>去年同期</span><span>单位 ${metric.unit}</span><span id="px-kpi-extrema" hidden>▲ 最高　▼ 最低</span></div>
+        <div id="px-kpi-plot" tabindex="0" role="group" aria-label="趋势图。用左右方向键查阅各期，Home 和 End 跳到起止日期" aria-describedby="px-kpi-readout"></div>
+        <p id="px-kpi-readout" class="px-history-readout"></p>
+        ${comparisonNote ? `<p class="px-history-scope">${esc(comparisonNote)}</p>` : ''}
+        <div id="px-kpi-overview" class="px-history-overview" aria-hidden="true" hidden>
+          <div class="px-history-overview-plot"></div>
+          <div class="px-history-overview-window" data-range-drag="pan"></div>
+          <div class="px-history-overview-handle" data-range-drag="start"></div>
+          <div class="px-history-overview-handle" data-range-drag="end"></div>
+        </div>
+        <div class="px-history-filters px-history-window">
+          <div id="px-kpi-shortcuts" class="px-tools" role="group" aria-label="时间范围快捷选项"></div>
+          <label>起始 <select id="px-kpi-start"></select></label>
+          <label>结束 <select id="px-kpi-end"></select></label>
+        </div>
+        ${dining ? '<button type="button" class="px-inline-control" data-dining-detail aria-haspopup="dialog">查看本期逐日明细</button>' : ''}
+      </section>`);
+    bindDiningDetail(dining);
+    document.getElementById('px-kpi-metric').onchange = (event) => {
+      location.hash = route('kpi', event.target.value, name);
+    };
+    document.getElementById('px-kpi-store').onchange = (event) => {
+      location.hash = route('kpi', id, event.target.value);
+    };
+    const plot = document.getElementById('px-kpi-plot');
+    const readout = document.getElementById('px-kpi-readout');
+    const extremaLegend = document.getElementById('px-kpi-extrema');
+    const overview = document.getElementById('px-kpi-overview');
+    const overviewPlot = overview.querySelector('.px-history-overview-plot');
+    const shortcutHost = document.getElementById('px-kpi-shortcuts');
+    const startSelect = document.getElementById('px-kpi-start');
+    const endSelect = document.getElementById('px-kpi-end');
+    const grainButtons = [...app.querySelectorAll('[data-kpi-grain]')];
+    const readoutMetric = metric.unit === '元' ? { ...metric, decimals: 2 } : metric;
+    let history = [], slots = [], graphic, active, width, first, last, drag;
+    function inspect(index, spoken = false) {
+      const slot = slots?.[index];
+      if (!slot) return;
+      active = index;
+      readout.setAttribute('aria-live', spoken ? 'polite' : 'off');
+      const readSlot = (label, period, range) => {
+        const { observed, expected } = slot.coverage?.[period]?.[id] || {};
+        const coverage = measured(observed) && measured(expected) && observed < expected ? `（${observed}/${expected} 个店日）` : '';
+        const value = slot[period]?.[id];
+        const extreme = period === 'current' && measured(value) && graphic.extremes.find(([, v]) => v === Number(value));
+        const extremeLabel = extreme ? (extreme[0] === 'high' ? ' · 区间最高' : ' · 区间最低') : '';
+        return `${label} ${range} · ${kpiValue(readoutMetric, value)}${coverage}${extremeLabel}`;
+      };
+      readout.textContent = [
+        readSlot('本期', 'current', slot.currentRange || slot.label),
+        readSlot('去年同期', 'prior', slot.priorRange || '—'),
+      ].join('　');
+      const marker = plot.querySelector('[data-history-marker]');
+      if (marker) {
+        marker.removeAttribute('hidden');
+        marker.setAttribute('transform', `translate(${graphic.x(index)})`);
+      }
+    }
+    function draw() {
+      width = Math.max(275, Math.floor(plot.clientWidth));
+      if (!slots.length) {
+        graphic = null;
+        extremaLegend.hidden = true;
+        plot.innerHTML = '<p class="px-empty">这项指标暂无可用历史。</p>';
+        readout.textContent = '';
+        return;
+      }
+      graphic = kpiGraphic(metric, id, slots, width);
+      extremaLegend.hidden = !graphic.extremes.length;
+      const anyValues = slots.some((slot) => [slot.current?.[id], slot.prior?.[id]].some(measured));
+      plot.innerHTML = anyValues ? graphic.html : '<p class="px-empty">所选范围暂无可用数据。</p>';
+      inspect(Math.min(active, slots.length - 1));
+    }
+    const clampSlot = (value) => Math.max(0, Math.min(value, history.length - 1));
+    function updateOverviewWindow() {
+      if (overview.hidden) return;
+      overview.style.setProperty('--range-start', `${first / history.length * 100}%`);
+      overview.style.setProperty('--range-end', `${(last + 1) / history.length * 100}%`);
+      overview.classList.toggle('is-narrow', overview.clientWidth * (last - first + 1) / history.length < 48);
+    }
+    function drawOverview() {
+      overview.hidden = history.length < 2;
+      if (overview.hidden) return;
+      overviewPlot.innerHTML = kpiGraphic(metric, id, history, width, true).html;
+      updateOverviewWindow();
+    }
+    function showRange(begin, finish, remember = true) {
+      first = clampSlot(begin);
+      last = Math.max(first, clampSlot(finish));
+      slots = history.slice(first, last + 1);
+      if (remember && history.length > 1) historyRanges.set(activeGrain, [first, last]);
+      active = Math.max(0, slots.length - 1);
+      startSelect.value = String(first);
+      endSelect.value = String(last);
+      const preset = history.length && last === history.length - 1
+        ? (first === 0 ? 0 : windows[activeGrain].find((size) => first === history.length - size))
+        : undefined;
+      for (const button of shortcutHost.querySelectorAll('button')) {
+        button.setAttribute('aria-pressed', String(Number(button.dataset.recent) === preset));
+      }
+      updateOverviewWindow();
+      draw();
+    }
+    function setGrain(grain) {
+      activeGrain = grain;
+      for (const button of grainButtons) {
+        button.setAttribute('aria-pressed', String(button.dataset.kpiGrain === grain));
+      }
+      history = kpiEntities[name]?.history?.[grain] || [];
+      const rangeOptions = history.map((slot, index) => `<option value="${index}">${esc(slot.currentRange || slot.label)}</option>`).join('');
+      for (const select of [startSelect, endSelect]) {
+        select.innerHTML = rangeOptions;
+        select.disabled = history.length < 2;
+      }
+      shortcutHost.innerHTML = [...windows[grain], 0].map((size) =>
+        `<button type="button" data-recent="${size}" ${history.length < 2 ? 'disabled' : ''}>${size ? '最近 ' + size + (grain === 'month' ? ' 个月' : ' ' + (grain === 'day' ? '天' : '周')) : '全年'}</button>`).join('');
+      for (const button of shortcutHost.querySelectorAll('button')) {
+        button.onclick = () => {
+          const size = Number(button.dataset.recent);
+          showRange(size ? history.length - size : 0, history.length - 1);
+        };
+      }
+      showRange(...(historyRanges.get(grain) || [0, history.length - 1]), false);
+      drawOverview();
+    }
+    grainButtons.forEach((button) => { button.onclick = () => setGrain(button.dataset.kpiGrain); });
+    startSelect.onchange = () => showRange(Number(startSelect.value), Math.max(Number(startSelect.value), last));
+    endSelect.onchange = () => showRange(Math.min(first, Number(endSelect.value)), Number(endSelect.value));
+    const pointerPosition = (event) => {
+      const bounds = overview.getBoundingClientRect();
+      return (event.clientX - bounds.left) / bounds.width * history.length;
+    };
+    const dragRange = (event) => {
+      if (!drag || event.pointerId !== drag.id) return;
+      const position = pointerPosition(event);
+      const { mode, anchor, start, end } = drag;
+      const delta = Math.round(position - anchor);
+      let next = [start, end];
+      if (mode === 'start') next = [Math.min(start + delta, end), end];
+      else if (mode === 'end') next = [start, Math.max(start, end + delta)];
+      else if (mode === 'pan') {
+        const offset = Math.max(-start, Math.min(delta, history.length - 1 - end));
+        next = [start + offset, end + offset];
+      } else {
+        const slot = Math.floor(position), initial = Math.floor(anchor);
+        next = [Math.min(slot, initial), Math.max(slot, initial)];
+      }
+      if (clampSlot(next[0]) !== first || clampSlot(next[1]) !== last) showRange(...next);
+    };
+    overview.onpointerdown = (event) => {
+      if (drag || event.button !== 0 || history.length < 2 || !overview.clientWidth) return;
+      const mode = event.target.closest('[data-range-drag]')?.dataset.rangeDrag || 'select';
+      drag = { id: event.pointerId, mode, anchor: pointerPosition(event), start: first, end: last };
+      overview.setPointerCapture(event.pointerId);
+      if (mode === 'select') dragRange(event);
+      event.preventDefault();
+    };
+    overview.onpointermove = dragRange;
+    const clearDrag = (event) => { if (event.pointerId === drag?.id) drag = null; };
+    overview.onpointerup = (event) => { dragRange(event); clearDrag(event); };
+    overview.onpointercancel = overview.onlostpointercapture = clearDrag;
+    plot.onpointermove = (event) => {
+      if (!graphic || !slots.length) return;
+      const bounds = plot.getBoundingClientRect();
+      inspect(Math.max(0, Math.min(slots.length - 1,
+        Math.floor(((event.clientX - bounds.left) * graphic.width / bounds.width - graphic.left) / graphic.stride))));
+    };
+    plot.onkeydown = (event) => {
+      if (!slots?.length || !['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
+      event.preventDefault();
+      const direction = { ArrowLeft: active - 1, ArrowRight: active + 1, Home: 0, End: slots.length - 1 }[event.key];
+      inspect(Math.max(0, Math.min(slots.length - 1, direction)), true);
+    };
+    setGrain(activeGrain);
+    dashboardObserver = new ResizeObserver(() => {
+      if (Math.max(275, Math.floor(plot.clientWidth)) !== width) {
+        draw();
+        drawOverview();
+      } else updateOverviewWindow();
+    });
+    dashboardObserver.observe(plot);
+  }
+
   const summary = (text, label = `${currentLabel}判断`) =>
     `<div class="px-summary"><label>${esc(label)}</label><p>${esc(text)}</p></div>`;
-  const heading = (title, sub = '', eyebrow = periodKey === 'monthly' ? 'MONTHLY REVIEW' : 'WEEKLY REVIEW') =>
-    `<div class="px-headline"><div><div class="px-kicker">${esc(eyebrow)}</div><h1 tabindex="-1">${esc(title)}</h1><p>${esc(sub)}</p></div></div>`;
+  const heading = (title, sub = '') =>
+    `<div class="px-headline"><div><h1 tabindex="-1">${esc(title)}</h1>${sub ? `<p>${esc(sub)}</p>` : ''}</div></div>`;
   const reviews = new Map(
     [...document.querySelectorAll('.store-review-card')].map((n) => [
       n.querySelector('summary').textContent.trim(),
       n,
     ]),
   );
+  const findings = content.advisory?.findings || [];
   const advice = [...document.querySelectorAll('#business-advisory>details')];
   const ptext = (node, i) =>
     node?.querySelectorAll(':scope>p')[i]?.textContent.replace(/^[^：]+：/, '') || '';
   const mealNode = (name) => reviews.get(name)?.querySelector('[data-review-section="meal_periods"]');
   const crumbs = (items) =>
-    `<nav class="px-breadcrumbs" aria-label="阅读路径"><a href="${route('home')}">${unit}报总览</a>${items.map((x) => `<span aria-hidden="true">/</span>${x[1] ? `<a href="${x[1]}">${esc(x[0])}</a>` : `<span aria-current="page">${esc(x[0])}</span>`}`).join('')}</nav>`;
+    `<nav class="px-breadcrumbs" aria-label="阅读路径"><a href="${route('home')}">企业总览</a>${items.map((x) => `<span aria-hidden="true">/</span>${x[1] ? `<a href="${x[1]}">${esc(x[0])}</a>` : `<span aria-current="page">${esc(x[0])}</span>`}`).join('')}</nav>`;
   const storeCrumbs = (i, ...extra) =>
     crumbs([[short(rows[i]['门店名称']), extra.length ? route('store', i) : null], ...extra]);
   let mounted = [];
@@ -194,10 +519,10 @@
   ];
 
   function sidebarActivePage(page) {
-    if (['review_topic', 'review_evidence', 'reviews_store', 'reviews_all'].includes(page)) return 'reviews';
+    if (['review_topic', 'review_evidence', 'review_word', 'reviews_store', 'reviews_all'].includes(page)) return 'reviews';
     if (['priorities', 'advice', 'advice_detail'].includes(page)) return 'priorities';
     if (['topics', 'chart', 'benchmark', 'trends'].includes(page)) return 'topics';
-    return page === 'home' ? 'home' : 'allstores';
+    return page === 'home' || (page === 'metric_trend' && location.hash.endsWith('/__all__')) ? 'home' : 'allstores';
   }
 
   function syncSidebar() {
@@ -231,9 +556,9 @@
   function shell(body) {
     const current = sidebarActivePage(activeRouteId);
     app.innerHTML = `
-  <aside id="px-sidebar-nav" class="px-sidebar" aria-label="${unit}报导航">
+  <aside id="px-sidebar-nav" class="px-sidebar" aria-label="企业全景驾驶舱导航">
    <div class="px-sidebar-head">
-    <a class="px-sidebar-brand" href="${route('home')}" aria-label="${esc(company)}经营${unit}报"><span class="px-sidebar-logo" aria-hidden="true">${esc(company.slice(0, 1))}</span><span class="px-sidebar-text">${esc(company)}</span></a>
+    <a class="px-sidebar-brand" href="${route('home')}" aria-label="企业全景驾驶舱"><img class="px-sidebar-logo" src="${esc(content.brandImage)}" alt="" width="224" height="320"></a>
     <button id="px-sidebar-toggle" type="button" aria-controls="px-sidebar-links" aria-label="收起或展开侧栏" title="收起或展开侧栏"><span aria-hidden="true">☰</span></button>
    </div>
    <nav id="px-sidebar-links" aria-label="主导航">
@@ -243,10 +568,10 @@
   <button class="px-sidebar-scrim" type="button" aria-label="关闭导航" tabindex="-1"></button>
   <header class="px-mobile-header">
    <button id="px-mobile-open" type="button" aria-label="打开导航" aria-controls="px-sidebar-nav"><span aria-hidden="true">☰</span></button>
-   <a href="${route('home')}">${esc(company)}经营${unit}报</a>
+   <a href="${route('home')}" aria-label="企业全景驾驶舱"><img class="px-sidebar-logo" src="${esc(content.brandImage)}" alt="" width="224" height="320"></a>
   </header>
   ${body}
-  <footer class="px-footer"><span>${esc(dateRange('current', true))} · 订单营业收入</span><span><a href="${route('design')}">数据说明</a></span></footer>`;
+  <footer class="px-footer"><span>${esc(dateRange('current', true))}</span><span><a href="${route('design')}">数据说明</a></span></footer>`;
     document.body.classList.add('px-has-sidebar');
     mobileNavOpen = false;
     syncSidebar();
@@ -267,14 +592,45 @@
       });
     });
   }
-  function priorityCards() {
-    return `<div class="px-priorities">${advice
-      .map((a, j) => {
-        const parts = a.querySelector('summary').textContent.split(' · ');
-        return `<a href="${route('advice', j)}" class="px-priority"><span class="px-muted">${esc(parts.slice(0, 2).join(' · '))}</span><span class="px-arrow">↗</span><h3>${esc(parts.slice(2).join(' · '))}</h3><small>判断 · 行动 · 证据</small></a>`;
-      })
-      .join('')}</div>`;
+  function evidenceValue(item) {
+    if (!measured(item.value)) return esc(item.value);
+    const value = Number(item.value);
+    return item.format === 'percent' ? num(value * 100, 2) + '%' : value.toLocaleString('zh-CN', { maximumFractionDigits: 2 });
   }
+  function adviceFlow(finding, index) {
+    const action = finding.action;
+    const evidence = finding.evidence.filter((item) => measured(item.value));
+    const arrow = '<svg class="px-flow-arrow" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h15m-6-6 6 6-6 6" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+    return `<article class="px-finding">
+      <div class="px-advice-flow">
+        <section><h2>数值依据</h2><dl class="px-evidence-values">${evidence.slice(0, 4).map((item) =>
+          `<div><dt>${esc(item.label)}</dt><dd>${evidenceValue(item)}</dd></div>`).join('')}</dl>
+          <a href="${route('advice', index, 'evidence')}">查看全部引用依据 →</a>
+        </section>${arrow}
+        <section><h2>为什么关注</h2><p>${esc(finding.interpretation)}</p>
+          <a href="${route('advice', index, 'why')}">查看可能原因 →</a>
+        </section>${arrow}
+        <section><h2>下一步</h2><ol>${action.steps.map((step) => `<li>${esc(step)}</li>`).join('')}</ol>
+          <p class="px-flow-followup">${esc(action.owner_role)} · 复盘 ${esc(action.review_after)} · 观察 ${esc(action.primary_metric)}</p>
+          <a href="${route('advice', index, 'action')}">查看执行与复盘条件 →</a>
+        </section>
+      </div>
+    </article>`;
+  }
+  function priorities() {
+    const summaries = findings.map((finding, index) => {
+      const observation = finding.observation.trim();
+      const firstSentence = observation.match(/^[^。！？!?]+[。！？!?]/u)?.[0] || observation;
+      return `<li><a class="px-advice-summary" href="${route('advice', index)}" aria-labelledby="px-advice-title-${index}" aria-describedby="px-advice-observation-${index}">
+        <div><h2 id="px-advice-title-${index}">${esc(finding.title)}</h2>
+        <p id="px-advice-observation-${index}">${esc(firstSentence)}</p></div><span aria-hidden="true">→</span>
+      </a></li>`;
+    }).join('');
+    const list = summaries ? `<ul class="px-advice-summaries">${summaries}</ul>`
+      : '<p class="px-empty">本期暂无已核验的经营建议。</p>';
+    shell(`${crumbs([['经营建议']])}${heading('经营建议')}${list}`);
+  }
+
   function cards() {
     return (
       rows
@@ -328,7 +684,7 @@
     purple: '#8770ac',
     red: '#b85c56',
     ink: '#29423c',
-    muted: '#708077',
+    muted: '#64736c',
     line: '#e8ede7',
   };
   const revenueLegend = [
@@ -343,7 +699,6 @@
     `<a href="${route('store', i)}" aria-label="${esc(title)}"><title>${esc(title)}</title>${body}</a>`;
   const dashSum = (field) =>
     rows.every((r) => Number.isFinite(r[field])) ? rows.reduce((s, r) => s + r[field], 0) : null;
-  const deltaRatio = (c, p) => (c !== null && p !== null && p !== 0 ? (c - p) / Math.abs(p) : null);
   function readableTrendTicks() {
     const small = innerWidth <= 720;
     document.querySelectorAll('#dash-trend-host #trend svg text').forEach((t) => {
@@ -698,18 +1053,14 @@
     const show = (row, field, digits) => row[field] == null ? '—' : num(row[field], digits);
     const coverage = (row, key) => Number(row[key]) < Number(row.expected_store_days)
       ? `有数据 ${row[key]}/${row.expected_store_days} 个店日` : '';
-    const cards = measures.map(([label, field, key, unit, digits]) => [
-      label, total[field] == null ? '—' : show(total, field, digits) + ' ' + unit,
-      coverage(total, key) || currentLabel,
-    ]);
     if (total.dine_in_headcount == null && total.estimated_table_turnover == null
         && !Number(total.excluded_orders)) return null;
-    return { cards, total, daily: X.dining.daily.filter(matches), measures, show, coverage };
+    return { total, daily: X.dining.daily.filter(matches), measures, show, coverage };
   }
 
   function bindDiningDetail(dining) {
-    if (!dining) return;
-    app.querySelector('[data-dining-detail]').onclick = () => openDiningDetail(dining);
+    const trigger = app.querySelector('[data-dining-detail]');
+    if (dining && trigger) trigger.onclick = () => openDiningDetail(dining);
   }
 
   function openDiningDetail({ total, daily, measures, show, coverage }) {
@@ -739,39 +1090,9 @@
       bindSearch();
       return;
     }
-    const totalOrders = dashSum('current_positive_orders'),
-      previousOrders = dashSum('previous_positive_orders'),
-      previousRevenue = dashSum('previous_net_revenue'),
-      delivery = dashSum('current_delivery_revenue'),
-      previousDelivery = dashSum('previous_delivery_revenue'),
-      aov = D.kpis.current_revenue / totalOrders,
-      previousAov = previousRevenue / previousOrders,
-      share = delivery / D.kpis.current_revenue,
-      previousShare = previousDelivery / previousRevenue;
-    const comparable = rows.filter(
-      (r) => Number.isFinite(r.yoy_net_revenue) && r.yoy_rows > 0 && r.current_rows > 0,
-    );
-    const sameCurrent = comparable.reduce((s, r) => s + r.current_net_revenue, 0),
-      sameYoy = comparable.reduce((s, r) => s + r.yoy_net_revenue, 0);
-    const cards = [
-      [
-        '订单营业收入',
-        wan(D.kpis.current_revenue),
-        `环比 ${pct(D.kpis.wow_pct)} · 可比${comparable.length}店同比 ${pct(deltaRatio(sameCurrent, sameYoy))}`,
-      ],
-      ['正向订单', num(totalOrders, 0) + ' 单', `环比 ${pct(deltaRatio(totalOrders, previousOrders))}`],
-      ['折后单均', num(aov) + ' 元', `环比 ${pct(deltaRatio(aov, previousAov))}`],
-      [
-        '外卖收入占比',
-        num(share * 100, 1) + '%',
-        `较${previousLabel} ${share - previousShare >= 0 ? '+' : ''}${num((share - previousShare) * 100, 1)} 个百分点`,
-      ],
-    ];
-    const dining = diningMetrics();
     shell(
-      `<div class="dash-title"><h1 tabindex="-1">${unit}经营驾驶舱</h1><span>${esc(dateRange('current', true))} · ${rows.length} 家门店</span></div><div class="dash-verdict"><span>${currentLabel}判断</span><p>${esc(content.headline)}</p><a href="${route('priorities')}">看依据 →</a></div>${D.availability.current ? kpis(cards, dining) : `<p>${currentLabel}暂无可用经营数据。</p>`}<div class="dash-grid" style="--dash-columns:${STRUCTURE.dashboard.desktopColumns}">${panels.map(dashPanel).join('')}</div><section class="dash-store-section"><div class="dash-section-heading"><h2>进入门店</h2></div><div class="dash-store-links">${rows.map((r, i) => `<a href="${route('store', i)}"><b>${esc(short(r['门店名称']))}</b><span class="${r.wow_net_revenue_pct < 0 ? 'px-down' : 'px-up'}">${pct(r.wow_net_revenue_pct)} <i>环比</i></span><span aria-hidden="true">↗</span></a>`).join('')}</div></section>`,
+      `<div class="dash-title"><h1 tabindex="-1">企业全景驾驶舱</h1><span>${periodKey === 'monthly' ? '月度' : '周度'} · ${esc(dateRange('current', true))} · ${rows.length} 家门店</span></div>${content.headline ? `<div class="dash-verdict"><span>${currentLabel}判断</span><p>${esc(content.headline)}</p><a href="${route('priorities')}">看依据 →</a></div>` : ''}${cockpitCards()}<div class="dash-grid" style="--dash-columns:${STRUCTURE.dashboard.desktopColumns}">${panels.map(dashPanel).join('')}</div><section class="dash-store-section"><div class="dash-section-heading"><h2>进入门店</h2></div><div class="dash-store-links">${rows.map((r, i) => `<a href="${route('store', i)}"><b>${esc(short(r['门店名称']))}</b><span class="${r.wow_net_revenue_pct < 0 ? 'px-down' : 'px-up'}">${pct(r.wow_net_revenue_pct)} <i>环比</i></span><span aria-hidden="true">↗</span></a>`).join('')}</div></section>`,
     );
-    if (D.availability.current) bindDiningDetail(dining);
     if (document.getElementById('dash-trend-host')) {
       mount(trendNode, 'dash-trend-host');
       const select = document.getElementById('trendStoreSelect');
@@ -817,23 +1138,78 @@
       };
   }
 
-  function store(i) {
-    const r = rows[i],
-      name = r['门店名称'];
-    const dining = diningMetrics(name);
-    shell(
-      `${storeCrumbs(i)}${heading(name, '先选择一个经营维度。详细表格与判断留在下一层。', 'STORE / 门店概览')}${kpis(
-        [
-          ['订单营业收入', wan(r.current_net_revenue), currentLabel],
-          ['收入环比', pct(r.wow_net_revenue_pct), `与${previousLabel}相比`],
-          ['正向订单', num(r.current_positive_orders, 0) + ' 单', '营业分组表口径'],
-          ['折后单均', num(r.current_post_discount_aov) + ' 元', '同口径收入 / 正向订单'],
-        ],
-        dining,
-      )}${summary(ptext(mealNode(name), 1))}<div class="px-modules">${link(route('meals', i), '餐段经营', '早餐、午餐、晚餐等餐段 → 关键指标 → 时段依据', '◷')}${link(route('menu', i), '菜品结构', '品类 → 具体菜品 → 原品项销量与渠道', '≋')}${link(route('orders', i), '堂食订单结构', '用餐人数分组 → 订单与收入变化', '▤')}${link(route('takeaway', i), '外卖渠道与费用', '平台 → 收入、单量、活动支出与退款', '↗')}${link(route('reviews', i), '顾客声音', '先读一句经营判断，再看主题与建议', '◎')}${link(route('trend', i), '收入趋势', '进入后查看本店完整历史，并缩放时间范围', '⌁')}</div>`,
-    );
-    bindDiningDetail(dining);
+  function miniBars(entries, format) {
+    const data = entries.filter((entry) => measured(entry[1])).slice(0, 5);
+    if (!data.length) return '<p class="px-module-empty">本期暂无可用数据</p>';
+    const maximum = Math.max(0, ...data.map(([, value]) => Number(value)));
+    const minimum = Math.min(0, ...data.map(([, value]) => Number(value)));
+    const total = maximum - minimum || 1;
+    return `<ul class="px-module-bars">${data.map(([label, amount]) => {
+      const start = (Math.min(0, amount) - minimum) / total * 100;
+      const width = Math.abs(amount) / total * 100;
+      return `<li><span title="${esc(label)}">${esc(label)}</span><i aria-hidden="true" style="--bar-left:${start}%;--bar-width:${width}%;--bar-zero:${-minimum / total * 100}%"></i><strong>${esc(format(amount))}</strong></li>`;
+    }).join('')}</ul>`;
   }
+
+  function mealComparisonChart(meals, format) {
+    const entries = meals.filter((meal) => [meal.periods.current.revenue, meal.periods.previous.revenue].some(measured));
+    if (!entries.length) return '<p class="px-module-empty">暂无可用餐段数据</p>';
+    const amounts = entries.flatMap((meal) => [meal.periods.current.revenue, meal.periods.previous.revenue]).filter(measured).map(Number);
+    const low = Math.min(0, ...amounts), span = Math.max(0, ...amounts) - low || 1;
+    return `<ul class="px-module-bars">${entries.map((meal) => {
+      const bars = ['current', 'previous'].map((key, index) => {
+        const value = meal.periods[key].revenue;
+        if (!measured(value)) return '';
+        return `<rect class="px-meal-${key}" x="${100 * (Math.min(0, value) - low) / span}" y="${index * 9}" width="${100 * Math.abs(value) / span}" height="7"/>`;
+      }).join('');
+      const current = format(meal.periods.current.revenue), previous = format(meal.periods.previous.revenue);
+      return `<li><span>${esc(meal.meal)}</span><svg viewBox="0 0 100 16" preserveAspectRatio="none" role="img" aria-label="本期 ${esc(current)}，上期 ${esc(previous)}"><title>本期 ${esc(current)} · 上期 ${esc(previous)}</title>${bars}</svg><strong>${esc(current)}</strong></li>`;
+    }).join('')}</ul>`;
+  }
+
+  function storeWordCloud(voice) {
+    if (!voice?.words?.length) return '<p class="px-module-empty">本期暂无可展示的评价词</p>';
+    const terms = cloudLayout(voice.words, 350, 190).map(({ x, y, font, word, index }) =>
+      `<text class="px-cloud-color-${index % 4}" x="${x}" y="${y}" font-size="${font}" text-anchor="middle" dominant-baseline="central"><title>${esc(word.label)} · ${word.count} 条</title>${esc(word.label)}</text>`).join('');
+    return `<svg viewBox="0 0 350 190" role="img" aria-label="本店顾客评价词云">${terms}</svg>`;
+  }
+
+  function store(i) {
+    const row = rows[i], name = row['门店名称'];
+    const revenue = (amount) => kpiValue(kpiCatalog.net_revenue, amount);
+    const counts = (amount) => num(amount, 0) + ' 单';
+    const products = X.products.filter((item) => item.store === name && !item.fee)
+      .map((item) => [item.name, productValue(item, 'current', 'revenue')])
+      .filter((entry) => measured(entry[1])).sort((a, b) => b[1] - a[1]);
+    const meals = X.meals.filter((meal) => meal.store === name);
+    const currentOrders = X.orders.filter((order) => order.store === name && order.period === 'current');
+    const orderRows = currentOrders.map((order) => [order.group, order.records]);
+    const channelRows = [
+      ['美团', 'meituan'],
+      ['淘宝闪购／饿了么', 'eleme'],
+      ['京东', 'jd'],
+    ].map(([label, key]) => [label, row['current_' + key + '_delivery_revenue']]);
+    const netHistory = kpiEntities[name]?.history?.[defaultGrain]?.slice(-9) || [];
+    const trendAvailable = netHistory.some((slot) => [slot.current?.net_revenue, slot.prior?.net_revenue].some(measured));
+    const trend = trendAvailable ? kpiGraphic(kpiCatalog.net_revenue, 'net_revenue', netHistory, 300, true).html
+      : '<p class="px-module-empty">暂无收入趋势数据</p>';
+    const { observedDays, expectedDays } = currentOrders[0] || {};
+    const orderCoverage = observedDays < expectedDays ? ` · 覆盖 ${observedDays}/${expectedDays} 天` : '';
+    const orderHint = orderRows.length ? '按用餐人数 · 订单数' + orderCoverage : '缺少同期堂食订单明细';
+    const previews = [
+      ['餐段经营', '上条为本期收入，下条为上期收入', route('meals', i), mealComparisonChart(meals, revenue)],
+      ['菜品结构', '菜品收入前五', route('menu', i), miniBars(products, revenue)],
+      ['堂食订单结构', orderHint, route('orders', i), miniBars(orderRows, counts)],
+      ['外卖渠道与费用', '各平台外卖收入', route('takeaway', i), miniBars(channelRows, revenue)],
+      ['顾客声音', '本期评价提及的词语', route('reviews', i), storeWordCloud(voiceStore(i))],
+      ['收入趋势', '本期历史与去年同期', route('kpi', 'net_revenue', name), trend],
+    ];
+    shell(`${storeCrumbs(i)}${heading(name, `${periodKey === 'monthly' ? '月度' : '周度'} · ${dateRange('current', true)}`)}
+      ${cockpitCards(name)}
+      <div class="px-store-charts">${previews.map(([label, sub, href, body]) =>
+        `<a class="px-store-chart" href="${href}"><h2>${esc(label)} <span aria-hidden="true">↗</span></h2><p>${esc(sub)}</p>${body}</a>`).join('')}</div>`);
+  }
+
   function evidenceGroups(name) {
     const n = mealNode(name),
       groups = {};
@@ -925,31 +1301,24 @@
       )}`,
     );
   }
-  function advicePage(j, leaf) {
-    const a = advice[j];
-    const title = a.querySelector('summary').textContent.split(' · ').slice(2).join(' · ');
-    const ps = [...a.querySelectorAll(':scope>p')];
+  function advicePage(index, leaf) {
+    const finding = findings[index];
+    const titles = { why: '判断与可能原因', action: '行动与验证', evidence: '数值依据' };
+    if (!finding || (leaf && !Object.hasOwn(titles, leaf))) throw Error('Unknown advice route');
+    const list = ['经营建议', route('priorities')];
     if (!leaf) {
-      shell(
-        `${crumbs([[`${currentLabel}关注`], [title]])}${heading(title, '先看判断，再进入行动安排或数值依据。', 'PRIORITY / 企业重点')}${summary(ptext(a, 1))}<div class="px-modules">${link(route('advice', j, 'why'), '为什么关注', '本期表现、经营判断和可能原因', '?')}${link(route('advice', j, 'action'), '下一步怎么做', '责任角色、范围、复盘指标与调整条件', '→')}${link(route('advice', j, 'evidence'), '查数值依据', '核对支持该判断的具体经营事实', '▤')}</div>`,
-      );
+      shell(`${crumbs([list])}${heading(finding.title)}${adviceFlow(finding, index)}`);
       return;
     }
-    const titles = { why: '判断与可能原因', action: '行动与验证', evidence: '数值依据' };
-    const html =
-      leaf === 'why'
-        ? ps
-            .slice(0, 3)
-            .map((p) => p.outerHTML)
-            .join('')
-        : leaf === 'evidence'
-          ? a.querySelector('ul').outerHTML
-          : ps
-              .slice(3)
-              .map((p, k) => p.outerHTML + (k === 0 ? a.querySelector('ol')?.outerHTML || '' : ''))
-              .join('');
+    const source = advice[index];
+    const paragraphs = [...source.querySelectorAll(':scope>p')];
+    const body = leaf === 'why'
+      ? paragraphs.slice(0, 3).map((p) => p.outerHTML).join('')
+      : leaf === 'evidence'
+        ? source.querySelector('ul').outerHTML
+        : paragraphs.slice(3).map((p, i) => p.outerHTML + (i === 0 ? source.querySelector('ol')?.outerHTML || '' : '')).join('');
     shell(
-      `${crumbs([[title, route('advice', j)], [titles[leaf]]])}${heading(titles[leaf], title)}<div class="px-detail-body">${html}</div>`,
+      `${crumbs([list, [finding.title, route('advice', index)]])}${heading(titles[leaf])}<div class="px-detail-body">${body}</div>`,
     );
   }
   function productValue(p, period, key) {
@@ -1151,9 +1520,67 @@
     return rows.findIndex((r) => r['门店名称'] === name);
   }
   const voiceTone = (t) => ({ keep: '值得保持', priority: '优先核实', check: '先做核查' })[t];
-  function voiceCloud(items) {
-    return `<div class="px-wordcloud" aria-label="${currentLabel}评价主题词云">${items.map((v, j) => `<a class="px-cloud-${v.tone} px-cloud-size-${v.tone === 'priority' ? 0 : v.tone === 'check' ? 1 : 2}" href="${v.href}">${esc(v.label)}</a>`).join('')}</div><p class="px-small-note">绿色为值得保持，暖色为待核查；字号仅强调阅读重点，不表示提及次数或满意率。</p>`;
+  function cloudLayout(words, width, height) {
+    const placed = [];
+    const lobes = [[0.26, 0.60, 0.25, 0.30], [0.50, 0.48, 0.32, 0.40], [0.74, 0.58, 0.25, 0.32]];
+    const inside = (x, y) => lobes.some(([cx, cy, rx, ry]) =>
+      ((x / width - cx) / rx) ** 2 + ((y / height - cy) / ry) ** 2 <= 1);
+    const overlap = (left, top, boxW, boxH, box) =>
+      left < box.right && left + boxW > box.left && top < box.bottom && top + boxH > box.top;
+    const largest = words[0].count;
+    const scale = width > 400 ? 1 : 0.70;
+    const candidates = [[width / 2, height * 0.53]];
+    for (let ring = 1; ring <= 51; ring++) {
+      const steps = Math.max(12, ring * 4);
+      for (let point = 0; point < steps; point++) {
+        const angle = point / steps * 2 * Math.PI + ring * 0.41;
+        candidates.push([
+          width / 2 + Math.cos(angle) * ring * width / 99,
+          height * 0.53 + Math.sin(angle) * ring * height / 108,
+        ]);
+      }
+    }
+    for (const [index, word] of words.entries()) {
+      // Rank provides a small size range when the explicitly shown counts tie.
+      const fontSize = Math.round((23 + 23 * Math.sqrt(word.count / largest)
+        - 10 * index / words.length) * scale);
+      placeWord: for (let font = fontSize; font >= (width > 400 ? 15 : 12); font -= 2) {
+        const boxW = (Array.from(word.label).length * 1.04 + 0.20) * font + 5;
+        const boxH = font * 1.21 + 5;
+        for (const [x, y] of candidates) {
+          const left = x - boxW / 2, right = x + boxW / 2;
+          const top = y - boxH / 2, bottom = y + boxH / 2;
+          if (!inside(left, top) || !inside(right, top) || !inside(left, bottom) || !inside(right, bottom)) continue;
+          if (placed.some((box) => overlap(left, top, boxW, boxH, box))) continue;
+          placed.push({ x, y, left, right, top, bottom, font, word, index });
+          break placeWord;
+        }
+      }
+    }
+    return placed;
   }
+
+  function voiceCloud(words, scope, reviewCount) {
+    if (!words?.length) return '<p class="px-empty">已同步评价中暂无可展示的主题词。</p>';
+    const url = (word) => route('review-word', scope, word.id);
+    const label = (word) => `${word.label} · ${word.count} 条评价`;
+    const list = (items) => `<ul class="px-voice-words">${items.map((word) =>
+      `<li><a href="${url(word)}">${esc(word.label)} <b>${word.count}</b><span class="px-visually-hidden"> 条评价</span></a></li>`).join('')}</ul>`;
+    function graphic(width, height, size) {
+      const terms = cloudLayout(words, width, height).map(({ x, y, font, word, index }) =>
+        `<a href="${url(word)}" class="px-cloud-color-${index % 4}" aria-label="${esc(label(word))}"><title>${esc(label(word))}</title>
+          <text x="${x}" y="${y}" font-size="${font}" text-anchor="middle" dominant-baseline="central">${esc(word.label)}</text>
+        </a>`).join('');
+      return `<svg class="px-cloud-${size}" viewBox="0 0 ${width} ${height}" role="group" aria-label="评价词云">${terms}</svg>`;
+    }
+    if (words.length < 10 || reviewCount < 3) {
+      return `<div class="px-wordcloud px-wordcloud-sparse">${list(words)}</div><p class="px-small-note">纳入 ${reviewCount} 条去重评价。点击词条查看对应片段。</p>`;
+    }
+    return `<div class="px-wordcloud">${graphic(650, 310, 'desktop')}${graphic(350, 240, 'mobile')}</div>
+      <p class="px-small-note">纳入 ${reviewCount} 条去重评价，字号随提及频次与可用空间变化。点击词条查看证据。</p>
+      ${detail('查看全部主题词与提及次数', list(words))}`;
+  }
+
   function customerReviews(key) {
     if (key === 'all') {
       if (!V) {
@@ -1172,15 +1599,8 @@
           store_name: theme.store_name,
           theme_id: theme.id,
         }));
-      const clouds = themes
-        .slice(0, 8)
-        .map((theme) => ({
-          label: theme.cloud_label,
-          tone: theme.tone,
-          href: route('review-topic', voiceIndex(theme.store_name), theme.id),
-        }));
       shell(
-        `${crumbs([['顾客声音']])}${heading('顾客记住了什么，哪里值得先改。', '先读经营判断，再按门店查看主题；原文只在证据层出现。', 'VOICE / 经营解读')}${summary(V.overview, `${currentLabel}判断`)}<section class="px-section"><div class="px-section-head"><h2>${currentLabel}先看这三件事</h2></div><div class="px-priorities">${priorities.map((p) => `<a class="px-priority" href="${route('review-topic', voiceIndex(p.store_name), p.theme_id)}"><span class="px-muted">建议核查</span><h3>${esc(p.title)}</h3><p>${esc(p.reason)}</p><span class="px-link">看判断与行动 →</span></a>`).join('')}</div></section><section class="px-section"><h2>一眼看见${currentLabel}的主题</h2>${voiceCloud(clouds)}</section><section class="px-section"><div class="px-section-head"><h2>逐店读一句话</h2><p>选择门店，继续看值得保持和优先核查的事</p></div><div class="px-stores">${V.stores.map((s) => `<a class="px-store px-voice-store" href="${route('reviews', voiceIndex(s.store_name))}"><span class="px-muted">${esc(short(s.store_name))}</span><h3>${esc(s.headline)}</h3><div class="px-store-foot">进入本店解读 →</div></a>`).join('')}</div></section><p class="px-small-note">只基于${currentLabel}已同步评价，保留正反反馈并合并相同正文。评价是核查线索，不直接解释营业变化。</p>`,
+        `${crumbs([['顾客声音']])}${heading('顾客声音')}${V.overview ? summary(V.overview, `${currentLabel}判断`) : ''}${priorities.length ? `<section class="px-section"><div class="px-section-head"><h2>优先核查</h2></div><div class="px-priorities">${priorities.map((p) => `<a class="px-priority" href="${route('review-topic', voiceIndex(p.store_name), p.theme_id)}"><span class="px-muted">建议核查</span><h3>${esc(p.title)}</h3><p>${esc(p.reason)}</p><span class="px-link">看判断与行动 →</span></a>`).join('')}</div></section>` : ''}<section class="px-section"><h2>${currentLabel}评价主题</h2>${voiceCloud(V.words, 'all', V.review_count)}</section><section class="px-section"><div class="px-section-head"><h2>按门店查看</h2></div><div class="px-stores">${V.stores.map((s) => `<a class="px-store px-voice-store" href="${route('reviews', voiceIndex(s.store_name))}"><h3>${esc(short(s.store_name))}</h3>${s.headline ? `<p>${esc(s.headline)}</p>` : ''}<div class="px-store-foot">进入本店解读 →</div></a>`).join('')}</div></section><p class="px-small-note">只基于${currentLabel}已同步评价，保留正反反馈并合并相同正文。评价是核查线索，不直接解释营业变化。</p>`,
       );
       return;
     }
@@ -1193,7 +1613,7 @@
     const priority =
       s.themes.find((t) => t.tone === 'priority') || s.themes.find((t) => t.tone === 'check') || s.themes[0];
     shell(
-      `${storeCrumbs(i, ['顾客声音'])}${heading(s.headline, s.store_name, 'VOICE / 本店判断')}${priority ? summary(priority.judgment, '怎么看') : ''}${voiceCloud(s.themes.map((t) => ({ label: t.cloud_label, tone: t.tone, href: route('review-topic', i, t.id) })))}<div class="px-voice-lanes">${[
+      `${storeCrumbs(i, ['顾客声音'])}${heading('顾客声音', s.store_name)}${s.headline ? summary(s.headline) : ''}${priority ? summary(priority.judgment, '怎么看') : ''}${voiceCloud(s.words, i, s.review_count)}<div class="px-voice-lanes">${[
         'keep',
         'check',
       ]
@@ -1211,6 +1631,17 @@
           '',
         )}</div>${priority ? summary(priority.action, `${nextLabel}先做一件事`) : ''}<p class="px-small-note">这里给出经营解读；需要核对时，进入相应主题查看证据。相同正文已合并，不将纯评分解释成具体菜品意见。</p>`,
     );
+  }
+  function voiceWord(scope, id) {
+    const index = Number(scope);
+    const all = scope === 'all';
+    const words = all ? V?.words : voiceStore(index)?.words;
+    const word = words?.find((item) => item.id === id);
+    if (!word) throw Error('Unknown review word');
+    const back = ['顾客声音', route('reviews', scope)];
+    const path = all ? crumbs([back, [word.label]]) : storeCrumbs(index, back, [word.label]);
+    shell(`${path}${heading(word.label, `${word.count} 条去重评价提到该词 · 展示最近 ${word.evidence.length} 条的片段`)}
+      ${word.evidence.map((item) => `<article class="px-quote-card"><div class="px-muted">${esc(item.store_name)} · ${esc(item.source)} · ${esc(item.date)}</div><blockquote class="px-review-quote">${esc(item.excerpt)}</blockquote></article>`).join('')}`);
   }
   function voiceTopic(i, id, evidence = false) {
     const s = voiceStore(i),
@@ -1282,11 +1713,9 @@
       if (!routeRule) throw Error('Unregistered page structure');
       if (page === 'home' || !page) home();
       else if (page === 'allstores') home(true);
-      else if (page === 'priorities')
-        shell(
-          `${crumbs([['经营建议']])}${heading(`${currentLabel}经营建议`, '选择一个问题，再查看判断、行动与依据。')}${priorityCards()}<section class="px-section">${link(route('reviews', 'all'), '顾客声音解读', '逐店看值得保持与优先核查的体验问题', '◎')}</section>`,
-        );
+      else if (page === 'priorities') priorities();
       else if (page === 'store') store(Number(arg));
+      else if (page === 'kpi') kpiPage(arg, arg2);
       else if (page === 'meals') meals(Number(arg), arg2);
       else if (page === 'meal-advice') mealAdvice(Number(arg));
       else if (page === 'slots') slots(Number(arg), arg2);
@@ -1296,6 +1725,7 @@
       else if (page === 'takeaway') takeaway(Number(arg), arg2);
       else if (page === 'reviews') customerReviews(arg);
       else if (page === 'review-topic') voiceTopic(Number(arg), arg2);
+      else if (page === 'review-word') voiceWord(arg, arg2);
       else if (page === 'review-evidence') voiceTopic(Number(arg), arg2, true);
       else if (page === 'trend' || page === 'hourly') chartPage(page, arg);
       else if (page === 'design') design();

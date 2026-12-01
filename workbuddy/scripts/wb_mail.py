@@ -6,7 +6,7 @@ The distributed workflows require the host's native Gmail namespace and an
 WorkBuddy only exposes an Agent Mail alias, which is a different sender and
 cannot satisfy the central ``email`` intent identity check. Per the upstream
 execution definition, an unavailable mail stage blocks only that stage: the
-weekly report is delivered locally and review drafts stay in the workbook.
+weekly enterprise cockpit is delivered locally and review drafts stay in the workbook.
 
 This module therefore NEVER sends mail. It produces an auditable, hash-bound
 local delivery record and marks the stage ``blocked``. Do not add SMTP, a

@@ -23,7 +23,7 @@
 - configuration：实时兼容服务、已保存精确企业／来源账号／来源集团品牌绑定、门店映射和独立任务选择。未知门店 needs_configuration；不是闭店。
 - permissions：用 `get_my_permissions` 核对当前有效 admin，以及任务实际需要读取的资料范围和密级。从所选任务详情核对当前持续授权的操作种类和门店。每日入库用 `query_enterprise_workflows` 的 detail 读取目标企业的每日任务、采集范围和持续授权。对每个选定门店和报表，找到一条仍有效（`revokedAt: null`）的 `upload` 记录，同时包含该门店和所需类别。套餐销售可用同店的 `dishes` 或历史 `combo_sales`，普通菜品销售需要 `dishes`，其他报表按原数据集匹配。任一组合缺失即记 `permission_denied` 并列出门店和报表；无法读回记为 `unavailable`。全部覆盖后才继续读取原件。依靠 `dishes` 采集套餐的任务还须核实宿主实际锁定的工作流包至少为 1.0.14。运行时仍按服务端动作检查执行。
 - meituan_erp / meituan_reviews：先按 [浏览器选择与恢复](browser.md) 选择实际可用的 IAB 或本机 Chrome，再分别检查正确来源账号和真实会话；不搬 Cookie。IAB 不可用时必须检查 Chrome，不能提前停止整轮准备检查。
-- download / file_format：每日入库按原技能对当前授权范围作小样本导出，核对筛选、原件完整列、行数及来源身份；周报检查官方范围下载，并按[周报取数范围](execution.md#自然周经营周报)核对定时任务的营业、菜品和店内订单下载授权。评价导出是可选采集路径，不支持当天导出或零样本时保留真实 download 状态，另验证 meituan_reviews 的逐页读取；file_format 验证审阅表生成和独立重开。页面打开不是导出验证。sampleStatus 只用 verified、no_sample、not_checked；具体方法（如合成审阅表回读）放 nextStep，无样本不伪称导出成功。准备检查与首次实际运行分开。
+- download / file_format：每日入库按原技能对当前授权范围作小样本导出，核对筛选、原件完整列、行数及来源身份；驾驶舱检查官方范围下载，并按[驾驶舱取数范围](execution.md#企业全景驾驶舱自然周)核对定时任务的营业、菜品和店内订单下载授权。评价导出是可选采集路径，不支持当天导出或零样本时保留真实 download 状态，另验证 meituan_reviews 的逐页读取；file_format 验证审阅表生成和独立重开。页面打开不是导出验证。sampleStatus 只用 verified、no_sample、not_checked；具体方法（如合成审阅表回读）放 nextStep，无样本不伪称导出成功。准备检查与首次实际运行分开。
 - workspace：实际可写的专属本地工作目录、文件权限和精确清理归属；不把家目录或共享 Downloads 当 run 根。
 - dependencies：所选技能完整子树、版本／哈希及运行依赖。表格和文档依赖通过宿主 `load_workspace_dependencies` 获取，不硬编码库路径。评价解析需 openpyxl；工作簿复用 artifact-tool 构建器。
 - host_schedule / host_timezone / host_model：原生独立本地 cron、系统 Asia/Shanghai、实际支持的模型与推理选项；缺失就暂停。迁移保留旧任务模型和推理设置，不擅自降级。
@@ -40,7 +40,7 @@
 
 一个工作流一个实际任务。分发包不提供全企业统一的默认运行时间。新安装按这台电脑通常保持开机的时段提出建议，取得用户对具体时间表的确认后再安装；未确认时保持待配置，不创建猜测日程。迁移和更新从原宿主实际读回日程，原样保留 RRULE，并核对预期发生时间；多个非整点时刻须正确保留组合，不扩成额外次数。时间只在 Codex 修改，修改后读回并 record_host；不另建中央调度。
 
-传给 native.install 的提示词提供工作流 ID、enterpriseKey、installationId、锁定包版本／Git commit、安装锁路径和本机专属工作路径。安装器给每日入库、评价处理和经营周报统一加上启动顺序，并读回完整提示词。agent 先核验安装锁和依赖，再调用 native.beginGoal，由该入口创建或复用持久 Goal。实际执行及完成后的临时文件清理由锁定版本的 [invocation](invocation.md) 接管。门店、邮箱、品牌策略和历史记录从工作流配置与回执读取。安装锁保存在专属安装目录，避免引用一次性修复目录；清空运行缓存仍须保留包／依赖锁。
+传给 native.install 的提示词提供工作流 ID、enterpriseKey、installationId、锁定包版本／Git commit、安装锁路径和本机专属工作路径。安装器给每日入库、评价处理和企业全景驾驶舱统一加上启动顺序，并读回完整提示词。agent 先核验安装锁和依赖，再调用 native.beginGoal，由该入口创建或复用持久 Goal。驾驶舱定时任务的展示名使用「企业全景驾驶舱（自然周）」，邮件主题使用「企业全景驾驶舱｜自然周 · 起止日期」。实际执行及完成后的临时文件清理由锁定版本的 [invocation](invocation.md) 接管。门店、邮箱、品牌策略和历史记录从工作流配置与回执读取。安装锁保存在专属安装目录，避免引用一次性修复目录；清空运行缓存仍须保留包／依赖锁。
 
 `journal` 在首次创建前经 `save` 原子落盘。未知创建结果留 createPending；按本轮返回 ID 精确恢复，或在用户可见宿主中定位本次创建记录，不能重试制造重复。保存 readback hostSnapshot 到中央 `record_host`。缺项继续保存 PAUSED 任务；准备就绪后按中央配置确认、指定安装／接管、启用状态及宿主原生 update 的顺序激活。实际激活仍需读回，不把 register 当启用。
 
@@ -64,6 +64,6 @@
 
 有可用 Python 但缺 openpyxl 时，用户已选择该工作流的安装授权内，可在专属工作目录创建当前用户 venv，再安装所选 review skill 的 requirements.txt；不做全局 pip、不修改系统 Python 或其他任务环境。优先复用已验证的 bundled 库。复制原版工作簿 MJS 到专属 builder，核对 SHA，node_modules 只链接当前宿主实际返回的只读库目录。缺 Python、artifact 模块或导出／预览能力且没有宿主支持的安装方式时，精确记录 dependencies=unavailable，向用户说明“当前运行组件不可用，任务保持暂停；请启用或更新相应 Codex 组件后继续”，不能假完成，也不让用户手工编辑 JSON。基础 SMEDC 继续可用。
 
-最终启用统一调用 native.activate。它先验证明确旧任务暂停／退役（或无旧任务）的证据与实际新宿主 PAUSED 状态，再确认当前指定安装和 control.active 权限、记录 assignment 准备检查、set_state enabled，最后原生启用和回读。control.active 本身只是运行许可；只有满足新服务的完整就绪／指定／启用条件且选择店内订单的每日任务才切换来源要求。周报、评价和普通草案不会触发该切换；切换前不得擅自调用 set_state enabled。
+最终启用统一调用 native.activate。它先验证明确旧任务暂停／退役（或无旧任务）的证据与实际新宿主 PAUSED 状态，再确认当前指定安装和 control.active 权限、记录 assignment 准备检查、set_state enabled，最后原生启用和回读。control.active 本身只是运行许可；只有满足新服务的完整就绪／指定／启用条件且选择店内订单的每日任务才切换来源要求。驾驶舱、评价和普通草案不会触发该切换；切换前不得擅自调用 set_state enabled。
 
 代理先调用 native.prepareWorkspace({path,workflowId,installationId})，得到真实写入探针通过的 workspaceRoot/statePath/runsDirectory/builderDirectory；返回值均为规范物理路径。用户选择的 /tmp 等系统别名或文件夹别名先在此明确解析，随后所有状态、锁、原件与清理仍使用严格规范路径保护，不放宽 saveLocal 的符号链接限制。已有非空无归属目录、共享根目录或其他安装的目录会阻塞，代理应选择专属子目录，不让用户手工修路径。
