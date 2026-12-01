@@ -727,7 +727,8 @@ test("a clear Gmail send receipt confirms observable attachment identity without
     mcp__codex_apps__gmail_get_profile: async () => ({
       email_address: "sender@example.test",
     }),
-    mcp__codex_apps__gmail_send_email: async () => {
+    mcp__codex_apps__gmail_send_email: async (message) => {
+      assert.equal(message.subject, "企业全景驾驶舱｜自然周 · 2026-10-26 至 2026-11-01 [exact-marker]");
       sends++;
       return { id: "actual-send-id" };
     },
@@ -739,7 +740,7 @@ test("a clear Gmail send receipt confirms observable attachment identity without
           to: [{ email: "owner@example.test" }],
           cc: [],
           bcc: [],
-          subject: "Weekly [exact-marker]",
+          subject: "企业全景驾驶舱｜自然周 · 2026-10-26 至 2026-11-01 [exact-marker]",
           attachments: [
             {
               filename: "final.html",

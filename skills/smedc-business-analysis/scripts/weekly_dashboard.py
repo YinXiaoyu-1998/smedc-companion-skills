@@ -137,6 +137,11 @@ def supplemental_details(extra: dict, payload: dict, store_names: set[str]) -> d
     return out
 
 
+def saved_cockpit_kpis(facts_dir: Path, outputs, report_type: str):
+    path = facts_dir / f"{report_type}_cockpit_kpis.json"
+    return json.loads(path.read_text(encoding="utf-8")) if path.name in outputs else None
+
+
 def render_dashboard(
     html: str, facts_dir: Path, payload: dict, outputs: set[str], extra: dict | None = None, *,
     report_type: str = "weekly",
@@ -145,8 +150,7 @@ def render_dashboard(
     details = report_details(facts_dir, names, outputs, report_type)
     if extra is not None:
         details.update(supplemental_details(extra, payload, names))
-    kpi_path = facts_dir / f"{report_type}_cockpit_kpis.json"
-    kpis = json.loads(kpi_path.read_text(encoding="utf-8")) if kpi_path.name in outputs else None
+    kpis = saved_cockpit_kpis(facts_dir, outputs, report_type)
     mark = b64encode((ASSETS / "smedc-seahorse.png").read_bytes()).decode("ascii")
     content = {"headline": "", "advisory": None, "customer_voice": None, "details": details,
                "cockpitKpis": kpis, "brandImage": f"data:image/png;base64,{mark}"}
@@ -294,7 +298,7 @@ def render_voice(voice: dict | None, facts: dict | None, context: dict) -> dict 
     return public
 
 
-def bind_dashboard(html: str, advisory: dict, review_data: dict | None, has_current: bool, dining: dict | None = None) -> str:
+def bind_dashboard(html: str, advisory: dict, review_data: dict | None, has_current: bool, dining: dict | None = None, *, cockpit_kpis: dict | None = None) -> str:
     match = CONTENT.search(html)
     if not match:
         return html
@@ -302,6 +306,8 @@ def bind_dashboard(html: str, advisory: dict, review_data: dict | None, has_curr
     if dining is not None and body.get("details", {}).get("dining") != dining:
         period = "monthly" if "monthly" in dining else "weekly"
         raise ValueError(f"report dining metrics do not match saved {period} facts; rerender the report")
+    if body.get("cockpitKpis") != cockpit_kpis:
+        raise ValueError("report cockpit KPIs do not match saved facts; rerender the report")
     body["headline"] = text_field(advisory.get("dashboard_headline"), "dashboard headline", 120) if has_current else ""
     body["customer_voice"] = render_voice(advisory.get("customer_voice"), review_data, advisory["context"])
     # The dashboard only consumes these business fields. Keep filenames, row references and hashes out of its embedded data.

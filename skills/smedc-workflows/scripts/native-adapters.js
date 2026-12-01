@@ -1455,11 +1455,16 @@
     )
       throw new Error("Frozen artifact mismatch or forbidden recipients");
     await check(session, intent);
-    if (typeof mail.subject !== "string" || /[\r\n]/.test(mail.subject))
+    const isCockpit = intent.identity.purpose === "weekly_report";
+    const baseSubject = isCockpit
+      ? `企业全景驾驶舱｜自然周 · ${intent.identity.window.startDate} 至 ${intent.identity.window.endDate}`
+      : mail.subject;
+    if (typeof baseSubject !== "string" || /[\r\n]/.test(baseSubject))
       throw new Error("Invalid mail subject");
+    const subject = baseSubject + " [" + intent.correlationMarker + "]";
     if (!hasArtifact(mail.payload, intent.artifactHash))
       throw new Error("Frozen MIME artifact differs");
-    if (intent.identity.purpose === "weekly_report") {
+    if (isCockpit) {
       const attached = attachments(mail.payload);
       if (
         attached.length !== 1 ||
@@ -1543,7 +1548,7 @@
           call(names.send, {
             to: intent.identity.recipients.join(", "),
             from_address: intent.identity.sender,
-            subject: mail.subject + " [" + intent.correlationMarker + "]",
+            subject,
             payload: mail.payload,
             response_fields: ["id", "thread_id"],
           }),
@@ -1571,7 +1576,7 @@
             emailReadback(intent, action, providerId, {
               clearSendReceiptId: providerId,
               outgoingPayload: mail.payload,
-              subject: mail.subject + " [" + intent.correlationMarker + "]",
+              subject,
             }),
         )
       : null;

@@ -20,7 +20,7 @@ from typing import Any
 
 from identity import organization_name_from_metadata
 from report_common import MEETING_PERIODS
-from weekly_dashboard import CONTENT, PANEL_SOURCE, bind_dashboard, dining_details, voice_draft
+from weekly_dashboard import CONTENT, PANEL_SOURCE, bind_dashboard, dining_details, saved_cockpit_kpis, voice_draft
 
 SUMMARY_FILES = {"diagnosis": "analysis_summary.json", "weekly": "weekly_meeting_summary.json",
                  "monthly": "monthly_meeting_summary.json"}
@@ -87,14 +87,15 @@ def fact_inputs(facts_dir: Path, report_type: str) -> tuple[dict, dict[str, Path
     sources = {}
     digest = hashlib.sha256(summary_path.read_bytes())
     for name in sorted(filenames):
-        if not name.endswith(".csv"):
+        if not name.endswith(".csv") and name not in {f"{report_type}_cockpit_kpis.json", f"{report_type}_dine_in_order_sizes.json"}:
             continue
         source = (facts_dir / name).resolve()
         if Path(name).name != name or source.parent != facts_dir.resolve():
             raise ValueError("invalid fact source path")
         digest.update(name.encode("utf-8"))
         digest.update(source.read_bytes())
-        sources[name] = source
+        if name.endswith(".csv"):
+            sources[name] = source
     return summary, sources, digest.hexdigest()
 
 
@@ -323,7 +324,7 @@ def render_feedback(advisory: dict) -> str:
                      f'<p><b>同时观察：</b>{esc(action["guardrail"])}；'
                      f'<b>何时调整：</b>{esc(action["stop_rule"])}</p></details>')
     if advisory.get("management_questions"):
-        parts.append('<h3>下次经营会要确认的问题</h3><ul>')
+        parts.append('<h3>需要核实的问题</h3><ul>')
         parts.extend(f'<li>{esc(item["question"])}<br>影响的决策：{esc(item["decision_impact"])}</li>'
                      for item in advisory["management_questions"])
         parts.append('</ul>')
@@ -335,7 +336,7 @@ def attach(facts_dir: Path, report_type: str, report_path: Path, advisory: dict,
     expected = prepare(facts_dir, report_type)
     if advisory.get("schema_version") != 2 or advisory.get("context") != expected["context"]:
         raise ValueError("advisory context does not match this report's saved facts; prepare again")
-    _, sources, _ = fact_inputs(facts_dir, report_type)
+    summary, sources, _ = fact_inputs(facts_dir, report_type)
     validate_findings(advisory, sources)
     original = report_path.read_text(encoding="utf-8")
     html = strip_advisory(original)
@@ -395,8 +396,10 @@ def attach(facts_dir: Path, report_type: str, report_path: Path, advisory: dict,
         html = html.replace('</head>', f'<!-- {marker}_START --><style>{style}</style><!-- {marker}_END --></head>', 1)
     if has_dashboard:
         names = {item["store_name"] for item in context["store_coverage"]}
+        outputs = summary.get("outputs", summary["meta"].get("outputs", []))
         html = bind_dashboard(html, advisory, review_data, has_current,
-                              dining_details(facts_dir, names, set(sources), report_type=report_type))
+                              dining_details(facts_dir, names, set(sources), report_type=report_type),
+                              cockpit_kpis=saved_cockpit_kpis(facts_dir, outputs, report_type))
     if verify and html != original:
         raise ValueError("final report does not match verified facts and advisory; regenerate and attach")
     if html != original:

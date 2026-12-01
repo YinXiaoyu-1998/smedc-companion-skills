@@ -468,7 +468,7 @@ assert.equal(elements.trendNavigator.listeners.pointerdown.length,1);
         payload = embedded_payload(html)
         self.assertIn("<title>企业全景驾驶舱</title>", html)
         self.assertIn('id="weekly-panel-source" hidden', html)
-        self.assertEqual(payload["meta"]["title"], f"{ORG_NAME}周经营会报")
+        self.assertEqual(payload["meta"]["title"], f"{ORG_NAME} · 企业全景驾驶舱（自然周）")
         self.assertEqual(payload["meta"]["organization_name"], ORG_NAME)
 
     def test_weekly_renderer_accepts_nonblank_company_title_override_only_for_presentation(self) -> None:
@@ -493,7 +493,7 @@ assert.equal(elements.trendNavigator.listeners.pointerdown.length,1);
         override_payload = embedded_payload(override_html)
 
         self.assertIn("<title>企业全景驾驶舱</title>", override_html)
-        self.assertEqual(override_payload["meta"]["title"], "董事会展示名称周经营会报")
+        self.assertEqual(override_payload["meta"]["title"], "董事会展示名称 · 企业全景驾驶舱（自然周）")
         self.assertEqual(override_payload["meta"]["organization_name"], ORG_NAME)
         self.assertEqual(override_payload["meta"]["target_windows"], default_payload["meta"]["target_windows"])
         self.assertEqual(override_payload["comparison"], default_payload["comparison"])
@@ -548,7 +548,7 @@ assert.equal(elements.trendNavigator.listeners.pointerdown.length,1);
         html = report_path.read_text(encoding="utf-8")
         payload = embedded_payload(html)
         self.assertIn("<title>企业全景驾驶舱</title>", html)
-        self.assertEqual(payload["meta"]["title"], f"{ORG_NAME}月经营会报")
+        self.assertEqual(payload["meta"]["title"], f"{ORG_NAME} · 企业全景驾驶舱（自然月）")
         self.assertEqual(payload["meta"]["organization_name"], ORG_NAME)
 
     def test_monthly_renderer_accepts_nonblank_company_title_override_only_for_presentation(self) -> None:
@@ -573,7 +573,7 @@ assert.equal(elements.trendNavigator.listeners.pointerdown.length,1);
         override_payload = embedded_payload(override_html)
 
         self.assertIn("<title>企业全景驾驶舱</title>", override_html)
-        self.assertEqual(override_payload["meta"]["title"], "董事会展示名称月经营会报")
+        self.assertEqual(override_payload["meta"]["title"], "董事会展示名称 · 企业全景驾驶舱（自然月）")
         self.assertEqual(override_payload["meta"]["organization_name"], ORG_NAME)
         self.assertEqual(override_payload["meta"]["target_windows"], default_payload["meta"]["target_windows"])
         self.assertEqual(override_payload["comparison"], default_payload["comparison"])
@@ -840,8 +840,8 @@ assert.equal(elements.trendNavigator.listeners.pointerdown.length,1);
 
     def test_weekly_and_monthly_runners_accept_company_title_override(self) -> None:
         cases = [
-            ("run_weekly_report.py", "weekly_bundle.json", "周经营会报"),
-            ("run_monthly_report.py", "monthly_bundle.json", "月经营会报"),
+            ("run_weekly_report.py", "weekly_bundle.json", " · 企业全景驾驶舱（自然周）"),
+            ("run_monthly_report.py", "monthly_bundle.json", " · 企业全景驾驶舱（自然月）"),
         ]
         for runner, fixture_name, suffix in cases:
             with self.subTest(runner=runner):

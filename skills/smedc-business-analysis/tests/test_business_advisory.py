@@ -55,7 +55,7 @@ class BusinessAdvisoryTests(unittest.TestCase):
                           "value": row[field], "label": "该门店本期订单营业收入（元）", "format": "number"}],
             "action": {"owner_role": "运营督导", "scope": row["门店名称"],
                        "steps": ["核对营业天数和渠道结构，选择一家条件接近的试点店。"],
-                       "review_after": "下次经营会", "primary_metric": "同口径订单营业收入",
+                       "review_after": "七个营业日后", "primary_metric": "同口径订单营业收入",
                        "guardrail": "折扣率与订单量", "stop_rule": "可比条件不成立时停止复制。"},
         }]
         for review in draft["store_reviews"]:
@@ -83,6 +83,18 @@ class BusinessAdvisoryTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "every current-period store"):
             attach(facts, "weekly", report, draft)
         self.assertEqual(report.read_bytes(), original)
+
+    def test_final_verification_checks_cockpit_history_against_saved_facts(self):
+        facts, report, draft = self.draft()
+        attach(facts, "weekly", report, draft)
+        html = report.read_text(encoding="utf-8")
+        match = CONTENT.search(html)
+        body = json.loads(match.group(0).split(">", 1)[1].rsplit("</script>", 1)[0])
+        body["cockpitKpis"]["entities"]["__all__"]["history"]["day"][-1]["current"]["net_revenue"] = -12345
+        from weekly_dashboard import content_tag
+        report.write_text(html[:match.start()] + content_tag(body) + html[match.end():], encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "cockpit KPIs do not match"):
+            attach(facts, "weekly", report, draft, verify=True)
 
     def test_prepare_identifies_all_current_stores_and_section_availability(self):
         for mode in ("diagnosis", "weekly", "monthly"):

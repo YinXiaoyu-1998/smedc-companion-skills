@@ -4,7 +4,7 @@
 
 ## 固定模板与补充事实
 
-周报、月报及定时周报共用 `assets/weekly` 模板。首页与各门店显示同一组六项指标。点击任一指标进入 365 天、52 周或 12 个完整自然月的趋势，按需选择日期范围。本期用柱状图，同期用带点折线，缺失处断开。用户有同组织、同店、同一期间的授权订单和可核验品类汇总时，可在渲染命令加 `--dashboard-facts`。输入为排除原始订单号、个人信息和正文的汇总 JSON，`context` 包含 `organization_name`、排序后的 `store_names`，以及与报告完全一致的 `windows.current`、`windows.previous`（`start/end`）。仅传已用官方读取结果核验的可选 `orders`（按用餐人数）、`takeaway`（按平台）或 `products`（按品项和渠道）汇总。正式定时任务只消费其现有授权覆盖的事实；明细未覆盖时仍可从相同入口看营业汇总。
+自然周、自然月及每周定时生成的驾驶舱共用 `assets/weekly` 模板。首页与各门店显示同一组六项指标。点击任一指标进入 365 天、52 周或 12 个完整自然月的趋势，按需选择日期范围。本期用柱状图，同期用带点折线，缺失处断开。用户有同组织、同店、同一期间的授权订单和可核验品类汇总时，可在渲染命令加 `--dashboard-facts`。输入为排除原始订单号、个人信息和正文的汇总 JSON，`context` 包含 `organization_name`、排序后的 `store_names`，以及与报告完全一致的 `windows.current`、`windows.previous`（`start/end`）。仅传已用官方读取结果核验的可选 `orders`（按用餐人数）、`takeaway`（按平台）或 `products`（按品项和渠道）汇总。正式定时任务只消费其现有授权覆盖的事实；明细未覆盖时仍可从相同入口看营业汇总。
 
 ## 六项指标与同比环比
 
@@ -18,11 +18,11 @@
 
 - **取数。** 按报告的企业和门店范围额外读取店内订单明细覆盖，保存回读为 `coverage_in_store_orders.json`。精确店名超过 20 家时按分批覆盖流程收集。按同一套经营范围请求当前、上期、同期及年度趋势所需的授权店日。营业按自然月切片，订单每批最多七个营业日。店内订单无权限或无覆盖时继续生成可用的营业指标和估算翻台。保留覆盖读取错误，下载失败沿用标准恢复流程。
 - **核查人数。** 订单须为「已结账」且用餐方式为「堂食」。在物化前按店按日查看人数分布和明显跳升，优先核对远超通常桌型的单笔登记。对照桌牌、桌型、金额、同桌订单与经营记录，尤其警惕把 1,000 多人录在一张桌上的情况。程序排除单笔登记达到 1,000 人、无有效正整数人数或重复记录人数冲突的订单。其他已核对的异常可在本轮私有 JSON 数组中登记，每条含 `store_name`、`business_date`（YYYY-MM-DD）、`order_id`、`reason`，传给 `load_partition_extract.py --headcount-exclusions 文件`。保留原登记和核查依据。仅剩无效订单的店日留空。
-- **核对交付。** `weekly_dine_in_by_day.csv` 与 `weekly_dine_in_totals.csv`（月报使用对应的 `monthly_` 文件）提供本期全店及各店结果，含有效覆盖和排除笔数。堂食订单结构用同一批合格订单统计本期和上期各店的用餐人数分组，默认读取 `<周报或月报>_dine_in_order_sizes.json` 的覆盖和单量；收入和折扣需要额外授权的可核验分组汇总。饱和度判断需要实际可用桌台、高峰占用或等位证据。
+- **核对交付。** `weekly_dine_in_by_day.csv` 与 `weekly_dine_in_totals.csv`（月口径使用对应的 `monthly_` 文件）提供本期全店及各店结果，含有效覆盖和排除笔数。堂食订单结构用同一批合格订单统计本期和上期各店的用餐人数分组，默认读取 `<周报或月报>_dine_in_order_sizes.json` 的覆盖和单量；收入和折扣需要额外授权的可核验分组汇总。饱和度判断需要实际可用桌台、高峰占用或等位证据。
 
 ## 评价取证
 
-在周报和月报中使用 SMEDC 已同步的评价。核对官方 MCP 的 `query_store_reviews` 可用且当前账户具备对应评价读取权限。使用查询计划中选定的 `enterpriseName`，`storeNames` 为 `prepare` 输出的本期门店完整名称或本期对应的 `weekly_store_comparison.csv` / `monthly_store_comparison.csv` 中 `current_rows > 0` 的准确门店名单。使用北京时间，`reviewedAtFrom` 为本期开始日加 ` 00:00:00`，`reviewedAtTo` 为本期结束日加 ` 23:59:59`。保持查询范围，按 `page.nextCursor` 继续，直到空指针。超过 100 店时将完整店名分成不重叠批次，逐批读到末页后再开始下一批。每页按顺序保存为 `{"request":实际工具输入,"response":完整返回}`。没有权限、工具不可用或读取未完成时记录原因，在报告交付说明中标明评价覆盖，避免把缺失写成零评价。无正文或无评价时不生成主题。
+在自然周和自然月驾驶舱中使用 SMEDC 已同步的评价。核对官方 MCP 的 `query_store_reviews` 可用且当前账户具备对应评价读取权限。使用查询计划中选定的 `enterpriseName`，`storeNames` 为 `prepare` 输出的本期门店完整名称或本期对应的 `weekly_store_comparison.csv` / `monthly_store_comparison.csv` 中 `current_rows > 0` 的准确门店名单。使用北京时间，`reviewedAtFrom` 为本期开始日加 ` 00:00:00`，`reviewedAtTo` 为本期结束日加 ` 23:59:59`。保持查询范围，按 `page.nextCursor` 继续，直到空指针。超过 100 店时将完整店名分成不重叠批次，逐批读到末页后再开始下一批。每页按顺序保存为 `{"request":实际工具输入,"response":完整返回}`。没有权限、工具不可用或读取未完成时记录原因，在报告交付说明中标明评价覆盖，避免把缺失写成零评价。无正文或无评价时不生成主题。
 
 ```bash
 python3 scripts/weekly_dashboard.py --report runs/RUN_ID/report.html --output runs/RUN_ID/review-facts.json runs/RUN_ID/review-01.json
@@ -37,3 +37,7 @@ python3 scripts/weekly_dashboard.py --report runs/RUN_ID/report.html --output ru
 使用评价时，在 `attach_business_advisory.py` 的 `prepare`、`attach` 和 `verify` 三步均传同一个 `--review-facts runs/RUN_ID/review-facts.json`。逐店阅读完整正文组，再填写生成的 `customer_voice`。保留 `facts_digest` 和每个有正文的门店。企业 `overview` 提炼值得优先验证的经营问题；各店 `headline` 给出一句判断。各店择 0–4 个有决策价值的主题，可只写判断而不给缺乏依据的主题。主题提炼具体菜品、服务环节或场景，将值得保持的做法和待核查的问题说清。重复文字不当成独立顾客；纯评分不用来推导具体主题。
 
 每个主题写 `title`、简短 `cloud_label`、`tone`（`keep` 或 `check`）、`observation`、`judgment`、`action` 和 1–4 个 `evidence`。例如 `{"review_id":"R1","excerpt":"实际评论中的简短逐字片段"}`。每个片段 1–120 字，避开姓名、联系方式及订单号等个人信息。评价只作体验线索，和经营变化并列核查；个别投诉先现场确认，跟进动作要明确到品项、流程、班次或角色。不要用关键词占比替代判断。最终 HTML 只嵌入经过校验的主题和引用片段，保留完整评价于本机证据目录。
+
+## 固定展示
+
+首页和单店的指标条按本期值、同比、环比排列。每个指标链接到共用趋势组件。门店页通过六个可进入明细的图表呈现经营维度，经营建议按「数值依据 → 为什么关注 → 下一步怎么做」排列。顾客词云由 `review_words.py` 从去重正文中提取有证据的词，按独立正文数计权，浏览器在云形内避让排字。智能体只填写有依据的经营判断、顾客解读和行动。
