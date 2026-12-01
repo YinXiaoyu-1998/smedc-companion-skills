@@ -418,6 +418,7 @@
       n,
     ]),
   );
+  const findings = content.advisory?.findings || [];
   const advice = [...document.querySelectorAll('#business-advisory>details')];
   const ptext = (node, i) =>
     node?.querySelectorAll(':scope>p')[i]?.textContent.replace(/^[^：]+：/, '') || '';
@@ -601,16 +602,15 @@
     const evidence = finding.evidence.filter((item) => measured(item.value));
     const arrow = '<svg class="px-flow-arrow" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h15m-6-6 6 6-6 6" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>';
     return `<article class="px-finding">
-      <h2><a href="${route('advice', index)}">${esc(finding.title)} <span aria-hidden="true">↗</span></a></h2>
       <div class="px-advice-flow">
-        <section><h3>数值依据</h3><dl class="px-evidence-values">${evidence.slice(0, 4).map((item) =>
+        <section><h2>数值依据</h2><dl class="px-evidence-values">${evidence.slice(0, 4).map((item) =>
           `<div><dt>${esc(item.label)}</dt><dd>${evidenceValue(item)}</dd></div>`).join('')}</dl>
           <a href="${route('advice', index, 'evidence')}">查看全部引用依据 →</a>
         </section>${arrow}
-        <section><h3>为什么关注</h3><p>${esc(finding.interpretation)}</p>
+        <section><h2>为什么关注</h2><p>${esc(finding.interpretation)}</p>
           <a href="${route('advice', index, 'why')}">查看可能原因 →</a>
         </section>${arrow}
-        <section><h3>下一步</h3><ol>${action.steps.map((step) => `<li>${esc(step)}</li>`).join('')}</ol>
+        <section><h2>下一步</h2><ol>${action.steps.map((step) => `<li>${esc(step)}</li>`).join('')}</ol>
           <p class="px-flow-followup">${esc(action.owner_role)} · 复盘 ${esc(action.review_after)} · 观察 ${esc(action.primary_metric)}</p>
           <a href="${route('advice', index, 'action')}">查看执行与复盘条件 →</a>
         </section>
@@ -618,9 +618,17 @@
     </article>`;
   }
   function priorities() {
-    const findings = content.advisory?.findings || [];
-    const elements = findings.map(adviceFlow).join('') || '<p class="px-empty">本期暂无已核验的经营建议。</p>';
-    shell(`${crumbs([['经营建议']])}${heading('经营建议')}${elements}`);
+    const summaries = findings.map((finding, index) => {
+      const observation = finding.observation.trim();
+      const firstSentence = observation.match(/^[^。！？!?]+[。！？!?]/u)?.[0] || observation;
+      return `<li><a class="px-advice-summary" href="${route('advice', index)}" aria-labelledby="px-advice-title-${index}" aria-describedby="px-advice-observation-${index}">
+        <div><h2 id="px-advice-title-${index}">${esc(finding.title)}</h2>
+        <p id="px-advice-observation-${index}">${esc(firstSentence)}</p></div><span aria-hidden="true">→</span>
+      </a></li>`;
+    }).join('');
+    const list = summaries ? `<ul class="px-advice-summaries">${summaries}</ul>`
+      : '<p class="px-empty">本期暂无已核验的经营建议。</p>';
+    shell(`${crumbs([['经营建议']])}${heading('经营建议')}${list}`);
   }
 
   function cards() {
@@ -1293,30 +1301,24 @@
       )}`,
     );
   }
-  function advicePage(j, leaf) {
-    const a = advice[j];
-    const title = a.querySelector('summary').textContent.split(' · ').slice(2).join(' · ');
-    const ps = [...a.querySelectorAll(':scope>p')];
+  function advicePage(index, leaf) {
+    const finding = findings[index];
+    const titles = { why: '判断与可能原因', action: '行动与验证', evidence: '数值依据' };
+    if (!finding || (leaf && !Object.hasOwn(titles, leaf))) throw Error('Unknown advice route');
+    const list = ['经营建议', route('priorities')];
     if (!leaf) {
-      const finding = content.advisory?.findings[j];
-      shell(`${crumbs([['经营建议', route('priorities')], [title]])}${heading('经营建议')}${adviceFlow(finding, j)}`);
+      shell(`${crumbs([list])}${heading(finding.title)}${adviceFlow(finding, index)}`);
       return;
     }
-    const titles = { why: '判断与可能原因', action: '行动与验证', evidence: '数值依据' };
-    const html =
-      leaf === 'why'
-        ? ps
-            .slice(0, 3)
-            .map((p) => p.outerHTML)
-            .join('')
-        : leaf === 'evidence'
-          ? a.querySelector('ul').outerHTML
-          : ps
-              .slice(3)
-              .map((p, k) => p.outerHTML + (k === 0 ? a.querySelector('ol')?.outerHTML || '' : ''))
-              .join('');
+    const source = advice[index];
+    const paragraphs = [...source.querySelectorAll(':scope>p')];
+    const body = leaf === 'why'
+      ? paragraphs.slice(0, 3).map((p) => p.outerHTML).join('')
+      : leaf === 'evidence'
+        ? source.querySelector('ul').outerHTML
+        : paragraphs.slice(3).map((p, i) => p.outerHTML + (i === 0 ? source.querySelector('ol')?.outerHTML || '' : '')).join('');
     shell(
-      `${crumbs([[title, route('advice', j)], [titles[leaf]]])}${heading(titles[leaf], title)}<div class="px-detail-body">${html}</div>`,
+      `${crumbs([list, [finding.title, route('advice', index)]])}${heading(titles[leaf])}<div class="px-detail-body">${body}</div>`,
     );
   }
   function productValue(p, period, key) {

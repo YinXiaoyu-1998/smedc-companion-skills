@@ -2049,16 +2049,48 @@ body.px-sidebar-collapsed {
   clip-path: inset(50%);
 }
 
+.px-advice-summaries {
+  display: grid;
+  gap: 10px;
+  margin: 20px 0;
+  padding: 0;
+  list-style: none;
+}
+#px-app .px-advice-summary {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 16px;
+  padding: 13px 17px;
+  border: 1px solid var(--px-line);
+  border-radius: 9px;
+  background: white;
+}
+#px-app .px-advice-summary:hover,
+#px-app .px-advice-summary:focus-visible {
+  border-color: var(--px-green);
+  background: #eef5ed;
+}
+#px-app .px-advice-summary h2 {
+  font-size: 16px;
+}
+#px-app .px-advice-summary p {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow-wrap: anywhere;
+  font-size: 13px;
+}
+.px-advice-summary > span {
+  color: var(--px-green);
+}
 .px-finding {
   margin: 20px 0;
   padding: clamp(14px, 2vw, 20px);
   border: 1px solid var(--px-line);
   border-radius: 8px;
   background: #fff;
-}
-.px-finding h2 a > span {
-  color: var(--px-green);
-  font-size: 14px;
 }
 .px-advice-flow {
   display: grid;
@@ -2075,7 +2107,7 @@ body.px-sidebar-collapsed {
 .px-advice-flow section:first-child {
   background: var(--px-soft);
 }
-#px-app .px-advice-flow h3 {
+#px-app .px-advice-flow h2 {
   margin: 0 0 8px;
   font-size: 14px;
 }
