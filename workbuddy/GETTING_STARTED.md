@@ -59,7 +59,7 @@ cp -R "$core_checkout/skills/smedc-mcp/." ~/.workbuddy/skills/smedc-mcp/
 
 回到配套仓库根目录，按[安装与验证](INSTALL.md)运行 `check`、`install`、`verify`。
 然后开一个新 WorkBuddy 会话，加载 `smedc-workflows` 和 `download-meituan-business-data`。
-再次运行本地自检修复缺项。自然周周报等工作流需要的宿主通用 Skills 可按各自的官方说明
+再次运行本地自检修复缺项。自然周驾驶舱等工作流需要的宿主通用 Skills 可按各自的官方说明
 装入 WorkBuddy。
 
 ## 5. 第一次下载验收

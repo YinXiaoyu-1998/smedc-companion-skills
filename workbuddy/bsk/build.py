@@ -201,7 +201,7 @@ REFERENCE_NOTE = f"""> **WorkBuddy 宿主优先级（browser-skill profile）**�
 WORKFLOWS_SKILL = """---
 name: smedc-workflows
 description: >-
-  企业智脑（SMEDC）在 WorkBuddy 的工作流入口。分别运行每日美团入库、评价处理和自然周经营周报，
+  企业智脑（SMEDC）在 WorkBuddy 的工作流入口。分别运行每日美团入库、评价处理和企业全景驾驶舱（自然周），
   复用官方核心与业务技能。
 ---
 

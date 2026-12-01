@@ -23,7 +23,7 @@ agent 在私有目录生成迁移描述 JSON，用户只审阅业务差异，不
 - receipts：recordsPointer 指向完整列表。每项保留稳定 legacyKey（或 legacyKeyHash）、规范 intent、receipt。已知旧 JSON 结构可用 recordFields 的明确 JSON pointer 映射，或 recordTemplate 闭合模板：$pointer 选原字段、$target 选已核对目标配置、$hash 计算摘要、$actionId 生成稳定非个人动作 ID、$map 将明确旧状态映射为已核对的状态枚举；没有脚本／表达式执行。完整列表逐项转换，不按正文猜状态。不可按文件名或请求已接受推断成功。只提交限定的身份、时间、哈希、状态和 provider/job 回执，正文与快照不进入中央。
 - control/evidence：用 recoveryLists 对 items/evidenceItems/resolvedItems/resolvedReviewIssues/waivedItems 的完整数组逐项选择同样的闭合模板，生成类型化 recoveryItems；非空旧数组未声明就阻塞。保留未解决、waived、归档和失败原件的精确证据指针／SHA；缺本地证据保持明确未恢复。unknown 必须绑定原 intent 和 unknown receipt，不能把 waived、已清理或缺文件都翻成成功。
 
-每日保留五类选择、来源集团品牌／门店映射、settled_only 选择依据、逐类进度与已发布任务；旧来源口径无法证明的保持 unknown。评价保留多 POI、采集与回复白名单分离、当前日期窗口、品牌／语气／图形文字规则、新旧保护、完整同步读回、通知／发布持久去重、严格整轮清理和既有例外。周报保留准确分组、比较口径、允许发件身份和所有收件人、最终 HTML、部分数据标记及邮件去重。已识别四项通用规则映射为 executionPolicy={id:verified-review-operations,version:1}，忽略记录映射为 ignoredReviewIdentities（有意排除，不是完成动作）。不支持或冲突的例外阻塞，不能只留旧机文件后宣称新机可恢复。
+每日保留五类选择、来源集团品牌／门店映射、settled_only 选择依据、逐类进度与已发布任务；旧来源口径无法证明的保持 unknown。评价保留多 POI、采集与回复白名单分离、当前日期窗口、品牌／语气／图形文字规则、新旧保护、完整同步读回、通知／发布持久去重、严格整轮清理和既有例外。驾驶舱保留准确分组、比较口径、允许发件身份和所有收件人、最终 HTML、部分数据标记及邮件去重。已识别四项通用规则映射为 executionPolicy={id:verified-review-operations,version:1}，忽略记录映射为 ignoredReviewIdentities（有意排除，不是完成动作）。不支持或冲突的例外阻塞，不能只留旧机文件后宣称新机可恢复。
 
 明确排除的来源店铺使用现有 integration.exclusions，每项保留 product/accountRef/channel、稳定来源 ID（有则优先）或精确全名及 reason；真实名单只保存企业配置。已有明确排除决定按原记录迁入，不因迁移再次要求选择；旧“所有未映射均闭店”规则需由用户确认改为有限排除名单＋未知店 needs_configuration。当前会话已有确认即复用，在迁移预览中记录依据，不重复确认。排除不等于闭店、不删除历史，不自动扩展到其他账号或渠道；已映射但未被任务选择也不等于闭店。未知来源保留待配置，不能暗中扩容或自动排除。
 
@@ -31,7 +31,7 @@ agent 在私有目录生成迁移描述 JSON，用户只审阅业务差异，不
 
 ## 不支持的旧容器：私有规范投影
 
-遇到每日 datasets/reports/files 字典、周报单个回执对象或根数组 control 时，agent 在私有目录准备规范元数据投影：回执用完整列表供 recordsPointer/recordTemplate 读取，控制项用对象及显式 recoveryLists。只转换容器和已核实别名，不新增通用转换器，不让用户手工填写 JSON。
+遇到每日 datasets/reports/files 字典、驾驶舱单个回执对象或根数组 control 时，agent 在私有目录准备规范元数据投影：回执用完整列表供 recordsPointer/recordTemplate 读取，控制项用对象及显式 recoveryLists。只转换容器和已核实别名，不新增通用转换器，不让用户手工填写 JSON。
 
 - 保留全部选中原文件的完整 SHA-256；不兼容容器原件仍以 evidence 来源纳入 sources，投影另列来源及自身哈希。真实 taskSource、完整任务定义和全部 prompt/policy 规则仍按原有类型声明实际去向，不能用 evidence 哈希代替。
 - 每个投影字段留存原来源 id／完整哈希、精确 JSON pointer、原值和别名／转换依据及目标字段。单对象包装、字典展开、to 字符串／数组、messageId/gmailMessageId 等解释须逐格式明确核对；冲突保留阻塞，不能默认后一项覆盖。数组下标或文件名不能充当持久动作身份。
