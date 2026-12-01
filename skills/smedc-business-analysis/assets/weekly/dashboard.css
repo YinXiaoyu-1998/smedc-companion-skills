@@ -716,14 +716,14 @@ body {
   display: block;
   background: white;
   border: 1px solid var(--px-line);
-  border-left: 3px solid #5643cb;
   border-radius: 8px;
   padding: 22px;
   margin-bottom: 14px;
 }
 .px-voice-theme.check,
 .px-voice-theme.priority {
-  border-left-color: #b57a44;
+  border-color: #e2d3bb;
+  background: #fffaf3;
 }
 .px-voice-theme h3 {
   line-height: 1.65;
@@ -1956,7 +1956,8 @@ body.px-sidebar-collapsed {
   content: '';
   position: absolute;
   inset: -2px auto -2px var(--bar-zero);
-  border-left: 1px solid var(--px-muted);
+  width: 1px;
+  background: var(--px-muted);
 }
 
 .px-wordcloud {
