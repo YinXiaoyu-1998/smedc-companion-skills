@@ -247,7 +247,7 @@ class BusinessAdvisoryTests(unittest.TestCase):
                    "reviewedAtTo": current["end"] + " 23:59:59"}
         row = {"id": "internal-review-id", "enterpriseName": request["enterpriseName"],
                "storeName": names[0], "reviewedAt": current["end"] + "T23:59:59+08:00",
-               "source": "美团", "content": "午餐排队较久。这里还有未引用的正文。"}
+               "source": "美团", "content": "午餐排队较久。这里还有未引用的正文。手机号：13800138000"}
         response = {"rows": [row], "page": {"nextCursor": None}}
         return page, request, response
 
@@ -273,6 +273,11 @@ class BusinessAdvisoryTests(unittest.TestCase):
                 self.assertIn("午餐排队较久", dashboard)
                 self.assertNotIn("这里还有未引用的正文", dashboard)
                 self.assertNotIn("internal-review-id", dashboard)
+                self.assertNotIn("13800138000", dashboard)
+                public = json.loads(dashboard.split(">", 1)[1].rsplit("</script>", 1)[0])["customer_voice"]
+                queue = next(item for item in public["words"] if item["label"] == "排队")
+                self.assertEqual(queue["count"], 1)
+                self.assertEqual(queue["evidence"][0]["excerpt"], "午餐排队")
                 with self.assertRaisesRegex(ValueError, "readable review text"):
                     attach(facts, mode, report, draft, verify=True)
                 draft["customer_voice"]["stores"][0]["themes"][0]["evidence"][0]["excerpt"] = "晚上服务很差。"

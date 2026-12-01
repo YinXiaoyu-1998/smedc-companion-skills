@@ -15,7 +15,7 @@ from build_query_plan import MONTHLY_TREND_MONTHS, WEEKLY_TREND_WEEKS
 from generate_business_report_html import public_payload
 from report_common import MEETING_PERIODS
 from weekly_dashboard import PANEL_SOURCE, render_dashboard
-from meeting_report_weekly import HTML_TEMPLATE, build_payload, escaped_report_title, serialized_payload_for_html
+from meeting_report_weekly import HTML_TEMPLATE, build_payload, serialized_payload_for_html
 
 
 def accessible_html(html: str) -> str:
@@ -61,11 +61,10 @@ def render(
     summary_path = input_dir / f"{report_type}_meeting_summary.json"
     payload = build_payload(input_dir, company, report_type=report_type)
     report_payload = presentation_payload(payload)
-    title = escaped_report_title(payload["meta"]["title"])
     html = re.sub(r"<!-- standalone-report:start -->.*?<!-- standalone-report:end -->\n", "", HTML_TEMPLATE, flags=re.DOTALL)
     monthly = report_type == "monthly"
     template_labels = {
-        "__TITLE__": title,
+        "__TITLE__": "企业全景驾驶舱",
         "__CURRENT_PERIOD__": payload["meta"]["period_labels"]["current"],
         "__TREND_TITLE__": f"最近一年收入趋势（{MONTHLY_TREND_MONTHS} 个月）" if monthly else f"最近一年收入趋势（{WEEKLY_TREND_WEEKS} 周）",
         "__TREND_BASIS__": "完整自然月" if monthly else "完整周",

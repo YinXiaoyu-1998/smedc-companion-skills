@@ -62,7 +62,7 @@ class TenantNeutralContractTests(unittest.TestCase):
         self.assertEqual(completed.returncode, 0, completed.stderr)
         return report_path.read_text(encoding="utf-8")
 
-    def test_current_user_fixture_organization_name_reaches_all_report_titles(self) -> None:
+    def test_current_user_fixture_reaches_diagnosis_title_and_cockpit_scope(self) -> None:
         cases = [
             ("run_business_report.py", "diagnosis_bundle.json"),
             ("run_weekly_report.py", "weekly_bundle.json"),
@@ -73,7 +73,11 @@ class TenantNeutralContractTests(unittest.TestCase):
                 html = self.render_report(runner, fixture_name)
                 headings = re.findall(r"<title>(.*?)</title>", html.split("</head>", 1)[0]) if runner != "run_business_report.py" else h1_texts(html)
                 self.assertTrue(headings, html[:500])
-                self.assertTrue(all(ORG_NAME in heading for heading in headings), headings)
+                if runner == "run_business_report.py":
+                    self.assertTrue(all(ORG_NAME in heading for heading in headings), headings)
+                else:
+                    self.assertEqual(headings, ["企业全景驾驶舱"])
+                    self.assertIn(f'"organization_name": "{ORG_NAME}"', html)
 
     def test_blank_non_string_or_missing_organization_name_fails_closed(self) -> None:
         invalid_users = [

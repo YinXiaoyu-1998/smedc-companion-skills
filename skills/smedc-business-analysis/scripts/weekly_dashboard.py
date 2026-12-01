@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+from base64 import b64encode
 import hashlib
 import json
 import re
@@ -13,6 +14,7 @@ from zoneinfo import ZoneInfo
 
 from assemble_query_bundle import is_error_envelope, unwrap_success_envelope
 from meeting_report_weekly import read_optional_csv, serialized_payload_for_html
+from review_words import clean_review, review_word_groups
 
 ASSETS = Path(__file__).resolve().parents[1] / "assets" / "weekly"
 PANEL_SOURCE = '<div id="weekly-panel-source" hidden>'
@@ -60,7 +62,10 @@ def report_details(facts_dir: Path, store_names: set[str], outputs: set[str], re
             item["periods"].setdefault(period, {})[row.get("销售分类") or "全渠道"] = {
                 "quantity": row.get("quantity"), "revenue": row.get("dish_income"),
             }
-    return {"meals": meals, "products": list(products.values()), "orders": [], "takeaway": [],
+    sizes = facts_dir / f"{report_type}_dine_in_order_sizes.json"
+    orders = json.loads(sizes.read_text(encoding="utf-8"))["rows"] if sizes.name in outputs else []
+    return {"meals": meals, "products": list(products.values()),
+            "orders": [row for row in orders if row["store"] in store_names], "takeaway": [],
             "dining": dining_details(facts_dir, store_names, outputs, report_type)}
 
 
@@ -140,7 +145,11 @@ def render_dashboard(
     details = report_details(facts_dir, names, outputs, report_type)
     if extra is not None:
         details.update(supplemental_details(extra, payload, names))
-    content = {"headline": "", "advisory": None, "customer_voice": None, "details": details}
+    kpi_path = facts_dir / f"{report_type}_cockpit_kpis.json"
+    kpis = json.loads(kpi_path.read_text(encoding="utf-8")) if kpi_path.name in outputs else None
+    mark = b64encode((ASSETS / "smedc-seahorse.png").read_bytes()).decode("ascii")
+    content = {"headline": "", "advisory": None, "customer_voice": None, "details": details,
+               "cockpitKpis": kpis, "brandImage": f"data:image/png;base64,{mark}"}
     style = (ASSETS / "dashboard.css").read_text(encoding="utf-8")
     script = (ASSETS / "dashboard.js").read_text(encoding="utf-8")
     structure = json.loads((ASSETS / "structure.json").read_text(encoding="utf-8"))
@@ -203,9 +212,9 @@ def review_facts(report: Path, pages: list[Path]) -> dict:
             if not row.get("id") or row["id"] in seen:
                 raise ValueError("missing or duplicate review identity")
             seen.add(row["id"])
-            body = (row.get("content") or "").strip()
+            body = clean_review(row.get("content") or "")
             merged = re.sub(r"\s+", "", re.sub(r"\[[^\]]+\]", "", body))
-            if merged:
+            if re.search(r"[\w\u3400-\u9fff]", merged):
                 entries.setdefault((store, merged), {"store_name": store, "source": row["source"], "date": date, "text": body})
         cursor = page["page"]["nextCursor"]
         if cursor in cursors or (cursor is not None and index == len(pages) - 1):
@@ -246,20 +255,26 @@ def render_voice(voice: dict | None, facts: dict | None, context: dict) -> dict 
         if voice is not None and (voice.get("overview") or voice.get("stores")):
             raise ValueError("customer voice requires readable review text")
         return None
+    words = review_word_groups(facts["groups"])
+    if voice is None:
+        return {"overview": "", "stores": [dict(store, words=words["stores"][store["store_name"]])
+                                            for store in expected["stores"]], "words": words["all"]}
     if not isinstance(voice, dict) or voice.get("facts_digest") != expected["facts_digest"]:
         raise ValueError("customer voice does not match the saved store and current period facts")
     by_id = {row["id"]: row for row in facts["groups"]}
     stores = voice["stores"]
     if sorted(item["store_name"] for item in stores) != [item["store_name"] for item in expected["stores"]]:
         raise ValueError("customer voice needs one review for every store with text")
-    public = {"overview": text_field(voice["overview"], "customer voice overview", 280), "stores": []}
+    public = {"overview": clean_review(text_field(voice["overview"], "customer voice overview", 280)),
+              "words": words["all"], "stores": []}
     for entry in stores:
         name = entry["store_name"]
-        result = {"store_name": name, "headline": text_field(entry["headline"], "store voice judgment", 180), "themes": []}
+        result = {"store_name": name, "headline": clean_review(text_field(entry["headline"], "store voice judgment", 180)),
+                  "themes": [], "words": words["stores"][name]}
         if not 0 <= len(entry["themes"]) <= 4:
             raise ValueError("use at most four review themes per store")
         for index, theme in enumerate(entry["themes"], 1):
-            safe_theme = {key: text_field(theme.get(key), key, limit) for key, limit in (
+            safe_theme = {key: clean_review(text_field(theme.get(key), key, limit)) for key, limit in (
                 ("title", 62), ("cloud_label", 18), ("observation", 240), ("judgment", 240), ("action", 240)
             )}
             if theme["tone"] not in {"keep", "check"} or not 1 <= len(theme["evidence"]) <= 4:
@@ -272,7 +287,7 @@ def render_voice(voice: dict | None, facts: dict | None, context: dict) -> dict 
                 if key in ids or row is None or row["store_name"] != name or excerpt not in row["text"]:
                     raise ValueError("review excerpt must be verbatim, distinct and from the same store")
                 ids.add(key)
-                evidence.append({"source": row["source"], "date": row["date"], "excerpt": excerpt})
+                evidence.append({"source": row["source"], "date": row["date"], "excerpt": clean_review(excerpt)})
             result["themes"].append({**safe_theme, "id": f"t{index}", "tone": theme["tone"], "evidence": evidence})
         public["stores"].append(result)
     return public
