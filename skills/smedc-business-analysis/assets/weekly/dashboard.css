@@ -1814,6 +1814,9 @@ body.px-sidebar-collapsed {
   align-items: center;
   gap: 5px;
 }
+.px-history-legend span[hidden] {
+  display: none;
+}
 .px-history-legend i {
   display: inline-block;
   width: 17px;
@@ -1859,6 +1862,15 @@ body.px-sidebar-collapsed {
   fill: var(--px-muted);
   font-variant-numeric: tabular-nums;
 }
+.px-history-extreme {
+  fill: var(--px-accent-strong);
+  stroke: #fff;
+  stroke-width: 1;
+  paint-order: stroke;
+}
+.px-history-extreme[data-kpi-extreme='low'] {
+  fill: var(--px-ink);
+}
 .px-history-readout {
   min-height: 2.5rem;
   padding: 7px 10px;
@@ -1866,6 +1878,73 @@ body.px-sidebar-collapsed {
   border-radius: 7px;
   font-size: 13px;
   font-variant-numeric: tabular-nums;
+}
+.px-history-scope {
+  margin: 8px 0;
+  color: var(--px-muted);
+  font-size: 13px;
+}
+.px-history-overview {
+  position: relative;
+  isolation: isolate;
+  margin-top: 12px;
+  overflow: hidden;
+  border-radius: 7px;
+  outline: 1px solid #d2cde8;
+  background: #f7f5fd;
+  touch-action: none;
+  user-select: none;
+  cursor: crosshair;
+}
+.px-history-overview-plot {
+  pointer-events: none;
+}
+.px-history-overview-window {
+  position: absolute;
+  inset: 0 calc(100% - var(--range-end)) 0 var(--range-start);
+  border: 2px solid var(--px-accent-strong);
+  border-radius: 4px;
+  box-shadow: 0 0 0 100vmax rgb(45 33 78 / 18%);
+  cursor: grab;
+}
+.px-history-overview-window:active {
+  cursor: grabbing;
+}
+.px-history-overview-handle {
+  position: absolute;
+  inset-block: 0;
+  width: 24px;
+  display: grid;
+  place-items: center;
+  cursor: ew-resize;
+}
+.px-history-overview-handle::before {
+  content: '';
+  width: 6px;
+  height: 24px;
+  border: 1px solid #fff;
+  border-radius: 3px;
+  background: var(--px-accent-strong);
+}
+.px-history-overview-handle[data-range-drag='start'] {
+  left: clamp(0px, calc(var(--range-start) - 12px), calc(100% - 24px));
+}
+.px-history-overview-handle[data-range-drag='end'] {
+  left: clamp(0px, calc(var(--range-end) - 12px), calc(100% - 24px));
+}
+.px-history-overview.is-narrow .px-history-overview-window::after {
+  content: '';
+  position: absolute;
+  inset: 30% -9px;
+}
+.px-history-overview.is-narrow [data-range-drag='start'] {
+  bottom: 60%;
+}
+.px-history-overview.is-narrow [data-range-drag='end'] {
+  top: 60%;
+}
+.px-history-overview.is-narrow .px-history-overview-handle::before {
+  height: min(17px, 100%);
 }
 .px-history-window {
   margin-top: 11px;

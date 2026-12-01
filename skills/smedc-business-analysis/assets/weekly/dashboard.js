@@ -129,10 +129,31 @@
   const grains = { day: '日', week: '周', month: '月' };
   const windows = { day: [7, 30, 90], week: [2, 5, 16], month: [2, 6] };
   const defaultGrain = periodKey === 'monthly' ? 'month' : 'week';
+  const historyRanges = new Map();
+  let activeGrain = defaultGrain;
+
+  function kpiComparisonNote(card) {
+    if (!card) return '';
+    const notes = [];
+    const partial = [];
+    for (const [key, label] of [['yoy', '同比'], ['previous', '环比']]) {
+      const basis = card.comparisons?.[key];
+      if (!measured(card[key])) {
+        notes.push(`${label}未计算，${measured(basis?.baseline) && Number(basis.baseline) === 0
+          ? '基期为零' : '可比店日不足或基期无有效值'}`);
+      } else if (basis?.stores < basis?.totalStores) {
+        partial.push(`${label} ${basis.stores}/${basis.totalStores} 店`);
+      }
+    }
+    if (partial.length) {
+      notes.unshift(`图中两期各汇总当期有数据的门店。卡片涨跌按两期均完整的可比门店计算（${partial.join('，')}）`);
+    }
+    return notes.length ? notes.join('。') + '。' : '';
+  }
 
   function kpiGraphic(metric, id, slots, width, compact = false) {
-    const height = compact ? 104 : 286;
-    const inset = compact ? { top: 9, right: 7, bottom: 23, left: 7 } : { top: 15, right: 17, bottom: 34, left: 61 };
+    const height = compact ? 78 : 286;
+    const inset = compact ? { top: 8, right: 0, bottom: 22, left: 0 } : { top: 15, right: 17, bottom: 34, left: 61 };
     const plotWidth = width - inset.left - inset.right;
     const plotHeight = height - inset.top - inset.bottom;
     const values = slots.flatMap((slot) => [slot.current?.[id], slot.prior?.[id]]).filter(measured).map(Number);
@@ -143,6 +164,9 @@
     const y = (value) => inset.top + (max - Number(value)) / span * plotHeight;
     const bottom = height - inset.bottom;
     const barWidth = Math.max(0.35, Math.min(stride * 0.66, 45));
+    const currentValues = slots.map((slot) => slot.current?.[id]).filter(measured).map(Number);
+    const [lowest, highest] = [Math.min(...currentValues), Math.max(...currentValues)];
+    const extremes = compact || lowest >= highest ? [] : [['high', highest], ['low', lowest]];
     let prior = '', priorMarks = '', currentBars = '';
     slots.forEach((slot, index) => {
       const current = slot.current?.[id], previous = slot.prior?.[id];
@@ -173,10 +197,15 @@
         ? num(value / 10000, 1) + '万' : kpiValue(metric, value, false);
       return `<path class="px-history-grid" d="M${inset.left},${row}H${width - inset.right}"/>${svgText(inset.left - 7, row + 4, shortLabel, 'text-anchor="end" class="px-history-tick"')}`;
     }).join('');
+    const extremeMarks = extremes.map(([kind, value]) => {
+      const position = slots.findIndex((slot) => measured(slot.current?.[id]) && Number(slot.current[id]) === value);
+      const cx = x(position), cy = y(value) - 6, direction = kind === 'high' ? -1 : 1;
+      return `<path class="px-history-extreme" data-kpi-extreme="${kind}" d="M${cx - 4},${cy - direction * 3}h8l-4,${direction * 7}Z"/>`;
+    }).join('');
     const marker = compact ? '' : `<path class="px-history-marker" data-history-marker hidden d="M0,${inset.top}V${bottom}"/>`;
     const html = svgRoot(width, height, metric.label + '趋势', gridlines + currentBars
-      + `<path class="px-history-prior" d="${prior}"/>` + priorMarks + marker + ticks);
-    return { html, x, left: inset.left, width, stride };
+      + `<path class="px-history-prior" d="${prior}"/>` + priorMarks + marker + extremeMarks + ticks);
+    return { html, x, left: inset.left, width, stride, extremes };
   }
   function kpiPage(id, name) {
     const metric = kpiCatalog[id];
@@ -188,6 +217,7 @@
     const options = [['__all__', '全体门店'], ...rows.map((row) => [row['门店名称'], row['门店名称']])];
     const dining = id === 'dine_in_headcount' || id === 'estimated_table_turnover'
       ? diningMetrics(name === '__all__' ? null : name) : null;
+    const comparisonNote = kpiComparisonNote(kpiEntities[name]?.metrics?.[id]);
     shell(`${path}${heading(metric.label, name === '__all__' ? '全体门店' : name)}
       <section class="px-history" aria-label="${metric.label}历史对比">
         <div class="px-history-filters">
@@ -195,9 +225,16 @@
           <label>范围 <select id="px-kpi-store">${options.map(([key, label]) => `<option value="${esc(key)}" ${key === name ? 'selected' : ''}>${esc(label)}</option>`).join('')}</select></label>
           <div class="px-tools" role="group" aria-label="时间粒度">${Object.entries(grains).map(([key, label]) => `<button type="button" data-kpi-grain="${key}">${label}</button>`).join('')}</div>
         </div>
-        <div class="px-history-legend"><span><i></i>本期历史</span><span><i></i>去年同期</span><span>单位 ${metric.unit}</span></div>
+        <div class="px-history-legend"><span><i></i>本期历史</span><span><i></i>去年同期</span><span>单位 ${metric.unit}</span><span id="px-kpi-extrema" hidden>▲ 最高　▼ 最低</span></div>
         <div id="px-kpi-plot" tabindex="0" role="group" aria-label="趋势图。用左右方向键查阅各期，Home 和 End 跳到起止日期" aria-describedby="px-kpi-readout"></div>
         <p id="px-kpi-readout" class="px-history-readout"></p>
+        ${comparisonNote ? `<p class="px-history-scope">${esc(comparisonNote)}</p>` : ''}
+        <div id="px-kpi-overview" class="px-history-overview" aria-hidden="true" hidden>
+          <div class="px-history-overview-plot"></div>
+          <div class="px-history-overview-window" data-range-drag="pan"></div>
+          <div class="px-history-overview-handle" data-range-drag="start"></div>
+          <div class="px-history-overview-handle" data-range-drag="end"></div>
+        </div>
         <div class="px-history-filters px-history-window">
           <div id="px-kpi-shortcuts" class="px-tools" role="group" aria-label="时间范围快捷选项"></div>
           <label>起始 <select id="px-kpi-start"></select></label>
@@ -214,11 +251,15 @@
     };
     const plot = document.getElementById('px-kpi-plot');
     const readout = document.getElementById('px-kpi-readout');
+    const extremaLegend = document.getElementById('px-kpi-extrema');
+    const overview = document.getElementById('px-kpi-overview');
+    const overviewPlot = overview.querySelector('.px-history-overview-plot');
     const shortcutHost = document.getElementById('px-kpi-shortcuts');
     const startSelect = document.getElementById('px-kpi-start');
     const endSelect = document.getElementById('px-kpi-end');
     const grainButtons = [...app.querySelectorAll('[data-kpi-grain]')];
-    let slots, graphic, active, width, first, last;
+    const readoutMetric = metric.unit === '元' ? { ...metric, decimals: 2 } : metric;
+    let history = [], slots = [], graphic, active, width, first, last, drag;
     function inspect(index, spoken = false) {
       const slot = slots?.[index];
       if (!slot) return;
@@ -227,7 +268,10 @@
       const readSlot = (label, period, range) => {
         const { observed, expected } = slot.coverage?.[period]?.[id] || {};
         const coverage = measured(observed) && measured(expected) && observed < expected ? `（${observed}/${expected} 个店日）` : '';
-        return `${label} ${range} · ${kpiValue(metric, slot[period]?.[id])}${coverage}`;
+        const value = slot[period]?.[id];
+        const extreme = period === 'current' && measured(value) && graphic.extremes.find(([, v]) => v === Number(value));
+        const extremeLabel = extreme ? (extreme[0] === 'high' ? ' · 区间最高' : ' · 区间最低') : '';
+        return `${label} ${range} · ${kpiValue(readoutMetric, value)}${coverage}${extremeLabel}`;
       };
       readout.textContent = [
         readSlot('本期', 'current', slot.currentRange || slot.label),
@@ -240,26 +284,48 @@
       }
     }
     function draw() {
-      if (!slots?.length) {
+      width = Math.max(275, Math.floor(plot.clientWidth));
+      if (!slots.length) {
+        graphic = null;
+        extremaLegend.hidden = true;
         plot.innerHTML = '<p class="px-empty">这项指标暂无可用历史。</p>';
         readout.textContent = '';
         return;
       }
-      width = Math.max(275, Math.floor(plot.clientWidth));
       graphic = kpiGraphic(metric, id, slots, width);
+      extremaLegend.hidden = !graphic.extremes.length;
       const anyValues = slots.some((slot) => [slot.current?.[id], slot.prior?.[id]].some(measured));
       plot.innerHTML = anyValues ? graphic.html : '<p class="px-empty">所选范围暂无可用数据。</p>';
       inspect(Math.min(active, slots.length - 1));
     }
-    function showRange(begin, finish, preset) {
-      const history = kpiEntities[name]?.history?.[activeGrain] || [];
-      first = begin; last = finish; slots = history.slice(first, last + 1);
+    const clampSlot = (value) => Math.max(0, Math.min(value, history.length - 1));
+    function updateOverviewWindow() {
+      if (overview.hidden) return;
+      overview.style.setProperty('--range-start', `${first / history.length * 100}%`);
+      overview.style.setProperty('--range-end', `${(last + 1) / history.length * 100}%`);
+      overview.classList.toggle('is-narrow', overview.clientWidth * (last - first + 1) / history.length < 48);
+    }
+    function drawOverview() {
+      overview.hidden = history.length < 2;
+      if (overview.hidden) return;
+      overviewPlot.innerHTML = kpiGraphic(metric, id, history, width, true).html;
+      updateOverviewWindow();
+    }
+    function showRange(begin, finish, remember = true) {
+      first = clampSlot(begin);
+      last = Math.max(first, clampSlot(finish));
+      slots = history.slice(first, last + 1);
+      if (remember && history.length > 1) historyRanges.set(activeGrain, [first, last]);
       active = Math.max(0, slots.length - 1);
       startSelect.value = String(first);
       endSelect.value = String(last);
+      const preset = history.length && last === history.length - 1
+        ? (first === 0 ? 0 : windows[activeGrain].find((size) => first === history.length - size))
+        : undefined;
       for (const button of shortcutHost.querySelectorAll('button')) {
         button.setAttribute('aria-pressed', String(Number(button.dataset.recent) === preset));
       }
+      updateOverviewWindow();
       draw();
     }
     function setGrain(grain) {
@@ -267,25 +333,59 @@
       for (const button of grainButtons) {
         button.setAttribute('aria-pressed', String(button.dataset.kpiGrain === grain));
       }
-      const history = kpiEntities[name]?.history?.[grain] || [];
+      history = kpiEntities[name]?.history?.[grain] || [];
       const rangeOptions = history.map((slot, index) => `<option value="${index}">${esc(slot.currentRange || slot.label)}</option>`).join('');
       for (const select of [startSelect, endSelect]) {
         select.innerHTML = rangeOptions;
-        select.disabled = !history.length;
+        select.disabled = history.length < 2;
       }
       shortcutHost.innerHTML = [...windows[grain], 0].map((size) =>
-        `<button type="button" data-recent="${size}" ${history.length ? '' : 'disabled'}>${size ? '最近 ' + size + (grain === 'month' ? ' 个月' : ' ' + (grain === 'day' ? '天' : '周')) : '全年'}</button>`).join('');
+        `<button type="button" data-recent="${size}" ${history.length < 2 ? 'disabled' : ''}>${size ? '最近 ' + size + (grain === 'month' ? ' 个月' : ' ' + (grain === 'day' ? '天' : '周')) : '全年'}</button>`).join('');
       for (const button of shortcutHost.querySelectorAll('button')) {
         button.onclick = () => {
           const size = Number(button.dataset.recent);
-          showRange(size ? Math.max(0, history.length - size) : 0, history.length - 1, size);
+          showRange(size ? history.length - size : 0, history.length - 1);
         };
       }
-      showRange(0, history.length - 1, 0);
+      showRange(...(historyRanges.get(grain) || [0, history.length - 1]), false);
+      drawOverview();
     }
     grainButtons.forEach((button) => { button.onclick = () => setGrain(button.dataset.kpiGrain); });
     startSelect.onchange = () => showRange(Number(startSelect.value), Math.max(Number(startSelect.value), last));
     endSelect.onchange = () => showRange(Math.min(first, Number(endSelect.value)), Number(endSelect.value));
+    const pointerPosition = (event) => {
+      const bounds = overview.getBoundingClientRect();
+      return (event.clientX - bounds.left) / bounds.width * history.length;
+    };
+    const dragRange = (event) => {
+      if (!drag || event.pointerId !== drag.id) return;
+      const position = pointerPosition(event);
+      const { mode, anchor, start, end } = drag;
+      const delta = Math.round(position - anchor);
+      let next = [start, end];
+      if (mode === 'start') next = [Math.min(start + delta, end), end];
+      else if (mode === 'end') next = [start, Math.max(start, end + delta)];
+      else if (mode === 'pan') {
+        const offset = Math.max(-start, Math.min(delta, history.length - 1 - end));
+        next = [start + offset, end + offset];
+      } else {
+        const slot = Math.floor(position), initial = Math.floor(anchor);
+        next = [Math.min(slot, initial), Math.max(slot, initial)];
+      }
+      if (clampSlot(next[0]) !== first || clampSlot(next[1]) !== last) showRange(...next);
+    };
+    overview.onpointerdown = (event) => {
+      if (drag || event.button !== 0 || history.length < 2 || !overview.clientWidth) return;
+      const mode = event.target.closest('[data-range-drag]')?.dataset.rangeDrag || 'select';
+      drag = { id: event.pointerId, mode, anchor: pointerPosition(event), start: first, end: last };
+      overview.setPointerCapture(event.pointerId);
+      if (mode === 'select') dragRange(event);
+      event.preventDefault();
+    };
+    overview.onpointermove = dragRange;
+    const clearDrag = (event) => { if (event.pointerId === drag?.id) drag = null; };
+    overview.onpointerup = (event) => { dragRange(event); clearDrag(event); };
+    overview.onpointercancel = overview.onlostpointercapture = clearDrag;
     plot.onpointermove = (event) => {
       if (!graphic || !slots.length) return;
       const bounds = plot.getBoundingClientRect();
@@ -300,11 +400,13 @@
     };
     setGrain(activeGrain);
     dashboardObserver = new ResizeObserver(() => {
-      if (Math.max(275, Math.floor(plot.clientWidth)) !== width) draw();
+      if (Math.max(275, Math.floor(plot.clientWidth)) !== width) {
+        draw();
+        drawOverview();
+      } else updateOverviewWindow();
     });
     dashboardObserver.observe(plot);
   }
-  let activeGrain = defaultGrain;
 
   const summary = (text, label = `${currentLabel}判断`) =>
     `<div class="px-summary"><label>${esc(label)}</label><p>${esc(text)}</p></div>`;
