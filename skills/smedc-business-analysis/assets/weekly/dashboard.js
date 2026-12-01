@@ -557,7 +557,7 @@
     app.innerHTML = `
   <aside id="px-sidebar-nav" class="px-sidebar" aria-label="企业全景驾驶舱导航">
    <div class="px-sidebar-head">
-    <a class="px-sidebar-brand" href="${route('home')}" aria-label="企业全景驾驶舱"><img class="px-sidebar-logo" src="${esc(content.brandImage)}" alt="" width="224" height="320"><span class="px-sidebar-text">企业智脑</span></a>
+    <a class="px-sidebar-brand" href="${route('home')}" aria-label="企业全景驾驶舱"><img class="px-sidebar-logo" src="${esc(content.brandImage)}" alt="" width="224" height="320"></a>
     <button id="px-sidebar-toggle" type="button" aria-controls="px-sidebar-links" aria-label="收起或展开侧栏" title="收起或展开侧栏"><span aria-hidden="true">☰</span></button>
    </div>
    <nav id="px-sidebar-links" aria-label="主导航">
@@ -567,10 +567,10 @@
   <button class="px-sidebar-scrim" type="button" aria-label="关闭导航" tabindex="-1"></button>
   <header class="px-mobile-header">
    <button id="px-mobile-open" type="button" aria-label="打开导航" aria-controls="px-sidebar-nav"><span aria-hidden="true">☰</span></button>
-   <a href="${route('home')}"><img class="px-sidebar-logo" src="${esc(content.brandImage)}" alt="" width="224" height="320">企业全景驾驶舱</a>
+   <a href="${route('home')}" aria-label="企业全景驾驶舱"><img class="px-sidebar-logo" src="${esc(content.brandImage)}" alt="" width="224" height="320"></a>
   </header>
   ${body}
-  <footer class="px-footer"><span>${esc(dateRange('current', true))} · 订单营业收入</span><span><a href="${route('design')}">数据说明</a></span></footer>`;
+  <footer class="px-footer"><span>${esc(dateRange('current', true))}</span><span><a href="${route('design')}">数据说明</a></span></footer>`;
     document.body.classList.add('px-has-sidebar');
     mobileNavOpen = false;
     syncSidebar();
