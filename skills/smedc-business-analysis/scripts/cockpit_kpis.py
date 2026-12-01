@@ -160,14 +160,6 @@ def trend_values(metric, indexed, stores, start, end, prior_start, prior_end):
     current = sample_stores(indexed, stores, start, end)
     prior = sample_stores(indexed, stores, prior_start, prior_end)
     current_days, prior_days = day_count(start, end), day_count(prior_start, prior_end)
-    if current and prior:
-        names = [name for name, observation in current.items() if name in prior and (
-            (len(observation.offsets) == current_days and len(prior[name].offsets) == prior_days)
-            or (current_days == prior_days and observation.offsets == prior[name].offsets)
-        )]
-        if names:
-            current = {name: current[name] for name in names}
-        prior = {name: prior[name] for name in names}
     digits = METRICS[metric][2]
     values = {"current": rounded(value(metric, current), digits), "prior": rounded(value(metric, prior), digits)}
     partial = {}

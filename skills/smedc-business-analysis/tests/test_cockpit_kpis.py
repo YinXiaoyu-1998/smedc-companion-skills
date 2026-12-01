@@ -19,7 +19,7 @@ def row(store, day, **fields):
 
 
 class CockpitKpiTests(unittest.TestCase):
-    def test_all_six_period_metrics_and_yearly_series_use_comparable_store_sets(self):
+    def test_period_metrics_use_comparable_stores_and_history_keeps_actual_values(self):
         bundle = json.loads((ROOT / "tests/fixtures/monthly_bundle.json").read_text())
         current, previous, prior = "2026-07-31", "2026-06-30", "2025-07-31"
         periods = {"current": current, "previous": previous, "yoy": prior}
@@ -70,10 +70,10 @@ class CockpitKpiTests(unittest.TestCase):
         self.assertEqual({grain: len(rows) for grain, rows in home["history"].items()}, {"day": 365, "week": 52, "month": 12})
         for grain in home["history"]:
             latest = home["history"][grain][-1]
-            self.assertEqual((latest["current"]["net_revenue"], latest["prior"]["net_revenue"]), (200, 100))
-            self.assertEqual(latest["current"]["estimated_table_turnover"], 2)
+            self.assertEqual((latest["current"]["net_revenue"], latest["prior"]["net_revenue"]), (800, 100))
+            self.assertEqual(latest["current"]["estimated_table_turnover"], 1.166667)
             self.assertEqual(latest["prior"]["dine_in_headcount"], 8)
-            self.assertEqual(latest["coverage"]["current"]["net_revenue"]["observed"], 1)
+            self.assertEqual(latest["coverage"]["prior"]["net_revenue"]["observed"], 1)
 
     def test_gaps_and_leap_day_remain_unknown_and_partial_period_is_not_compared(self):
         windows = {
