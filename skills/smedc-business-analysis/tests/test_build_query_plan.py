@@ -221,11 +221,29 @@ class BuildQueryPlanTests(unittest.TestCase):
         )
         self.assertTrue(all(entry["enterpriseName"] == "示例企业" and entry["storeNameContains"] == ["示例一店"]
                             and "storeIds" not in entry for entry in extracts))
-        dining = [job for job in manifest["jobs"] if job.get("localMetric")]
-        self.assertEqual({job["id"] for job in dining}, {
-            "orders_current_dine_in_by_day", "business_current_table_turnover_by_day",
+        jobs = {job["id"]: job for job in manifest["jobs"]}
+        self.assertEqual(jobs["orders_dine_in_by_day"]["input"]["filter"]["value"], ["2026-07-01", "2026-07-31"])
+        turnover = jobs["business_table_turnover_by_day"]["input"]["filter"]["value"]
+        self.assertEqual(turnover, ["2024-08-01", "2026-07-31"])
+        history = jobs["business_daily_store_trend"]
+        self.assertEqual(history["input"]["filter"]["value"], turnover)
+        self.assertEqual({item["as"] for item in history["input"]["aggregates"]},
+                         {"order_revenue", "positive_orders", "delivery_revenue"})
+
+    def test_order_history_reaches_prior_calendar_and_reporting_windows(self) -> None:
+        completed, manifest = self.run_plan(order_coverage={
+            "dataset": "in_store_orders", "accessMode": "partition_extract", "enterprises": [{
+                "enterpriseName": "示例企业", "startDate": "2024-01-01", "endDate": "2026-08-01",
+                "stores": [{"storeId": None, "storeName": "示例一店"}],
+            }],
         })
-        self.assertTrue(all(job["input"]["filter"]["value"] == ["2026-07-01", "2026-07-31"] for job in dining))
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+        jobs = {job["id"]: job for job in manifest["jobs"]}
+        self.assertEqual(jobs["orders_dine_in_by_day"]["input"]["filter"]["value"],
+                         jobs["business_daily_store_trend"]["input"]["filter"]["value"])
+        extracts = [entry["input"] for entry in manifest["extracts"] if entry["input"]["dataset"] == "in_store_orders"]
+        self.assertEqual((extracts[0]["startDate"], extracts[-1]["endDate"]), ("20240801", "20260731"))
+        self.assertEqual(extracts[0]["endDate"], "20240807")
 
     def test_denied_order_coverage_keeps_both_meeting_plans_usable(self) -> None:
         for report_type in ("weekly", "monthly"):
@@ -234,7 +252,7 @@ class BuildQueryPlanTests(unittest.TestCase):
                 self.assertEqual(completed.returncode, 0, completed.stderr)
                 self.assertFalse(manifest["coverage"]["in_store_orders"]["readable"])
                 self.assertFalse(any(entry["input"]["dataset"] == "in_store_orders" for entry in manifest["extracts"]))
-                self.assertIn("business_current_table_turnover_by_day", {job["id"] for job in manifest["jobs"]})
+                self.assertIn("business_table_turnover_by_day", {job["id"] for job in manifest["jobs"]})
                 self.assertIn("ORDER_COVERAGE_READ_ERROR", {notice["code"] for notice in manifest["notices"]})
 
     def test_previous_leap_february_download_includes_last_calendar_day(self) -> None:

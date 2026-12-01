@@ -7,6 +7,10 @@ from decimal import Decimal
 
 TRAFFIC = "orders_current_dine_in_by_day"
 TURNOVER = "business_current_table_turnover_by_day"
+HISTORY_JOBS = {
+    TRAFFIC: "orders_dine_in_by_day",
+    TURNOVER: "business_table_turnover_by_day",
+}
 METRICS = {
     TRAFFIC: ("in_store_orders", {
         "store_name", "business_date", "order_id", "order_status", "dining_mode", "diner_count",

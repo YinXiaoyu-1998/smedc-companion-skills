@@ -168,7 +168,7 @@ class JobAccumulator:
             for aggregate in query.get("aggregates", []):
                 alias = aggregate["as"]
                 if aggregate["op"] == "sum":
-                    row[alias] = state.sums[alias]
+                    row[alias] = state.sums.get(alias) if self.job.get("preserveMissingSums") else state.sums[alias]
                 else:
                     denominator = state.weighted_denominators[alias]
                     row[alias] = state.weighted_numerators[alias] / denominator if denominator else None
