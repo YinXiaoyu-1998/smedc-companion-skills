@@ -2,4 +2,4 @@ interface:
   display_name: "企业全景驾驶舱"
   short_description: "用企业智脑（SMEDC）生成企业全景驾驶舱，按周或月查看门店经营指标与建议"
   default_prompt: "Use $smedc-business-analysis to generate an operating diagnosis or the Enterprise Cockpit for a week or month from SMEDC MCP data, review its facts, and embed operating advice written directly to the restaurant owner. Review every current-period store across meal periods, dishes, and stalls in the Enterprise Cockpit or diagnosis store cards, then select enterprise priorities. Turn useful analysis checks into concrete recommendations with practical verification and next decisions."
-  brand_color: "#5643CB"
+  brand_color: "#2563EB"

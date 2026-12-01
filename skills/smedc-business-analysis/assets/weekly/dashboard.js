@@ -668,16 +668,16 @@
   let dashboardHour = '__all__';
   let dashboardTrendStore = '__all__';
   const palette = {
-    teal: '#5643cb',
-    blue: '#397083',
+    teal: '#087f86',
+    blue: '#426eb1',
     gold: '#c39934',
     green: '#578867',
     orange: '#be7250',
-    purple: '#7762cd',
+    purple: '#8770ac',
     red: '#b85c56',
-    ink: '#191a2d',
-    muted: '#5b6176',
-    line: '#e8e9f1',
+    ink: '#29423c',
+    muted: '#64736c',
+    line: '#e8ede7',
   };
   const revenueLegend = [
     ['堂食', palette.teal],
@@ -1189,7 +1189,7 @@
     const orderCoverage = observedDays < expectedDays ? ` · 覆盖 ${observedDays}/${expectedDays} 天` : '';
     const orderHint = orderRows.length ? '按用餐人数 · 订单数' + orderCoverage : '缺少同期堂食订单明细';
     const previews = [
-      ['餐段经营', '本期（紫）与上期（灰）收入', route('meals', i), mealComparisonChart(meals, revenue)],
+      ['餐段经营', '上条为本期收入，下条为上期收入', route('meals', i), mealComparisonChart(meals, revenue)],
       ['菜品结构', '菜品收入前五', route('menu', i), miniBars(products, revenue)],
       ['堂食订单结构', orderHint, route('orders', i), miniBars(orderRows, counts)],
       ['外卖渠道与费用', '各平台外卖收入', route('takeaway', i), miniBars(channelRows, revenue)],
