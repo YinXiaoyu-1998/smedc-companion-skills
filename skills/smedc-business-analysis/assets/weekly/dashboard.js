@@ -1437,7 +1437,7 @@
     return placed;
   }
 
-  function voiceCloud(words, scope) {
+  function voiceCloud(words, scope, reviewCount) {
     if (!words?.length) return '<p class="px-empty">已同步评价中暂无可展示的主题词。</p>';
     const url = (word) => route('review-word', scope, word.id);
     const label = (word) => `${word.label} · ${word.count} 条评价`;
@@ -1450,9 +1450,11 @@
         </a>`).join('');
       return `<svg class="px-cloud-${size}" viewBox="0 0 ${width} ${height}" role="group" aria-label="评价词云">${terms}</svg>`;
     }
-    if (words.length < 10) return `<div class="px-wordcloud px-wordcloud-sparse">${list(words)}</div><p class="px-small-note">当前可提取的主题较少。点击词条查看对应评价片段。</p>`;
+    if (words.length < 10 || reviewCount < 3) {
+      return `<div class="px-wordcloud px-wordcloud-sparse">${list(words)}</div><p class="px-small-note">纳入 ${reviewCount} 条去重评价。点击词条查看对应片段。</p>`;
+    }
     return `<div class="px-wordcloud">${graphic(650, 310, 'desktop')}${graphic(350, 240, 'mobile')}</div>
-      <p class="px-small-note">词条来自去重评价，字号随提及频次与可用空间变化。点击任一词条查看证据。</p>
+      <p class="px-small-note">纳入 ${reviewCount} 条去重评价，字号随提及频次与可用空间变化。点击词条查看证据。</p>
       ${detail('查看全部主题词与提及次数', list(words))}`;
   }
 
@@ -1475,7 +1477,7 @@
           theme_id: theme.id,
         }));
       shell(
-        `${crumbs([['顾客声音']])}${heading('顾客声音')}${V.overview ? summary(V.overview, `${currentLabel}判断`) : ''}${priorities.length ? `<section class="px-section"><div class="px-section-head"><h2>优先核查</h2></div><div class="px-priorities">${priorities.map((p) => `<a class="px-priority" href="${route('review-topic', voiceIndex(p.store_name), p.theme_id)}"><span class="px-muted">建议核查</span><h3>${esc(p.title)}</h3><p>${esc(p.reason)}</p><span class="px-link">看判断与行动 →</span></a>`).join('')}</div></section>` : ''}<section class="px-section"><h2>${currentLabel}评价主题</h2>${voiceCloud(V.words, 'all')}</section><section class="px-section"><div class="px-section-head"><h2>按门店查看</h2></div><div class="px-stores">${V.stores.map((s) => `<a class="px-store px-voice-store" href="${route('reviews', voiceIndex(s.store_name))}"><h3>${esc(short(s.store_name))}</h3>${s.headline ? `<p>${esc(s.headline)}</p>` : ''}<div class="px-store-foot">进入本店解读 →</div></a>`).join('')}</div></section><p class="px-small-note">只基于${currentLabel}已同步评价，保留正反反馈并合并相同正文。评价是核查线索，不直接解释营业变化。</p>`,
+        `${crumbs([['顾客声音']])}${heading('顾客声音')}${V.overview ? summary(V.overview, `${currentLabel}判断`) : ''}${priorities.length ? `<section class="px-section"><div class="px-section-head"><h2>优先核查</h2></div><div class="px-priorities">${priorities.map((p) => `<a class="px-priority" href="${route('review-topic', voiceIndex(p.store_name), p.theme_id)}"><span class="px-muted">建议核查</span><h3>${esc(p.title)}</h3><p>${esc(p.reason)}</p><span class="px-link">看判断与行动 →</span></a>`).join('')}</div></section>` : ''}<section class="px-section"><h2>${currentLabel}评价主题</h2>${voiceCloud(V.words, 'all', V.review_count)}</section><section class="px-section"><div class="px-section-head"><h2>按门店查看</h2></div><div class="px-stores">${V.stores.map((s) => `<a class="px-store px-voice-store" href="${route('reviews', voiceIndex(s.store_name))}"><h3>${esc(short(s.store_name))}</h3>${s.headline ? `<p>${esc(s.headline)}</p>` : ''}<div class="px-store-foot">进入本店解读 →</div></a>`).join('')}</div></section><p class="px-small-note">只基于${currentLabel}已同步评价，保留正反反馈并合并相同正文。评价是核查线索，不直接解释营业变化。</p>`,
       );
       return;
     }
@@ -1488,7 +1490,7 @@
     const priority =
       s.themes.find((t) => t.tone === 'priority') || s.themes.find((t) => t.tone === 'check') || s.themes[0];
     shell(
-      `${storeCrumbs(i, ['顾客声音'])}${heading('顾客声音', s.store_name)}${s.headline ? summary(s.headline) : ''}${priority ? summary(priority.judgment, '怎么看') : ''}${voiceCloud(s.words, i)}<div class="px-voice-lanes">${[
+      `${storeCrumbs(i, ['顾客声音'])}${heading('顾客声音', s.store_name)}${s.headline ? summary(s.headline) : ''}${priority ? summary(priority.judgment, '怎么看') : ''}${voiceCloud(s.words, i, s.review_count)}<div class="px-voice-lanes">${[
         'keep',
         'check',
       ]

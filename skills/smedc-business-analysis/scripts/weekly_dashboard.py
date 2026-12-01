@@ -257,8 +257,9 @@ def render_voice(voice: dict | None, facts: dict | None, context: dict) -> dict 
         return None
     words = review_word_groups(facts["groups"])
     if voice is None:
-        return {"overview": "", "stores": [dict(store, words=words["stores"][store["store_name"]])
-                                            for store in expected["stores"]], "words": words["all"]}
+        stores = [dict(store, words=words["stores"][store["store_name"]], review_count=words["store_counts"][store["store_name"]])
+                  for store in expected["stores"]]
+        return {"overview": "", "stores": stores, "words": words["all"], "review_count": words["review_count"]}
     if not isinstance(voice, dict) or voice.get("facts_digest") != expected["facts_digest"]:
         raise ValueError("customer voice does not match the saved store and current period facts")
     by_id = {row["id"]: row for row in facts["groups"]}
@@ -266,11 +267,11 @@ def render_voice(voice: dict | None, facts: dict | None, context: dict) -> dict 
     if sorted(item["store_name"] for item in stores) != [item["store_name"] for item in expected["stores"]]:
         raise ValueError("customer voice needs one review for every store with text")
     public = {"overview": clean_review(text_field(voice["overview"], "customer voice overview", 280)),
-              "words": words["all"], "stores": []}
+              "words": words["all"], "review_count": words["review_count"], "stores": []}
     for entry in stores:
         name = entry["store_name"]
         result = {"store_name": name, "headline": clean_review(text_field(entry["headline"], "store voice judgment", 180)),
-                  "themes": [], "words": words["stores"][name]}
+                  "themes": [], "words": words["stores"][name], "review_count": words["store_counts"][name]}
         if not 0 <= len(entry["themes"]) <= 4:
             raise ValueError("use at most four review themes per store")
         for index, theme in enumerate(entry["themes"], 1):

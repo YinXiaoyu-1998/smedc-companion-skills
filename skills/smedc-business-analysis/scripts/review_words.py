@@ -85,4 +85,9 @@ def review_word_groups(groups: list[dict]) -> dict:
             "evidence": sorted(evidence, key=lambda item: item["date"], reverse=True)[:6],
         } for order, (term, evidence) in enumerate(ranked, 1)]
 
-    return {"all": pack(overall), "stores": {store: pack(index) for store, index in by_store.items()}}
+    return {
+        "all": pack(overall),
+        "stores": {store: pack(index) for store, index in by_store.items()},
+        "review_count": len(seen),
+        "store_counts": {store: sum(name == store for name, _ in seen) for store in by_store},
+    }
