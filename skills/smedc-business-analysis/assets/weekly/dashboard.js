@@ -1520,7 +1520,7 @@
     );
     if (!evidence) {
       shell(
-        `${path}${heading(t.title, voiceTone(t.tone), 'VOICE / 主题解读')}${summary(t.judgment, '经营判断')}<div class="px-voice-analysis"><article><span class="px-kicker">OBSERVATION</span><h2>顾客实际说了什么</h2><p>${esc(t.observation)}</p></article><article><span class="px-kicker">NEXT ACTION</span><h2>建议怎么处理</h2><p>${esc(t.action)}</p></article></div><a class="px-evidence-link" href="${route('review-evidence', i, id)}">需要核对？查看支持这项判断的原文 →</a>`,
+        `${path}${heading(t.title, voiceTone(t.tone), 'VOICE / 主题解读')}${summary(t.judgment, '经营判断')}<div class="px-voice-analysis"><article><span class="px-kicker">OBSERVATION</span><h2>顾客实际说了什么</h2><p>${esc(t.observation)}</p></article><article><span class="px-kicker">NEXT ACTION</span><h2>建议怎么处理</h2><p>${esc(t.action)}</p></article></div><a class="px-evidence-link" href="${route('review-evidence', i, id)}">需要核对？查看支持这项判断的原文片段 →</a>`,
       );
       return;
     }
@@ -1559,7 +1559,7 @@
        '门店 → 堂食订单结构或外卖渠道与费用',
        '有同域明细时展示用餐人数、平台费用和订单状态',
      ],
-     ['顾客评价', '顾客声音 → 主题 → 引用依据', `${currentLabel}已同步评价，引用最小正文片段`],
+     ['顾客评价', '顾客声音 → 词云或主题', `${currentLabel}已同步评价，词云提供遮盖个人信息后的完整正文，主题提供核验短引用`],
    ],
  )}`);
   }
