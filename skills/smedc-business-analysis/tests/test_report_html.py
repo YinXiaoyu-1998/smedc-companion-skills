@@ -345,6 +345,41 @@ const document = {
         self.assertIn("未分组（2家）", labels)
         self.assertIn("中位数 3万", labels)
 
+    @unittest.skipUnless(shutil.which("node"), "Node.js is needed to execute the report renderer")
+    def test_store_entries_show_same_revenue_comparisons_and_preserve_missing_values(self) -> None:
+        source = (ROOT / "assets/weekly/dashboard.js").read_text(encoding="utf-8")
+        functions = "".join(source[source.index(start):source.index(end)] for start, end in (
+            ("  const num =", "  const link ="),
+            ("  const measured =", "  function legacyKpis("),
+            ("  function cards()", "  function storeGrid()"),
+        ))
+        script = """
+const assert = require("node:assert/strict");
+const rows = [
+  {"门店名称":"示例一店",store_size_bucket:"大店",current_net_revenue:99000,yoy_net_revenue_pct:.9,wow_net_revenue_pct:.9},
+  {"门店名称":"示例二店",store_size_bucket:"小店",current_net_revenue:22500,yoy_net_revenue_pct:.3,wow_net_revenue_pct:-.2},
+];
+const kpiEntities = {"示例一店":{metrics:{net_revenue:{value:null,yoy:null,previous:-0}}}};
+const esc=String, resolveRoute=()=>true, ptext=()=>"", mealNode=()=>null;
+let storeQuery="",storeGroup="全部";
+""" + functions + """
+const plain = html => html.replace(/<[^>]+>/g, "");
+for (const render of [cards, storeLinks]) {
+  const html = render();
+  assert.ok(plain(html).includes("同比 — · 环比 +0.0%"));
+  assert.ok(plain(html).includes("同比 +30.0% · 环比 -20.0%"));
+  assert.ok(html.includes('同比 <b class="px-muted">—</b>'));
+  assert.ok(html.includes('href="#/alpha/store/0"') && html.includes('href="#/alpha/store/1"'));
+  assert.doesNotMatch(html, /90[.]0%/);
+}
+assert.ok(cards().includes("<strong>—</strong>"));
+storeQuery="二店"; storeGroup="小店";
+assert.doesNotMatch(cards(), /示例一店/);
+assert.match(cards(), /示例二店/);
+"""
+        result = subprocess.run(["node", "-e", script], text=True, capture_output=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
     @unittest.skipUnless(shutil.which("node"), "Node.js is needed to execute the embedded chart")
     def test_shared_trend_tracks_x_at_any_height_and_switches_grains(self) -> None:
         for grain in ("weekly", "monthly"):
@@ -439,6 +474,32 @@ elements.trendGrainSelect.value='day';elements.trendGrainSelect.onchange();
 assert.equal(elements.trendStartSelect.children.length,3);
 assert.equal(elements.trendPresets.children[0].textContent,'最近 7 天');
 assert.equal(elements.trendNavigator.listeners.pointerdown.length,1);
+if (weeklyDashboard) {
+  const values = rows.map((row, i) => ({...row, current_value:[.4, null, -.2][i], prior_value:[.1, null, .3][i]}));
+  const adapter = {entities:[{key:'__all__',label:'全体门店',rows:values}]};
+  const format = {label:'外卖占比',axisLabel:'外卖占比（%）',axis:v=>v*100+'%',value:v=>v*100+'%'};
+  configureReportTrend({view:()=>adapter, fields:['current_value','prior_value'], format,
+    note:()=> '可比店日不足', state:{ranges:new Map()}});
+  const chart = elements.trend.children[0];
+  const bars = chart.children.filter(n=>n.attrs['data-trend-current-bar']);
+  assert.deepEqual(bars.map(n=>n.attrs.fill), [colors.maximum, colors.minimum]);
+  assert.ok(Number(bars[1].attrs.y) > Number(bars[0].attrs.y));
+  const lines = chart.children.filter(n=>n.tag === 'polyline');
+  assert.equal(lines.length, 2);
+  assert.ok(lines.every(n=>n.attrs.stroke === colors.yellow && !n.attrs['stroke-dasharray']));
+  assert.match(elements.trendReadout.children[0].textContent,/^本期.*-20%/);
+  assert.match(elements.trendReadout.children[1].textContent,/^同期.*30%/);
+  assert.equal(elements.trendMethod.hidden, false);
+  assert.equal(elements.trendMethod.open, false);
+  assert.equal(elements.trendMethodNote.textContent, '可比店日不足');
+  const preview = renderTrendPreview(values);
+  assert.deepEqual(preview.children.filter(n=>n.tag==='circle').map(n=>n.attrs.fill), [colors.minimum, colors.maximum]);
+  const equal = renderTrendPreview(values.map(row => ({...row,current_value:0,prior_value:1})));
+  assert.ok(equal.children.filter(n=>n.tag==='rect'||n.tag==='circle').every(n=>n.attrs.fill === colors.yellowFill));
+  configureReportTrend({});
+  assert.match(elements.trendReadout.children[0].textContent,/订单营业收入：102元/);
+  assert.doesNotMatch(elements.trendReadout.children[0].textContent,/%/);
+}
 """
                 result = subprocess.run(["node", "-e", script], text=True, capture_output=True)
                 self.assertEqual(result.returncode, 0, result.stderr)

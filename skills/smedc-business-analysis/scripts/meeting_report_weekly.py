@@ -811,6 +811,12 @@ HTML_TEMPLATE = r'''<!doctype html>
     .trend-presets button[aria-pressed="true"] { background: #eff6ff; border-color: #2563eb; color: #1d4ed8; }
     .trend-navigator { margin: 12px 0 6px; touch-action: none; user-select: none; }
     .trend-navigator svg { display: block; width: 100%; height: 64px; }
+    .trend-navigator [data-drag="pan"] { cursor: grab; }
+    .trend-navigator [data-drag="start"], .trend-navigator [data-drag="end"] { cursor: ew-resize; }
+    [data-trend-overlay] { cursor: crosshair; touch-action: pan-y; }
+    .trend-method { margin-top: 9px; font-size: 12px; color: var(--muted); }
+    .trend-method summary { cursor: pointer; }
+    .trend-method p { margin: 4px 0 0; }
     .trend-range-label { flex-basis: 100%; }
     .rule-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin-top: 14px; }
     .rule {
@@ -1023,6 +1029,7 @@ HTML_TEMPLATE = r'''<!doctype html>
           <span class="trend-range-label" id="trendRangeLabel" role="status" aria-live="polite"></span>
           <span>拖动总览两端可缩放，拖动选区可平移；也可选择开始和结束时间。</span>
         </div>
+        <details class="trend-method" id="trendMethod" hidden><summary>统计口径</summary><p id="trendMethodNote"></p></details>
       </div>
     </section>
 
@@ -1514,7 +1521,26 @@ HTML_TEMPLATE = r'''<!doctype html>
       el.appendChild(root);
     }
     function currentTrendView() {
-      return (data.trend_by_grain || {})[selectedTrendGrain] || {entities:data.trend_entities || [{key:'__all__', label:'全体门店', rows:data.trend}], note:data.trend_note || ''};
+      return trendConfig.view?.(selectedTrendGrain) || (data.trend_by_grain || {})[selectedTrendGrain]
+        || {entities:data.trend_entities || [{key:'__all__', label:'全体门店', rows:data.trend}], note:data.trend_note || ''};
+    }
+    let trendConfig = {};
+    const revenueTrendFormat = {label:'订单营业收入', axisLabel:'订单营业收入（万元）', axis:fmtWan,
+      value:value => `${Number(value).toLocaleString('zh-CN', {maximumFractionDigits:2})}元`};
+    const trendGrainAvailable = grain => trendConfig.grains
+      ? trendConfig.grains.includes(grain) : Boolean((data.trend_by_grain || {})[grain]) || grain === data.meta.report_grain;
+    function restoreTrendRange() {
+      [trendStart, trendEnd] = trendConfig.state?.ranges.get(selectedTrendGrain) || [0, null];
+    }
+    function configureReportTrend(config) {
+      trendConfig = config;
+      selectedTrendKey = config.store ?? config.state?.store ?? '__all__';
+      selectedTrendGrain = config.state?.grain || data.meta.report_grain || 'week';
+      if (!trendGrainAvailable(selectedTrendGrain)) selectedTrendGrain = data.meta.report_grain;
+      restoreTrendRange();
+      document.getElementById('trendMethod').open = false;
+      renderTrendSelector();
+      renderTrend();
     }
     function currentTrendEntity() {
       const entities = currentTrendView().entities;
@@ -1523,8 +1549,11 @@ HTML_TEMPLATE = r'''<!doctype html>
     function setTrendRange(start, end) {
       const count = (currentTrendEntity().rows || []).length;
       if (!count) return;
-      trendStart = Math.max(0, Math.min(Math.round(start), count - 1));
-      trendEnd = Math.max(trendStart, Math.min(Math.round(end), count - 1));
+      const first = Math.max(0, Math.min(Math.round(start), count - 1));
+      const last = Math.max(first, Math.min(Math.round(end), count - 1));
+      if (first === trendStart && last === trendEnd) return;
+      trendStart = first; trendEnd = last;
+      trendConfig.state?.ranges.set(selectedTrendGrain, [trendStart, trendEnd]);
       renderTrend();
     }
     function renderTrendControls() {
@@ -1569,71 +1598,171 @@ HTML_TEMPLATE = r'''<!doctype html>
         return Math.max(0, Math.min(count, Math.round((event.clientX - bounds.left) / bounds.width * count)));
       };
       navigator.addEventListener('pointerdown', event => {
-        if (event.button !== 0 || !(currentTrendEntity().rows || []).length) return;
+        if (drag || event.button !== 0 || (currentTrendEntity().rows || []).length < 2) return;
         const mode = event.target.getAttribute('data-drag') || 'select';
-        drag = {mode, anchor:boundary(event), start:trendStart, end:trendEnd};
+        drag = {id:event.pointerId, mode, anchor:boundary(event), start:trendStart, end:trendEnd};
         navigator.setPointerCapture(event.pointerId);
         event.preventDefault();
       });
-      navigator.addEventListener('pointermove', event => {
-        if (!drag) return;
-        const value = boundary(event);
+      const updateDrag = event => {
+        if (!drag || event.pointerId !== drag.id) return;
+        const value = boundary(event), delta = value - drag.anchor;
         const count = (currentTrendEntity().rows || []).length;
-        if (drag.mode === 'start') setTrendRange(Math.min(value, drag.end), drag.end);
-        else if (drag.mode === 'end') setTrendRange(drag.start, Math.max(drag.start, value - 1));
+        if (drag.mode === 'start') setTrendRange(Math.min(drag.start + delta, drag.end), drag.end);
+        else if (drag.mode === 'end') setTrendRange(drag.start, Math.max(drag.start, drag.end + delta));
         else if (drag.mode === 'pan') {
-          const offset = Math.max(-drag.start, Math.min(value - drag.anchor, count - 1 - drag.end));
+          const offset = Math.max(-drag.start, Math.min(delta, count - 1 - drag.end));
           setTrendRange(drag.start + offset, drag.end + offset);
         } else setTrendRange(Math.min(value, drag.anchor), Math.max(value, drag.anchor) - 1);
-      });
-      const endDrag = () => { drag = null; };
-      navigator.addEventListener('pointerup', endDrag);
+      };
+      navigator.addEventListener('pointermove', updateDrag);
+      const endDrag = event => { if (event.pointerId === drag?.id) drag = null; };
+      navigator.addEventListener('pointerup', event => { updateDrag(event); endDrag(event); });
       navigator.addEventListener('pointercancel', endDrag);
       navigator.addEventListener('lostpointercapture', endDrag);
     }
+    const trendBarColors = {normal: colors.yellowFill, low: colors.minimum, high: colors.maximum};
+    const trendValuePresent = value => value !== null && value !== undefined && value !== '' && Number.isFinite(Number(value));
     function trendExtremes(values) {
       const min = Math.min(...values), max = Math.max(...values);
       return value => min === max ? 'normal' : value === min ? 'low' : value === max ? 'high' : 'normal';
     }
-    const trendBarColors = {normal: colors.yellowFill, low: colors.minimum, high: colors.maximum};
-    const trendValuePresent = value => value !== null && value !== undefined && value !== '';
-    function renderTrendNavigator(rows, currentField, priorField) {
-      const el = document.getElementById('trendNavigator');
-      const root = svg('svg', {viewBox:'0 0 1120 64', preserveAspectRatio:'none', 'aria-hidden':'true'});
-      root.appendChild(svg('rect', {x:0, y:0, width:1120, height:64, rx:6, fill:'#f4f7fa', 'data-drag':'select'}));
-      const max = Math.max(1, ...rows.flatMap(row => [Number(row[currentField] || 0), Number(row[priorField] || 0)]));
-      if (weeklyDashboard) {
-        const width = 1120 / rows.length;
-        const currentValues = rows.map(row => row[currentField]).filter(trendValuePresent).map(Number);
-        const extreme = trendExtremes(currentValues);
-        rows.forEach((row, index) => {
-          if (!trendValuePresent(row[currentField])) return;
-          const value = Number(row[currentField]);
-          const height = Math.max(0, value / max * 48);
-          root.appendChild(svg('rect', {x:(index + .15) * width, y:56-height, width:width*.7, height, fill:trendBarColors[extreme(value)], 'pointer-events':'none'}));
+    function trendValueScale(rows, fields, top, bottom) {
+      const values = rows.flatMap(row => fields.map(field => row[field])).filter(trendValuePresent).map(Number);
+      const roundUp = value => {
+        if (!value) return 0;
+        const step = 10 ** Math.floor(Math.log10(value)) / 2;
+        return Math.ceil(value / step) * step;
+      };
+      const min = -roundUp(Math.max(0, ...values.map(value => -value)));
+      const max = roundUp(Math.max(0, ...values)) || (min === 0 ? 1 : 0);
+      const y = value => bottom - (Number(value) - min) / (max - min) * (bottom - top);
+      return {min, max, y, hasValues: Boolean(values.length)};
+    }
+    function drawTrendSeries(root, rows, { x, y, barWidth, fields, bars, format, compact = false, navigator = false }) {
+      const [currentField, priorField] = fields;
+      const points = field => rows.flatMap((row, i) =>
+        trendValuePresent(row[field]) ? [{x:x(i), y:y(row[field]), row, value:Number(row[field]), i}] : []);
+      const currentBars = new Map();
+      const lastLabel = (point, value, offset, color, anchor = 'middle') => {
+        const label = svg('text', {x:point.x, y:point.y+offset, 'text-anchor':anchor, 'font-size':'11', fill:color, 'font-weight':'800'});
+        label.textContent = format.axis(value);
+        root.appendChild(label);
+      };
+      if (bars) {
+        const current = points(currentField);
+        const extreme = trendExtremes(current.map(point => point.value));
+        const baseline = y(0);
+        current.forEach(point => {
+          const level = extreme(point.value);
+          const bar = svg('rect', {
+            x:point.x-barWidth/2, y:Math.min(baseline, point.y),
+            width:barWidth, height:Math.abs(baseline-point.y),
+            fill:trendBarColors[level],
+            ...(navigator ? {'pointer-events':'none'} : {'fill-opacity':.62}),
+            'data-trend-current-bar':level,
+          });
+          currentBars.set(point.i, bar);
+          root.appendChild(bar);
         });
+        if (!compact && current.length) lastLabel(current.at(-1), current.at(-1).value, -9, colors.yellow);
       }
-      (weeklyDashboard ? [priorField] : [currentField, priorField]).forEach((field, series) => {
-        let segment = [];
-        const flush = () => {
-          if (segment.length) root.appendChild(svg('polyline', {points:segment.join(' '), fill:'none', stroke:colors.yellow, 'stroke-width':2, ...(series ? {'stroke-dasharray':'5 4'} : {}), 'pointer-events':'none'}));
-          segment = [];
-        };
-        rows.forEach((row, index) => {
-          const value = row[field];
-          if (value === null || value === undefined || value === '') { flush(); return; }
-          segment.push(`${(index + .5) / rows.length * 1120},${56 - Number(value) / max * 48}`);
+      const series = bars ? [priorField] : fields;
+      series.forEach(field => {
+        const seriesPoints = points(field);
+        if (!seriesPoints.length) return;
+        const extreme = trendExtremes(seriesPoints.map(point => point.value));
+        const segments = [];
+        seriesPoints.forEach(point => {
+          const last = segments.at(-1);
+          if (!last || point.i !== last.at(-1).i + 1) segments.push([point]);
+          else last.push(point);
         });
-        flush();
+        segments.forEach(segment => root.appendChild(svg('polyline', {
+          points:segment.map(point => `${point.x},${point.y}`).join(' '),
+          fill:'none', stroke:colors.yellow, 'stroke-width':navigator ? 2 : 3,
+          'stroke-linecap':'round', 'stroke-linejoin':'round',
+          ...(!bars && field === priorField ? {'stroke-dasharray':navigator ? '5 4' : '7 5'} : {}),
+          ...(navigator ? {'pointer-events':'none'} : {}),
+        })));
+        if (navigator) return;
+        seriesPoints.forEach((point, i) => {
+          const level = extreme(point.value);
+          if (seriesPoints.length > 60 && i !== seriesPoints.length - 1 && level === 'normal') return;
+          const marker = svg('circle', {
+            cx:point.x, cy:point.y, r:compact ? 2.4 : 5,
+            fill:trendBarColors[level],
+            stroke:level === 'low' ? colors.minimumStroke : level === 'high' ? colors.maximumStroke : colors.yellow,
+            'stroke-width':compact ? 1.2 : 2,
+          });
+          const fieldRange = field === priorField ? point.row.prior_week_range : point.row.current_week_range;
+          const title = svg('title', {});
+          title.textContent = `${fieldRange || point.row.week_label} ${format.label}：${format.value(point.value)}`;
+          marker.appendChild(title);
+          root.appendChild(marker);
+          if (!compact && i === seriesPoints.length - 1) lastLabel(
+            {...point, x:point.x-7}, point.value, field === priorField ? 19 : -9, colors.yellow, 'end',
+          );
+        });
       });
-      const startX = trendStart / rows.length * 1120;
-      const endX = (trendEnd + 1) / rows.length * 1120;
-      [[0, startX], [endX, 1120 - endX]].forEach(([x, width]) => root.appendChild(svg('rect', {x, y:0, width, height:64, fill:'#dbe4ef', opacity:.65, 'data-drag':'select'})));
-      root.appendChild(svg('rect', {x:startX, y:1, width:endX - startX, height:62, fill:'#2563eb', 'fill-opacity':.08, stroke:'#2563eb', 'stroke-width':2, 'data-drag':'pan', style:'cursor:grab'}));
-      [[startX, 'start'], [endX, 'end']].forEach(([x, mode]) => {
-        root.appendChild(svg('rect', {x:Math.max(0, Math.min(1104, x - 8)), y:0, width:16, height:64, rx:4, fill:'#2563eb', 'data-drag':mode, style:'cursor:ew-resize'}));
+      return currentBars;
+    }
+    let navigatorTrack = null;
+    function renderTrendNavigator(rows, fields, format) {
+      const el = document.getElementById('trendNavigator');
+      if (rows.length < 2) {
+        el.replaceChildren();
+        el.hidden = true;
+        navigatorTrack = null;
+        return;
+      }
+      el.hidden = false;
+      const w = 1120, h = 64;
+      if (navigatorTrack?.rows !== rows) {
+        const root = svg('svg', {viewBox:`0 0 ${w} ${h}`, preserveAspectRatio:'none', 'aria-hidden':'true'});
+        root.appendChild(svg('rect', {x:0, y:0, width:w, height:h, rx:6, fill:'#f4f7fa', 'data-drag':'select'}));
+        const scale = trendValueScale(rows, fields, 8, 56);
+        drawTrendSeries(root, rows, {
+          x:index => (index + .5) / rows.length * w, y:scale.y, barWidth:w / rows.length * .7,
+          fields, format, bars:weeklyDashboard, compact:true, navigator:true,
+        });
+        const shade = () => root.appendChild(svg('rect', {y:0, height:h, fill:'#dbe4ef', opacity:.65, 'data-drag':'select'}));
+        const before = shade(), after = shade();
+        before.setAttribute('x', 0);
+        const selection = root.appendChild(svg('rect', {
+          y:1, height:h-2, fill:'#2563eb', 'fill-opacity':.08, stroke:'#2563eb', 'stroke-width':2, 'data-drag':'pan',
+        }));
+        const handle = mode => root.appendChild(svg('rect', {y:0, width:16, height:h, rx:4, fill:'#2563eb', 'data-drag':mode}));
+        navigatorTrack = {rows, before, after, selection, start:handle('start'), end:handle('end')};
+        el.replaceChildren(root);
+      }
+      const startX = trendStart / rows.length * w;
+      const endX = (trendEnd + 1) / rows.length * w;
+      const {before, after, selection, start, end} = navigatorTrack;
+      before.setAttribute('width', startX);
+      after.setAttribute('x', endX); after.setAttribute('width', w - endX);
+      selection.setAttribute('x', startX); selection.setAttribute('width', endX - startX);
+      const narrow = endX - startX < 32;
+      const startHandle = Math.max(0, Math.min(w - 32, startX - (narrow ? 16 : 8)));
+      const endHandle = Math.min(w - 16, Math.max(startHandle + 16, endX - (narrow ? 0 : 8)));
+      start.setAttribute('x', startHandle); end.setAttribute('x', endHandle);
+    }
+    function renderTrendPreview(rows) {
+      const w = 300, h = 78, fields = ['current_value','prior_value'];
+      const scale = trendValueScale(rows, fields, 8, 56);
+      if (!scale.hasValues) return null;
+      const root = svg('svg', {viewBox:`0 0 ${w} ${h}`, role:'img', 'aria-label':'收入趋势'});
+      const x = index => 8 + (index + .5) * (w - 16) / rows.length;
+      drawTrendSeries(root, rows, {x, y:scale.y, barWidth:(w - 16) / rows.length * .66,
+        fields, format:revenueTrendFormat, bars:true, compact:true});
+      const step = Math.max(1, Math.ceil(rows.length / 3));
+      rows.forEach((row, i) => {
+        if (i % step !== 0 && i !== rows.length - 1) return;
+        const label = svg('text', {x:x(i), y:74, 'text-anchor':'middle', 'font-size':'10', fill:'#657386'});
+        label.textContent = String(row.current_week_range || row.week_label).slice(0, 10).replace(/^\d{4}-/, '');
+        root.appendChild(label);
       });
-      el.replaceChildren(root);
+      return root;
     }
     function renderTrendSelector() {
       const select = document.getElementById('trendStoreSelect');
@@ -1647,11 +1776,16 @@ HTML_TEMPLATE = r'''<!doctype html>
       });
       selectedTrendKey = currentTrendEntity().key;
       select.value = selectedTrendKey;
-      select.onchange = () => { selectedTrendKey = select.value; renderTrend(); };
+      select.onchange = () => {
+        selectedTrendKey = select.value;
+        if (trendConfig.state) trendConfig.state.store = selectedTrendKey;
+        if (trendConfig.changeStore) trendConfig.changeStore(selectedTrendKey);
+        else { renderTrendControls(); renderTrend(); }
+      };
       const grainSelect = document.getElementById('trendGrainSelect');
       grainSelect.replaceChildren();
       [['day','日'],['week','周'],['month','月']].forEach(([grain, label]) => {
-        if (!(data.trend_by_grain || {})[grain] && grain !== data.meta.report_grain) return;
+        if (!trendGrainAvailable(grain)) return;
         const option = document.createElement('option');
         option.value = grain; option.textContent = label;
         grainSelect.appendChild(option);
@@ -1659,7 +1793,8 @@ HTML_TEMPLATE = r'''<!doctype html>
       grainSelect.value = selectedTrendGrain;
       grainSelect.onchange = () => {
         selectedTrendGrain = grainSelect.value;
-        trendStart = 0; trendEnd = null;
+        if (trendConfig.state) trendConfig.state.grain = selectedTrendGrain;
+        restoreTrendRange();
         renderTrendSelector(); renderTrend();
       };
       renderTrendControls();
@@ -1668,10 +1803,25 @@ HTML_TEMPLATE = r'''<!doctype html>
       const el = document.getElementById('trend');
       const entity = currentTrendEntity();
       const allRows = entity.rows || [];
+      const format = trendConfig.format || revenueTrendFormat;
+      const title = trendConfig.title || '收入';
+      const units = {day:'天', week:'周', month:'个月'};
+      const basis = {day:'每日', week:'完整周', month:'完整自然月'}[selectedTrendGrain];
+      const comparisonLabel = weeklyDashboard ? '柱状＝本期，点线＝同期' : '实线＝本期，虚线＝同期';
+      document.getElementById('trendTitle').textContent = allRows.length
+        ? `最近一年${title}趋势（${allRows.length} ${units[selectedTrendGrain]}）` : `${title}趋势`;
+      document.getElementById('trendMetricLabel').textContent = `${basis} · ${entity.key === '__all__' ? '整体' : cleanName(entity.label)}${format.axisLabel}；${comparisonLabel}`;
+      const method = document.getElementById('trendMethod');
+      const note = [currentTrendView().note, trendConfig.note?.(entity.key)].filter(Boolean).join(' ');
+      method.hidden = !note;
+      document.getElementById('trendMethodNote').textContent = note;
       if (!allRows.length) {
-        el.replaceChildren();
-        document.getElementById('trendNavigator').replaceChildren();
+        document.getElementById('trendReadout').replaceChildren();
+        renderTrendNavigator([]);
         document.getElementById('trendControls').hidden = true;
+        const empty = document.createElement('p');
+        empty.textContent = '这项指标暂无可用历史。';
+        el.replaceChildren(empty);
         return;
       }
       trendEnd = Math.min(trendEnd ?? allRows.length - 1, allRows.length - 1);
@@ -1679,28 +1829,20 @@ HTML_TEMPLATE = r'''<!doctype html>
       const rows = allRows.slice(trendStart, trendEnd + 1);
       const yearLabel = (field, fallback) => {
         const first = String(rows[0][field] || '').slice(0, 4);
-        const last = String(rows[rows.length - 1][field] || '').slice(11, 15);
+        const lastRange = String(rows.at(-1)[field] || '');
+        const last = lastRange.slice(11, 15) || lastRange.slice(0, 4);
         return first && last ? (first === last ? first : `${first}–${last}`) : fallback;
       };
       const currentLabel = yearLabel('current_week_range', currentTrendYear);
       const priorLabel = yearLabel('prior_week_range', yoyTrendYear);
-      const isAllStores = entity.key === '__all__';
-      const units = {day:'天', week:'周', month:'个月'};
-      const basis = {day:'每日', week:'完整周', month:'完整自然月'}[selectedTrendGrain];
-      document.getElementById('trendTitle').textContent = `最近一年收入趋势（${allRows.length} ${units[selectedTrendGrain]}）`;
-      const comparisonLabel = weeklyDashboard ? '柱状＝本期，点线＝同期' : `实线=${currentLabel}，虚线=${priorLabel}同期`;
-      document.getElementById('trendMetricLabel').textContent = `${basis} · ${isAllStores ? '整体' : cleanName(entity.label)}业务收入（万元）；${comparisonLabel}`;
       document.getElementById('trendControls').hidden = false;
       const w = 1120, h = 360, left = 82, right = 84, top = 34, bottom = 78;
-      const hasComparisonShape = rows.some(r => Object.prototype.hasOwnProperty.call(r, 'current_net_revenue') || Object.prototype.hasOwnProperty.call(r, 'prior_net_revenue'));
-      const currentField = hasComparisonShape ? 'current_net_revenue' : 'net_revenue';
-      const priorField = 'prior_net_revenue';
-      const allValues = rows.flatMap(r => [Number(r[currentField] || 0), Number(r[priorField] || 0)]);
-      const max = Math.max(...allValues, 1);
-      const magnitude = 10 ** Math.floor(Math.log10(max));
-      const step = magnitude / 2;
-      const yMax = Math.ceil(max / step) * step;
-      const yScale = v => h - bottom - Number(v || 0) / yMax * (h-top-bottom);
+      const hasComparisonShape = Boolean(trendConfig.fields)
+        || rows.some(row => Object.hasOwn(row, 'current_net_revenue') || Object.hasOwn(row, 'prior_net_revenue'));
+      const fields = trendConfig.fields || [hasComparisonShape ? 'current_net_revenue' : 'net_revenue', 'prior_net_revenue'];
+      const [currentField, priorField] = fields;
+      const scale = trendValueScale(rows, fields, top, h-bottom);
+      const yScale = scale.y;
       const plotWidth = w - left - right;
       const barWidth = Math.min(44, plotWidth / rows.length * .66);
       const xScale = i => weeklyDashboard || rows.length === 1
@@ -1708,88 +1850,21 @@ HTML_TEMPLATE = r'''<!doctype html>
         : left + i / (rows.length - 1) * plotWidth;
       const root = svg('svg', {viewBox:`0 0 ${w} ${h}`});
       [0, .25, .5, .75, 1].forEach(t => {
-        const value = yMax * t;
+        const value = scale.min + (scale.max - scale.min) * t;
         const y = yScale(value);
         root.appendChild(svg('line', {x1:left, y1:y, x2:w-right, y2:y, stroke:'#e6edf3'}));
-        root.appendChild(svg('text', {x:left-10, y:y+4, 'text-anchor':'end', 'font-size':'11', fill:'#657386'})).textContent = fmtWan(value);
+        root.appendChild(svg('text', {x:left-10, y:y+4, 'text-anchor':'end', 'font-size':'11', fill:'#657386'})).textContent = format.axis(value);
       });
       root.appendChild(svg('line', {x1:left, y1:top, x2:left, y2:h-bottom, stroke:'#9aa7b5'}));
       root.appendChild(svg('line', {x1:left, y1:h-bottom, x2:w-right, y2:h-bottom, stroke:'#9aa7b5'}));
-
-      function trendPoints(field) {
-        return rows.map((r,i) => {
-          const raw = r[field];
-          if (!trendValuePresent(raw)) return null;
-          const x = xScale(i);
-          const y = yScale(Number(raw || 0));
-          return [x,y,r,Number(raw || 0),i];
-        }).filter(Boolean);
+      if (scale.min < 0 && scale.max > 0) {
+        root.appendChild(svg('line', {x1:left, y1:yScale(0), x2:w-right, y2:yScale(0), stroke:'#9aa7b5'}));
       }
-      const currentBars = new Map();
-      function drawCurrentBars() {
-        const points = trendPoints(currentField);
-        const extreme = trendExtremes(points.map(point => point[3]));
-        const baseline = yScale(0);
-        points.forEach(([x, y, , value, index]) => {
-          const level = extreme(value);
-          const bar = svg('rect', {
-            x:x-barWidth/2, y:Math.min(baseline, y),
-            width:barWidth, height:Math.abs(baseline-y),
-            fill:trendBarColors[level], 'fill-opacity':.62,
-            'data-trend-current-bar':level
-          });
-          currentBars.set(index, bar);
-          root.appendChild(bar);
-        });
-        const last = points.at(-1);
-        if (last) {
-          root.appendChild(svg('text', {x:last[0], y:last[1]-9, 'text-anchor':'middle', 'font-size':'11', fill:colors.yellow, 'font-weight':'800'})).textContent = fmtWan(last[3]);
-        }
+      const currentBars = drawTrendSeries(root, rows, {x:xScale, y:yScale, fields, barWidth,
+        bars:weeklyDashboard, format});
+      if (!scale.hasValues) {
+        root.appendChild(svg('text', {x:w/2, y:(h-bottom+top)/2, 'text-anchor':'middle', 'font-size':16, fill:'#657386'})).textContent = '所选范围暂无可用数据。';
       }
-      function drawTrendLine(field, color, dash, rangeField) {
-        const points = trendPoints(field);
-        if (!points.length) return;
-        const values = points.map(([, , , value]) => value);
-        const minValue = Math.min(...values), maxValue = Math.max(...values);
-        const hasDistinctExtremes = points.length > 1 && minValue !== maxValue;
-        const segments = [];
-        points.forEach(point => {
-          const last = segments[segments.length - 1];
-          if (!last || point[4] !== last[last.length - 1][4] + 1) segments.push([point]);
-          else last.push(point);
-        });
-        segments.forEach(segment => root.appendChild(svg('polyline', {
-          points: segment.map(p=>`${p[0]},${p[1]}`).join(' '),
-          fill: 'none', stroke: color, 'stroke-width': 3,
-          'stroke-linecap': 'round', 'stroke-linejoin': 'round',
-          ...(dash ? {'stroke-dasharray': dash} : {})
-        })));
-        points.forEach(([x,y,r,value], i) => {
-          if (points.length > 60 && i !== points.length - 1 && value !== minValue && value !== maxValue) return;
-          const isMin = hasDistinctExtremes && value === minValue;
-          const isMax = hasDistinctExtremes && value === maxValue;
-          const point = svg('circle', {
-            cx:x, cy:y, r:5,
-            fill:isMin ? colors.minimum : isMax ? colors.maximum : colors.yellowFill,
-            stroke:isMin ? colors.minimumStroke : isMax ? colors.maximumStroke : color,
-            'stroke-width':2,
-            style:'cursor:pointer'
-          });
-          const weekLabel = String(r.week_label || '');
-          const pointRange = String(r[rangeField] || weekLabel);
-          const title = svg('title', {});
-          title.textContent = `${pointRange} 业务收入：${fmtWan(value)}`;
-          point.appendChild(title);
-          root.appendChild(point);
-          if (i === points.length - 1) {
-            const labelY = field === priorField ? y + 19 : y - 9;
-            root.appendChild(svg('text', {x:x-7, y:labelY, 'text-anchor':'end', 'font-size':'11', fill:color, 'font-weight':'800'})).textContent = fmtWan(value);
-          }
-        });
-      }
-      if (weeklyDashboard) drawCurrentBars();
-      else drawTrendLine(currentField, colors.yellow, '', hasComparisonShape ? 'current_week_range' : 'week_label');
-      if (hasComparisonShape) drawTrendLine(priorField, colors.yellow, weeklyDashboard ? '' : '7 5', 'prior_week_range');
 
       rows.forEach((r, i) => {
         const x = xScale(i);
@@ -1804,15 +1879,14 @@ HTML_TEMPLATE = r'''<!doctype html>
       } else {
         root.appendChild(svg('line', {x1:left+190, y1:15, x2:left+232, y2:15, stroke:colors.yellow, 'stroke-width':3, 'stroke-linecap':'round'}));
       }
-      root.appendChild(svg('text', {x:left+240, y:19, 'font-size':'11', fill:'#657386'})).textContent = weeklyDashboard ? `本期 · ${currentLabel}` : currentLabel;
+      root.appendChild(svg('text', {x:left+240, y:19, 'font-size':'11', fill:'#657386'})).textContent = `本期 · ${currentLabel}`;
       if (hasComparisonShape) {
         root.appendChild(svg('line', {x1:left+362, y1:15, x2:left+404, y2:15, stroke:colors.yellow, 'stroke-width':3, 'stroke-linecap':'round', ...(!weeklyDashboard ? {'stroke-dasharray':'7 5'} : {})}));
         if (weeklyDashboard) root.appendChild(svg('circle', {cx:left+383, cy:15, r:4, fill:colors.yellowFill, stroke:colors.yellow}));
-        root.appendChild(svg('text', {x:left+412, y:19, 'font-size':'11', fill:'#657386'})).textContent = weeklyDashboard ? `同期 · ${priorLabel}` : `${priorLabel}同期`;
+        root.appendChild(svg('text', {x:left+412, y:19, 'font-size':'11', fill:'#657386'})).textContent = `同期 · ${priorLabel}`;
       }
-      root.appendChild(svg('text', {x:left, y:18, 'font-size':'12', fill:'#657386', 'font-weight':'700'})).textContent = '业务收入（万元）';
-      el.innerHTML = '';
-      el.appendChild(root);
+      root.appendChild(svg('text', {x:left, y:18, 'font-size':'12', fill:'#657386', 'font-weight':'700'})).textContent = format.axisLabel;
+      el.replaceChildren(root);
       const guide = svg('line', {x1:left, x2:left, y1:top, y2:h-bottom, stroke:'#657386', 'stroke-width':1, 'stroke-dasharray':'4 4', visibility:'hidden', 'pointer-events':'none', 'data-trend-guide':'true'});
       root.appendChild(guide);
       const markers = [currentField, priorField].map((field, series) => {
@@ -1822,8 +1896,9 @@ HTML_TEMPLATE = r'''<!doctype html>
       });
       const readout = document.getElementById('trendReadout');
       let activeIndex = rows.length - 1;
-      const valueText = value => value === null || value === undefined || value === '' ? '暂无记录' : fmtYuan(value);
-      const showIndex = (index, visible = true) => {
+      const valueText = value => trendValuePresent(value) ? format.value(value) : '暂无记录';
+      const showIndex = (index, visible = true, spoken = false) => {
+        readout.setAttribute('aria-live', spoken ? 'polite' : 'off');
         activeIndex = Math.max(0, Math.min(rows.length - 1, index));
         const row = rows[activeIndex];
         const x = xScale(activeIndex);
@@ -1838,18 +1913,22 @@ HTML_TEMPLATE = r'''<!doctype html>
           const value = row[field];
           const present = trendValuePresent(value);
           markers[series].setAttribute('cx', x);
-          markers[series].setAttribute('cy', yScale(value));
+          markers[series].setAttribute('cy', yScale(present ? value : 0));
           markers[series].setAttribute('visibility', visible && present ? 'visible' : 'hidden');
         });
         readout.replaceChildren();
-        [[row.current_week_range || row.week_label, row[currentField], '本期'], [row.prior_week_range, row[priorField], '同期']].forEach(([range, value, label]) => {
+        [[row.current_week_range || row.week_label, row[currentField], '本期', 'current'],
+          [row.prior_week_range, row[priorField], '同期', 'prior']].forEach(([range, value, label, period]) => {
           const line = document.createElement('div');
           const dateLabel = range && range.slice(0,10) === range.slice(11) ? range.slice(0,10) : range;
-          line.textContent = `${label} ${dateLabel || '无对应日期'} · 业务收入：${valueText(value)}`;
+          const coverage = row.coverage?.[period];
+          const scope = coverage?.observed != null && coverage.observed < coverage.expected
+            ? `（${coverage.observed}/${coverage.expected} 个店日）` : '';
+          line.textContent = `${label} ${dateLabel || '无对应日期'} · ${format.label}：${valueText(value)}${scope}`;
           readout.appendChild(line);
         });
       };
-      const overlay = svg('rect', {x:left, y:top, width:w-left-right, height:h-top-bottom, fill:'transparent', tabindex:0, role:'img', 'aria-label':'收入趋势，左右方向键逐期查看，Home 和 End 跳到首尾', 'data-trend-overlay':'true', style:'cursor:crosshair;touch-action:pan-y'});
+      const overlay = svg('rect', {x:left, y:top, width:w-left-right, height:h-top-bottom, fill:'transparent', tabindex:0, role:'img', 'aria-label':`${format.label}趋势，左右方向键逐期查看，Home 和 End 跳到首尾`, 'aria-describedby':'trendReadout', 'data-trend-overlay':'true'});
       overlay.addEventListener('pointermove', event => {
         const bounds = root.getBoundingClientRect();
         const matrix = root.getScreenCTM?.();
@@ -1863,7 +1942,7 @@ HTML_TEMPLATE = r'''<!doctype html>
       overlay.addEventListener('keydown', event => {
         const next = {ArrowLeft:activeIndex-1, ArrowRight:activeIndex+1, Home:0, End:rows.length-1}[event.key];
         if (next === undefined) return;
-        event.preventDefault(); showIndex(next);
+        event.preventDefault(); showIndex(next, true, true);
       });
       root.appendChild(overlay);
       showIndex(rows.length - 1, false);
@@ -1872,13 +1951,13 @@ HTML_TEMPLATE = r'''<!doctype html>
       const start = rows[0].current_week_range || rows[0].week_label;
       const end = rows[rows.length - 1].current_week_range || rows[rows.length - 1].week_label;
       const label = start.includes('-') && start.length === 21 ? `${start.slice(0, 10)} 至 ${end.slice(11)}` : `${start} 至 ${end}`;
-      document.getElementById('trendRangeLabel').textContent = `当前显示：${label}（${rows.length} ${units[selectedTrendGrain]}） · ${currentTrendView().note}`;
+      document.getElementById('trendRangeLabel').textContent = `当前显示：${label}（${rows.length} ${units[selectedTrendGrain]}）`;
       document.querySelectorAll('#trendPresets button').forEach(button => {
         const size = Number(button.dataset.size) || allRows.length;
         button.disabled = !allRows.length;
         button.setAttribute('aria-pressed', String(trendEnd === allRows.length - 1 && rows.length === Math.min(size, allRows.length)));
       });
-      renderTrendNavigator(allRows, currentField, priorField);
+      renderTrendNavigator(allRows, fields, format);
     }
     function renderMixBars() {
       const rows = stores;

@@ -14,7 +14,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 from attach_business_advisory import attach, prepare, section_sources, number
-from weekly_dashboard import CONTENT, PAYLOAD, review_facts, supplemental_details
+from weekly_dashboard import CONTENT, PAYLOAD, content_tag, render_voice, review_facts, supplemental_details
 
 
 class BusinessAdvisoryTests(unittest.TestCase):
@@ -297,11 +297,12 @@ assert.doesNotMatch(output, /核实午餐|安排试点|判断0|行动2/);
                    "reviewedAtTo": current["end"] + " 23:59:59"}
         row = {"id": "internal-review-id", "enterpriseName": request["enterpriseName"],
                "storeName": names[0], "reviewedAt": current["end"] + "T23:59:59+08:00",
-               "source": "美团", "content": "午餐排队较久。这里还有未引用的正文。手机号：13800138000"}
+               "source": "美团评价", "reviewerName": "private-reviewer", "merchantReply": "private-reply",
+               "content": "午餐排队较久。这里还有未引用的正文。\n</script><img src=x onerror=alert(1)>。手机号：13800138000"}
         response = {"rows": [row], "page": {"nextCursor": None}}
         return page, request, response
 
-    def test_period_voice_is_verified_and_keeps_only_approved_excerpts(self):
+    def test_period_voice_keeps_approved_excerpts_and_one_escaped_full_review(self):
         for mode in ("weekly", "monthly"):
             with self.subTest(mode=mode):
                 facts, report, draft = self.draft(mode)
@@ -321,13 +322,26 @@ assert.doesNotMatch(output, /核实午餐|安排试点|判断0|行动2/);
                 attach(facts, mode, report, draft, reviews, verify=True)
                 dashboard = CONTENT.search(report.read_text()).group()
                 self.assertIn("午餐排队较久", dashboard)
-                self.assertNotIn("这里还有未引用的正文", dashboard)
-                self.assertNotIn("internal-review-id", dashboard)
-                self.assertNotIn("13800138000", dashboard)
-                public = json.loads(dashboard.split(">", 1)[1].rsplit("</script>", 1)[0])["customer_voice"]
+                self.assertEqual(dashboard.count("这里还有未引用的正文"), 1)
+                for disallowed in ("internal-review-id", "private-reviewer", "private-reply",
+                                   "13800138000", "</script><img"):
+                    self.assertNotIn(disallowed, dashboard)
+                public = json.loads(CONTENT.search(report.read_text()).group(1))["customer_voice"]
                 queue = next(item for item in public["words"] if item["label"] == "排队")
                 self.assertEqual(queue["count"], 1)
-                self.assertEqual(queue["evidence"][0]["excerpt"], "午餐排队")
+                [review_key] = queue["review_ids"]
+                self.assertEqual(list(public["reviews"]), [review_key])
+                self.assertEqual(public["reviews"][review_key]["source"], "美团评价")
+                self.assertIn("。\n</script><img", public["reviews"][review_key]["text"])
+                self.assertEqual(public["stores"][0]["themes"][0]["evidence"][0]["excerpt"], "午餐排队较久。")
+                legacy = copy.deepcopy(reviews)
+                del legacy["groups"][0]["original_text"]
+                legacy_voice = copy.deepcopy(voice)
+                legacy_voice["facts_digest"] = prepare(facts, mode, legacy)["customer_voice"]["facts_digest"]
+                excerpt_only = render_voice(legacy_voice, legacy, draft["context"])
+                self.assertEqual(excerpt_only["words"], [])
+                self.assertEqual(excerpt_only["reviews"], {})
+                self.assertEqual(excerpt_only["stores"][0]["themes"][0]["evidence"][0]["excerpt"], "午餐排队较久。")
                 with self.assertRaisesRegex(ValueError, "readable review text"):
                     attach(facts, mode, report, draft, verify=True)
                 draft["customer_voice"]["stores"][0]["themes"][0]["evidence"][0]["excerpt"] = "晚上服务很差。"
@@ -337,6 +351,37 @@ assert.doesNotMatch(output, /核实午餐|安排试点|判断0|行动2/);
                 page.write_text(json.dumps({"request": request, "response": response}, ensure_ascii=False))
                 with self.assertRaisesRegex(ValueError, "incomplete"):
                     review_facts(report, [page])
+
+    def test_review_collection_uses_the_embedded_enterprise_even_for_identical_stores(self):
+        _, report, draft = self.draft()
+        page, request, response = self.review_sample(report, draft)
+        html = report.read_text()
+        match = CONTENT.search(html)
+        body = json.loads(match.group(1))
+        body["reviewEnterprise"] = "明确选定的示例企业"
+        report.write_text(html[:match.start()] + content_tag(body) + html[match.end():])
+        page.write_text(json.dumps({"request": request, "response": response}, ensure_ascii=False))
+        with self.assertRaisesRegex(ValueError, "enterprise"):
+            review_facts(report, [page])
+        request["enterpriseName"] = response["rows"][0]["enterpriseName"] = body["reviewEnterprise"]
+        page.write_text(json.dumps({"request": request, "response": response}, ensure_ascii=False))
+        self.assertEqual(review_facts(report, [page])["enterprise_name"], body["reviewEnterprise"])
+
+    @unittest.skipUnless(shutil.which("node"), "Node.js is required for the dashboard renderer check")
+    def test_review_highlighter_marks_actual_literals_and_escapes_all_other_text(self):
+        dashboard = (ROOT / "assets/weekly/dashboard.js").read_text(encoding="utf-8")
+        escape_markup = dashboard[dashboard.index("  const esc ="):dashboard.index("  const num =")]
+        highlight = dashboard[dashboard.index("  function highlightReview("):dashboard.index("  function voiceWord(")]
+        assertions = """
+const assert = require("node:assert/strict");
+assert.equal(highlightReview("<入味>，不够味。\\n👩‍🍳<img>", "入味", /入味|够味/gu),
+  '&lt;<mark data-review-match="direct">入味</mark>&gt;，不<mark data-review-match="alias">够味</mark>。\\n👩‍🍳&lt;img&gt;');
+assert.equal(highlightReview("服务态度好", "服务", /服务/gu),
+  '<mark data-review-match="direct">服务</mark>态度好');
+"""
+        completed = subprocess.run(["node", "-"], input=escape_markup + highlight + assertions,
+                                   capture_output=True, text=True)
+        self.assertEqual(completed.returncode, 0, completed.stderr)
 
     def test_monthly_voice_rejects_wrong_window_at_collection_prepare_and_attach(self):
         facts, report, draft = self.draft("monthly")
