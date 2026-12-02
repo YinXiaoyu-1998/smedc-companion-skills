@@ -780,6 +780,33 @@ body {
   font-size: 15px;
   overflow-wrap: anywhere;
 }
+.px-review-meta,
+.px-review-pagination {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+  color: var(--px-muted);
+  font-size: 13px;
+}
+.px-review-match {
+  color: var(--px-green);
+  font-weight: 650;
+}
+.px-review-result mark {
+  border-radius: 2px;
+  background: #e7eee5;
+  color: var(--px-ink);
+}
+.px-review-result mark[data-review-match='direct'] {
+  background: #f2e3b5;
+}
+.px-review-pagination {
+  justify-content: space-between;
+}
+#px-app .px-review-pagination .px-inline-control {
+  margin-top: 0;
+}
 .px-priority p {
   font-size: 13px;
   line-height: 1.7;

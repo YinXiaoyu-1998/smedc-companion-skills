@@ -14,11 +14,11 @@ from zoneinfo import ZoneInfo
 
 from assemble_query_bundle import is_error_envelope, unwrap_success_envelope
 from meeting_report_weekly import read_optional_csv, serialized_payload_for_html
-from review_words import clean_review, review_word_groups
+from review_words import clean_review, legacy_review_text, review_identity, review_source, review_word_groups
 
 ASSETS = Path(__file__).resolve().parents[1] / "assets" / "weekly"
 PANEL_SOURCE = '<div id="weekly-panel-source" hidden>'
-CONTENT = re.compile(r'<script id="weekly-dashboard-content" type="application/json">.*?</script>', re.DOTALL)
+CONTENT = re.compile(r'<script id="weekly-dashboard-content" type="application/json">(.*?)</script>', re.DOTALL)
 PAYLOAD = re.compile(r'<script type="application/json" id="report-data">(.*?)</script>', re.DOTALL)
 PERIODS = ("current", "previous", "yoy")
 
@@ -142,6 +142,15 @@ def saved_cockpit_kpis(facts_dir: Path, outputs, report_type: str):
     return json.loads(path.read_text(encoding="utf-8")) if path.name in outputs else None
 
 
+def report_review_enterprise(facts_dir: Path, report_type: str) -> str | None:
+    summary = json.loads((facts_dir / f"{report_type}_meeting_summary.json").read_text(encoding="utf-8"))
+    coverage = summary["meta"].get("coverage", {})
+    names = {source["enterpriseName"] for dataset in ("business", "dishes", "in_store_orders")
+             for source in coverage.get(dataset, {}).get("sources", [])
+             if isinstance(source.get("enterpriseName"), str) and source["enterpriseName"]}
+    return next(iter(names)) if len(names) == 1 else "" if names else None
+
+
 def render_dashboard(
     html: str, facts_dir: Path, payload: dict, outputs: set[str], extra: dict | None = None, *,
     report_type: str = "weekly",
@@ -153,7 +162,8 @@ def render_dashboard(
     kpis = saved_cockpit_kpis(facts_dir, outputs, report_type)
     mark = b64encode((ASSETS / "smedc-seahorse.png").read_bytes()).decode("ascii")
     content = {"headline": "", "advisory": None, "customer_voice": None, "details": details,
-               "cockpitKpis": kpis, "brandImage": f"data:image/png;base64,{mark}"}
+               "cockpitKpis": kpis, "brandImage": f"data:image/png;base64,{mark}",
+               "reviewEnterprise": report_review_enterprise(facts_dir, report_type)}
     style = (ASSETS / "dashboard.css").read_text(encoding="utf-8")
     script = (ASSETS / "dashboard.js").read_text(encoding="utf-8")
     structure = json.loads((ASSETS / "structure.json").read_text(encoding="utf-8"))
@@ -167,26 +177,29 @@ def digest(value: dict) -> str:
     return hashlib.sha256(json.dumps(value, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
 
 
-def review_facts(report: Path, pages: list[Path]) -> dict:
+def review_facts(report: Path, pages: list[Path], *, enterprise_name: str | None = None) -> dict:
     """Compile authorized, cursor-linked responses in the exact report store and date scope."""
     html = report.read_text(encoding="utf-8")
     match = PAYLOAD.search(html)
-    if not match or not pages or not CONTENT.search(html):
+    dashboard = CONTENT.search(html)
+    if not match or not pages or not dashboard:
         raise ValueError("expected a factual meeting dashboard and at least one complete review page")
     payload = json.loads(match.group(1))
+    report_enterprise = json.loads(dashboard.group(1)).get("reviewEnterprise")
+    if report_enterprise == "" or (enterprise_name and report_enterprise and enterprise_name != report_enterprise):
+        raise ValueError("review enterprise does not match the selected report scope")
+    expected_enterprise = report_enterprise or enterprise_name or payload["meta"]["organization_name"]
     window = payload["meta"]["target_windows"]["current"]
     store_names = {row["门店名称"] for row in payload["comparison"] if row.get("current_rows")}
     entries, seen, covered_stores = {}, set(), set()
-    cursor, enterprise = None, None
+    cursor = None
     scope = payload["meta"]["organization_name"], window, sorted(store_names)
     for index, path in enumerate(pages):
         saved = json.loads(path.read_text(encoding="utf-8"))
         request, response = saved["request"], saved["response"]
         if cursor is None:
-            incoming = request.get("enterpriseName")
-            if not isinstance(incoming, str) or not incoming.strip() or (enterprise and enterprise != incoming):
-                raise ValueError("all review batches must identify the same authorized enterprise")
-            enterprise = incoming
+            if request.get("enterpriseName") != expected_enterprise:
+                raise ValueError("all review batches must identify the report's selected enterprise")
             requested_names = request.get("storeNames", [])
             batch_stores = set(requested_names)
             if (not batch_stores or len(requested_names) != len(batch_stores)
@@ -216,17 +229,22 @@ def review_facts(report: Path, pages: list[Path]) -> dict:
             if not row.get("id") or row["id"] in seen:
                 raise ValueError("missing or duplicate review identity")
             seen.add(row["id"])
-            body = clean_review(row.get("content") or "")
-            merged = re.sub(r"\s+", "", re.sub(r"\[[^\]]+\]", "", body))
+            original = row.get("content") or ""
+            if not isinstance(original, str):
+                raise ValueError("review content must be text")
+            body = legacy_review_text(original)
+            merged = review_identity(body)
             if re.search(r"[\w\u3400-\u9fff]", merged):
-                entries.setdefault((store, merged), {"store_name": store, "source": row["source"], "date": date, "text": body})
+                entries.setdefault((store, merged), {"store_name": store, "source": review_source(row["source"]),
+                                                      "date": date, "text": clean_review(body),
+                                                      "original_text": clean_review(original)})
         cursor = page["page"]["nextCursor"]
         if cursor in cursors or (cursor is not None and index == len(pages) - 1):
             raise ValueError("review pagination is incomplete or repeated")
         cursors.add(cursor)
     if covered_stores != store_names:
         raise ValueError("review batches must cover all selected current-period stores")
-    return {"context": list(scope), "review_count": len(seen), "groups": [
+    return {"context": list(scope), "enterprise_name": expected_enterprise, "review_count": len(seen), "groups": [
         {"id": f"R{index}", **entry} for index, entry in enumerate(entries.values(), 1)
     ]}
 
@@ -263,7 +281,8 @@ def render_voice(voice: dict | None, facts: dict | None, context: dict) -> dict 
     if voice is None:
         stores = [dict(store, words=words["stores"][store["store_name"]], review_count=words["store_counts"][store["store_name"]])
                   for store in expected["stores"]]
-        return {"overview": "", "stores": stores, "words": words["all"], "review_count": words["review_count"]}
+        return {"overview": "", "stores": stores, "words": words["all"], "review_count": words["review_count"],
+                "reviews": words["reviews"]}
     if not isinstance(voice, dict) or voice.get("facts_digest") != expected["facts_digest"]:
         raise ValueError("customer voice does not match the saved store and current period facts")
     by_id = {row["id"]: row for row in facts["groups"]}
@@ -271,7 +290,8 @@ def render_voice(voice: dict | None, facts: dict | None, context: dict) -> dict 
     if sorted(item["store_name"] for item in stores) != [item["store_name"] for item in expected["stores"]]:
         raise ValueError("customer voice needs one review for every store with text")
     public = {"overview": clean_review(text_field(voice["overview"], "customer voice overview", 280)),
-              "words": words["all"], "review_count": words["review_count"], "stores": []}
+              "words": words["all"], "review_count": words["review_count"],
+              "reviews": words["reviews"], "stores": []}
     for entry in stores:
         name = entry["store_name"]
         result = {"store_name": name, "headline": clean_review(text_field(entry["headline"], "store voice judgment", 180)),
@@ -292,7 +312,8 @@ def render_voice(voice: dict | None, facts: dict | None, context: dict) -> dict 
                 if key in ids or row is None or row["store_name"] != name or excerpt not in row["text"]:
                     raise ValueError("review excerpt must be verbatim, distinct and from the same store")
                 ids.add(key)
-                evidence.append({"source": row["source"], "date": row["date"], "excerpt": clean_review(excerpt)})
+                evidence.append({"source": review_source(row["source"]), "date": row["date"],
+                                 "excerpt": clean_review(excerpt)})
             result["themes"].append({**safe_theme, "id": f"t{index}", "tone": theme["tone"], "evidence": evidence})
         public["stores"].append(result)
     return public
@@ -302,13 +323,20 @@ def bind_dashboard(html: str, advisory: dict, review_data: dict | None, has_curr
     match = CONTENT.search(html)
     if not match:
         return html
-    body = json.loads(match.group().split(">", 1)[1].rsplit("</script>", 1)[0])
+    body = json.loads(match.group(1))
     if dining is not None and body.get("details", {}).get("dining") != dining:
         period = "monthly" if "monthly" in dining else "weekly"
         raise ValueError(f"report dining metrics do not match saved {period} facts; rerender the report")
     if body.get("cockpitKpis") != cockpit_kpis:
         raise ValueError("report cockpit KPIs do not match saved facts; rerender the report")
     body["headline"] = text_field(advisory.get("dashboard_headline"), "dashboard headline", 120) if has_current else ""
+    expected_enterprise = body.get("reviewEnterprise")
+    if review_data is not None and any("original_text" in row for row in review_data.get("groups", [])):
+        supplied_enterprise = review_data.get("enterprise_name")
+        if (not isinstance(supplied_enterprise, str) or not supplied_enterprise.strip()
+                or expected_enterprise == ""
+                or (expected_enterprise and expected_enterprise != supplied_enterprise)):
+            raise ValueError("saved review enterprise does not match the selected report scope")
     body["customer_voice"] = render_voice(advisory.get("customer_voice"), review_data, advisory["context"])
     # The dashboard only consumes these business fields. Keep filenames, row references and hashes out of its embedded data.
     def public_feedback(value):
@@ -329,9 +357,10 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--report", required=True, type=Path)
     parser.add_argument("--output", required=True, type=Path)
+    parser.add_argument("--enterprise-name", help="Selected query-plan enterprise for reports lacking embedded scope.")
     parser.add_argument("pages", nargs="+", type=Path)
     args = parser.parse_args()
-    facts = review_facts(args.report, args.pages)
+    facts = review_facts(args.report, args.pages, enterprise_name=args.enterprise_name)
     args.output.write_text(json.dumps(facts, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     print(json.dumps({"review_count":facts["review_count"],"text_groups":len(facts["groups"])}))
 

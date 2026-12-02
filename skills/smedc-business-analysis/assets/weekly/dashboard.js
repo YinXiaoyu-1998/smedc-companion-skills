@@ -1389,10 +1389,10 @@
       return `<svg class="px-cloud-${size}" viewBox="0 0 ${width} ${height}" role="group" aria-label="评价词云">${terms}</svg>`;
     }
     if (words.length < 10 || reviewCount < 3) {
-      return `<div class="px-wordcloud px-wordcloud-sparse">${list(words)}</div><p class="px-small-note">纳入 ${reviewCount} 条去重评价。点击词条查看对应片段。</p>`;
+      return `<div class="px-wordcloud px-wordcloud-sparse">${list(words)}</div><p class="px-small-note">纳入 ${reviewCount} 条去重评价。点击词条查看完整评价。</p>`;
     }
     return `<div class="px-wordcloud">${graphic(650, 310, 'desktop')}${graphic(350, 240, 'mobile')}</div>
-      <p class="px-small-note">纳入 ${reviewCount} 条去重评价，字号随提及频次与可用空间变化。点击词条查看证据。</p>
+      <p class="px-small-note">纳入 ${reviewCount} 条去重评价，字号随提及频次与可用空间变化。点击词条查看完整评价。</p>
       ${detail('查看全部主题词与提及次数', list(words))}`;
   }
 
@@ -1447,16 +1447,66 @@
         )}</div>${priority ? summary(priority.action, `${nextLabel}先做一件事`) : ''}<p class="px-small-note">这里给出经营解读；需要核对时，进入相应主题查看证据。相同正文已合并，不将纯评分解释成具体菜品意见。</p>`,
     );
   }
+  function highlightReview(text, word, pattern) {
+    let markup = '', offset = 0;
+    for (const match of text.matchAll(pattern)) {
+      const literal = match[0];
+      const kind = literal === word ? 'direct' : 'alias';
+      markup += esc(text.slice(offset, match.index))
+        + `<mark data-review-match="${kind}">${esc(literal)}</mark>`;
+      offset = match.index + literal.length;
+    }
+    return markup + esc(text.slice(offset));
+  }
+
   function voiceWord(scope, id) {
     const index = Number(scope);
     const all = scope === 'all';
     const words = all ? V?.words : voiceStore(index)?.words;
-    const word = words?.find((item) => item.id === id);
+    const word = words?.find((item) => item.id === id || item.legacy_id === id);
     if (!word) throw Error('Unknown review word');
     const back = ['顾客声音', route('reviews', scope)];
     const path = all ? crumbs([back, [word.label]]) : storeCrumbs(index, back, [word.label]);
-    shell(`${path}${heading(word.label, `${word.count} 条去重评价提到该词 · 展示最近 ${word.evidence.length} 条的片段`)}
-      ${word.evidence.map((item) => `<article class="px-quote-card"><div class="px-muted">${esc(item.store_name)} · ${esc(item.source)} · ${esc(item.date)}</div><blockquote class="px-review-quote">${esc(item.excerpt)}</blockquote></article>`).join('')}`);
+    const store = all ? null : rows[index]['门店名称'];
+    const reviews = [...new Set(word.review_ids || [])].map((key) => V.reviews?.[key])
+      .filter((review) => review && (all || review.store_name === store));
+    if (!reviews.length) {
+      shell(`${path}${heading(word.label, '此报告暂无可展示的完整评价。')}`);
+      return;
+    }
+    const terms = [word.label, ...(word.aliases || [])].sort((a, b) => b.length - a.length);
+    const pattern = new RegExp(terms.map((term) => term.replace(/[.*+?^$(){}|[\]\\]/g, '\\$&')).join('|'), 'gu');
+    const aliases = word.aliases?.length ? `<p class="px-review-aliases">近义词 ${esc(word.aliases.join('、'))}</p>` : '';
+    shell(`${path}${heading(word.label)}
+      <section data-review-word aria-label="匹配的完整评价">
+        <p data-review-count>${reviews.length} 条去重评价命中该词或近义词</p>${aliases}
+        <div data-review-results></div>
+        <div class="px-review-pagination">
+          <p role="status" data-review-progress></p>
+          <button type="button" class="px-inline-control" data-review-more>加载更多评价</button>
+        </div>
+      </section>`);
+    const results = app.querySelector('[data-review-results]');
+    const progress = app.querySelector('[data-review-progress]');
+    const more = app.querySelector('[data-review-more]');
+    let shown = 0;
+    function showNext() {
+      const previous = shown;
+      const batch = reviews.slice(shown, shown + 12);
+      results.insertAdjacentHTML('beforeend', batch.map((review) => {
+        const match = review.text.includes(word.label) ? '直接提及' : '近义表达';
+        return `<article class="px-quote-card px-review-result" tabindex="-1">
+          <div class="px-review-meta"><span>${esc(review.store_name)} · ${esc(review.source)} · ${esc(review.date)}</span><b class="px-review-match">${match}</b></div>
+          <blockquote class="px-review-quote">${highlightReview(review.text, word.label, pattern)}</blockquote>
+        </article>`;
+      }).join(''));
+      shown += batch.length;
+      progress.textContent = `已显示 ${shown} / ${reviews.length} 条`;
+      more.hidden = shown === reviews.length;
+      if (previous && more.hidden) results.children[previous]?.focus({ preventScroll: true });
+    }
+    more.addEventListener('click', showNext);
+    showNext();
   }
   function voiceTopic(i, id, evidence = false) {
     const s = voiceStore(i),
