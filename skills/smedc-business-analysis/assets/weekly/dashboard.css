@@ -322,6 +322,9 @@ body {
   border-top: 1px solid #edf0e9;
   padding-top: 8px;
 }
+#px-stores .px-store-foot {
+  justify-content: flex-end;
+}
 .px-modules {
   display: grid;
   grid-template-columns: repeat(3, 1fr);

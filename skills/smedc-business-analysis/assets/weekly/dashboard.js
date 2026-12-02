@@ -478,7 +478,7 @@
         )
         .map(({ r, i }) => {
           const revenue = storeRevenue(r);
-          return `<a class="px-store" href="${route('store', i)}"><div class="px-store-top"><h3>${esc(r['门店名称'])}</h3><span class="px-chip">${esc(r.store_size_bucket)}</span></div><div class="px-store-revenue"><strong>${measured(revenue.value) ? wan(revenue.value) : '—'}</strong>${storeComparisons(revenue)}</div><p>${esc(ptext(mealNode(r['门店名称']), 1).split('。')[0])}。</p><div class="px-store-foot"><span>餐段 · 菜品 · 订单 · 评价</span><span>进入门店 →</span></div></a>`;
+          return `<a class="px-store" href="${route('store', i)}"><div class="px-store-top"><h3>${esc(r['门店名称'])}</h3><span class="px-chip">${esc(r.store_size_bucket)}</span></div><div class="px-store-revenue"><strong>${measured(revenue.value) ? wan(revenue.value) : '—'}</strong>${storeComparisons(revenue)}</div><p>${esc(ptext(mealNode(r['门店名称']), 1).split('。')[0])}。</p><div class="px-store-foot">进入门店 →</div></a>`;
         })
         .join('') || '<p class="px-empty">未找到匹配门店</p>'
     );
@@ -487,7 +487,7 @@
     return rows.map((row, i) => `<a href="${route('store', i)}"><b>${esc(short(row['门店名称']))}</b>${storeComparisons(storeRevenue(row))}<span aria-hidden="true">↗</span></a>`).join('');
   }
   function storeGrid() {
-    return `<section class="px-section"><div class="px-section-head"><div><h2>从一家门店开始</h2><p>${rows.length} 家门店 · 先看概况，再选要深入的经营问题</p></div><div class="px-tools"><input aria-label="搜索门店" placeholder="搜索门店" value="${esc(storeQuery)}">${['全部', ...new Set(rows.map((row) => row.store_size_bucket))].map((g) => `<button data-group="${g}" aria-pressed="${storeGroup === g}">${g}</button>`).join('')}</div></div><div class="px-stores" id="px-stores">${cards()}</div></section>`;
+    return `<section class="px-section"><div class="px-section-head"><h2>从一家门店开始</h2><div class="px-tools"><input aria-label="搜索门店" placeholder="搜索门店" value="${esc(storeQuery)}">${['全部', ...new Set(rows.map((row) => row.store_size_bucket))].map((g) => `<button data-group="${g}" aria-pressed="${storeGroup === g}">${g}</button>`).join('')}</div></div><div class="px-stores" id="px-stores">${cards()}</div></section>`;
   }
   function bindSearch() {
     const input = app.querySelector('input[aria-label="搜索门店"]');
