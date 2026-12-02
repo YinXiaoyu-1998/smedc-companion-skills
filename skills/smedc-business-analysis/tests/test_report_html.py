@@ -439,6 +439,32 @@ elements.trendGrainSelect.value='day';elements.trendGrainSelect.onchange();
 assert.equal(elements.trendStartSelect.children.length,3);
 assert.equal(elements.trendPresets.children[0].textContent,'最近 7 天');
 assert.equal(elements.trendNavigator.listeners.pointerdown.length,1);
+if (weeklyDashboard) {
+  const values = rows.map((row, i) => ({...row, current_value:[.4, null, -.2][i], prior_value:[.1, null, .3][i]}));
+  const adapter = {entities:[{key:'__all__',label:'全体门店',rows:values}]};
+  const format = {label:'外卖占比',axisLabel:'外卖占比（%）',axis:v=>v*100+'%',value:v=>v*100+'%'};
+  configureReportTrend({view:()=>adapter, fields:['current_value','prior_value'], format,
+    note:()=> '可比店日不足', state:{ranges:new Map()}});
+  const chart = elements.trend.children[0];
+  const bars = chart.children.filter(n=>n.attrs['data-trend-current-bar']);
+  assert.deepEqual(bars.map(n=>n.attrs.fill), [colors.maximum, colors.minimum]);
+  assert.ok(Number(bars[1].attrs.y) > Number(bars[0].attrs.y));
+  const lines = chart.children.filter(n=>n.tag === 'polyline');
+  assert.equal(lines.length, 2);
+  assert.ok(lines.every(n=>n.attrs.stroke === colors.yellow && !n.attrs['stroke-dasharray']));
+  assert.match(elements.trendReadout.children[0].textContent,/^本期.*-20%/);
+  assert.match(elements.trendReadout.children[1].textContent,/^同期.*30%/);
+  assert.equal(elements.trendMethod.hidden, false);
+  assert.equal(elements.trendMethod.open, false);
+  assert.equal(elements.trendMethodNote.textContent, '可比店日不足');
+  const preview = renderTrendPreview(values);
+  assert.deepEqual(preview.children.filter(n=>n.tag==='circle').map(n=>n.attrs.fill), [colors.minimum, colors.maximum]);
+  const equal = renderTrendPreview(values.map(row => ({...row,current_value:0,prior_value:1})));
+  assert.ok(equal.children.filter(n=>n.tag==='rect'||n.tag==='circle').every(n=>n.attrs.fill === colors.yellowFill));
+  configureReportTrend({});
+  assert.match(elements.trendReadout.children[0].textContent,/订单营业收入：102元/);
+  assert.doesNotMatch(elements.trendReadout.children[0].textContent,/%/);
+}
 """
                 result = subprocess.run(["node", "-e", script], text=True, capture_output=True)
                 self.assertEqual(result.returncode, 0, result.stderr)

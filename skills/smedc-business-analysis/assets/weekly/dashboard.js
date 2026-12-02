@@ -126,11 +126,10 @@
     }).join('')}</div>`;
   }
 
-  const grains = { day: '日', week: '周', month: '月' };
-  const windows = { day: [7, 30, 90], week: [2, 5, 16], month: [2, 6] };
   const defaultGrain = periodKey === 'monthly' ? 'month' : 'week';
-  const historyRanges = new Map();
-  let activeGrain = defaultGrain;
+  const kpiTrendState = { ranges: new Map() };
+  const homeTrendState = { ranges: new Map() };
+  const legacyTrendState = { ranges: new Map() };
 
   function kpiComparisonNote(card) {
     if (!card) return '';
@@ -151,261 +150,86 @@
     return notes.length ? notes.join('。') + '。' : '';
   }
 
-  function kpiGraphic(metric, id, slots, width, compact = false) {
-    const height = compact ? 78 : 286;
-    const inset = compact ? { top: 8, right: 0, bottom: 22, left: 0 } : { top: 15, right: 17, bottom: 34, left: 61 };
-    const plotWidth = width - inset.left - inset.right;
-    const plotHeight = height - inset.top - inset.bottom;
-    const values = slots.flatMap((slot) => [slot.current?.[id], slot.prior?.[id]]).filter(measured).map(Number);
-    const min = Math.min(0, ...values), max = Math.max(0, ...values) || (min === 0 ? 1 : 0);
-    const span = max - min;
-    const stride = plotWidth / slots.length;
-    const x = (index) => inset.left + stride * (index + 0.5);
-    const y = (value) => inset.top + (max - Number(value)) / span * plotHeight;
-    const bottom = height - inset.bottom;
-    const barWidth = Math.max(0.35, Math.min(stride * 0.66, 45));
-    const currentValues = slots.map((slot) => slot.current?.[id]).filter(measured).map(Number);
-    const [lowest, highest] = [Math.min(...currentValues), Math.max(...currentValues)];
-    const extremes = compact || lowest >= highest ? [] : [['high', highest], ['low', lowest]];
-    let prior = '', priorMarks = '', currentBars = '';
-    slots.forEach((slot, index) => {
-      const current = slot.current?.[id], previous = slot.prior?.[id];
-      if (measured(current)) {
-        const barY = Math.min(y(current), y(0));
-        currentBars += `<rect class="px-history-bar" x="${x(index) - barWidth / 2}" y="${barY}" width="${barWidth}" height="${Math.max(1, Math.abs(y(current) - y(0)))}"/>`;
-      }
-      if (measured(previous)) {
-        prior += `${measured(slots[index - 1]?.prior?.[id]) ? 'L' : 'M'}${x(index)},${y(previous)} `;
-        if (stride >= 5 || !measured(slots[index - 1]?.prior?.[id]) || !measured(slots[index + 1]?.prior?.[id])) {
-          priorMarks += `<circle class="px-history-dot" cx="${x(index)}" cy="${y(previous)}" r="${stride >= 12 ? 2.8 : 1.65}"/>`;
-        }
-      }
-    });
-    const grid = compact ? [] : Array.from({ length: 5 }, (_, i) => min + (max - min) * i / 4)
-      .filter((_, i) => max !== min || !i);
-    const division = Math.max(1, Math.ceil(slots.length / (compact ? 3 : width >= 600 ? 8 : 4)));
-    const ticks = slots.map((slot, index) => {
-      if (index % division !== 0 && index !== slots.length - 1) return '';
-      if (index !== slots.length - 1 && slots.length - index < Math.ceil(division / 2)) return '';
-      const label = String(slot.currentRange || slot.label || '').slice(0, 10).replace(/^\d{4}-/, '');
-      const tickX = Math.max(21, Math.min(width - 23, x(index)));
-      return svgText(tickX, bottom + 19, label, 'text-anchor="middle" class="px-history-tick"');
-    }).join('');
-    const gridlines = grid.map((value) => {
-      const row = y(value);
-      const shortLabel = metric.unit === '元' && metric.decimals === 0 && Math.abs(value) >= 10000
-        ? num(value / 10000, 1) + '万' : kpiValue(metric, value, false);
-      return `<path class="px-history-grid" d="M${inset.left},${row}H${width - inset.right}"/>${svgText(inset.left - 7, row + 4, shortLabel, 'text-anchor="end" class="px-history-tick"')}`;
-    }).join('');
-    const extremeMarks = extremes.map(([kind, value]) => {
-      const position = slots.findIndex((slot) => measured(slot.current?.[id]) && Number(slot.current[id]) === value);
-      const cx = x(position), cy = y(value) - 6, direction = kind === 'high' ? -1 : 1;
-      return `<path class="px-history-extreme" data-kpi-extreme="${kind}" d="M${cx - 4},${cy - direction * 3}h8l-4,${direction * 7}Z"/>`;
-    }).join('');
-    const marker = compact ? '' : `<path class="px-history-marker" data-history-marker hidden d="M0,${inset.top}V${bottom}"/>`;
-    const html = svgRoot(width, height, metric.label + '趋势', gridlines + currentBars
-      + `<path class="px-history-prior" d="${prior}"/>` + priorMarks + marker + extremeMarks + ticks);
-    return { html, x, left: inset.left, width, stride, extremes };
+  function legacyTrendView(grain) {
+    return D.trend_by_grain?.[grain] || (grain === defaultGrain
+      ? { entities: D.trend_entities || [{key: '__all__', label: '全体门店', rows: D.trend}], note: D.trend_note } : {});
   }
-  function kpiPage(id, name) {
+
+  function kpiTrendRows(id, name, grain) {
+    const slots = kpiEntities[name]?.history?.[grain] || [];
+    const result = slots.map((slot) => ({
+      week_label: slot.label,
+      current_week_range: slot.currentRange,
+      prior_week_range: slot.priorRange,
+      current_value: slot.current?.[id],
+      prior_value: slot.prior?.[id],
+      coverage: { current: slot.coverage?.current?.[id], prior: slot.coverage?.prior?.[id] },
+    }));
+    if (id !== 'net_revenue' || result.some((row) => [row.current_value, row.prior_value].some(measured))) return result;
+    const source = legacyTrendView(grain).entities;
+    const legacy = source?.find((entity) => entity.key === name)?.rows;
+    return legacy?.length ? legacy.map((row) => ({
+      ...row,
+      current_value: Object.hasOwn(row, 'current_net_revenue') ? row.current_net_revenue : row.net_revenue,
+      prior_value: row.prior_net_revenue,
+    })) : result;
+  }
+
+  function mountTrend({id = 'net_revenue', store, state, target = 'px-mount', changeStore}) {
+    mount(trendNode, target);
     const metric = kpiCatalog[id];
+    const revenue = id === 'net_revenue';
+    const currentOptions = [{key: '__all__', label: '全体门店'},
+      ...rows.map((row) => ({key: row['门店名称'], label: row['门店名称']}))];
+    const hasKpiHistory = Object.keys(kpiEntities).length > 0;
+    const views = new Map();
+    configureReportTrend({
+      store,
+      title: revenue ? '收入' : metric.label,
+      state,
+      grains: ['day', 'week', 'month'].filter((grain) => hasKpiHistory || grain === defaultGrain
+        || (revenue && legacyTrendView(grain).entities?.length)),
+      fields: ['current_value', 'prior_value'],
+      changeStore,
+      note: (name) => kpiComparisonNote(kpiEntities[name]?.metrics?.[id]),
+      format: revenue ? revenueTrendFormat : {
+        label: metric.label,
+        axisLabel: `${metric.label}（${metric.unit}）`,
+        axis: (value) => kpiValue(metric, value, false),
+        value: (value) => kpiValue(metric, value),
+      },
+      view: (grain) => {
+        if (!views.has(grain)) {
+          const legacy = revenue ? legacyTrendView(grain) : {};
+          const options = !hasKpiHistory && legacy.entities?.length ? legacy.entities : currentOptions;
+          views.set(grain, { note: legacy.note,
+            entities: options.map(({key, label}) => ({key, label, rows: kpiTrendRows(id, key, grain)})) });
+        }
+        return views.get(grain);
+      },
+    });
+  }
+
+  function kpiPage(id, name) {
     if (!Object.hasOwn(kpiCatalog, id) || (name !== '__all__' && !rows.some((row) => row['门店名称'] === name))) {
       throw Error('Unknown KPI or store');
     }
+    const metric = kpiCatalog[id];
     const detailStore = rows.findIndex((row) => row['门店名称'] === name);
     const path = detailStore < 0 ? crumbs([[metric.label]]) : storeCrumbs(detailStore, [metric.label]);
-    const options = [['__all__', '全体门店'], ...rows.map((row) => [row['门店名称'], row['门店名称']])];
     const dining = id === 'dine_in_headcount' || id === 'estimated_table_turnover'
       ? diningMetrics(name === '__all__' ? null : name) : null;
-    const comparisonNote = kpiComparisonNote(kpiEntities[name]?.metrics?.[id]);
     shell(`${path}${heading(metric.label, name === '__all__' ? '全体门店' : name)}
-      <section class="px-history" aria-label="${metric.label}历史对比">
-        <div class="px-history-filters">
-          <label>指标 <select id="px-kpi-metric">${Object.entries(kpiCatalog).map(([key, item]) => `<option value="${key}" ${key === id ? 'selected' : ''}>${item.label}</option>`).join('')}</select></label>
-          <label>范围 <select id="px-kpi-store">${options.map(([key, label]) => `<option value="${esc(key)}" ${key === name ? 'selected' : ''}>${esc(label)}</option>`).join('')}</select></label>
-          <div class="px-tools" role="group" aria-label="时间粒度">${Object.entries(grains).map(([key, label]) => `<button type="button" data-kpi-grain="${key}">${label}</button>`).join('')}</div>
-        </div>
-        <div class="px-history-legend"><span><i></i>本期历史</span><span><i></i>去年同期</span><span>单位 ${metric.unit}</span><span id="px-kpi-extrema" hidden>▲ 最高　▼ 最低</span></div>
-        <div id="px-kpi-plot" tabindex="0" role="group" aria-label="趋势图。用左右方向键查阅各期，Home 和 End 跳到起止日期" aria-describedby="px-kpi-readout"></div>
-        <p id="px-kpi-readout" class="px-history-readout"></p>
-        ${comparisonNote ? `<p class="px-history-scope">${esc(comparisonNote)}</p>` : ''}
-        <div id="px-kpi-overview" class="px-history-overview" aria-hidden="true" hidden>
-          <div class="px-history-overview-plot"></div>
-          <div class="px-history-overview-window" data-range-drag="pan"></div>
-          <div class="px-history-overview-handle" data-range-drag="start"></div>
-          <div class="px-history-overview-handle" data-range-drag="end"></div>
-        </div>
-        <div class="px-history-filters px-history-window">
-          <div id="px-kpi-shortcuts" class="px-tools" role="group" aria-label="时间范围快捷选项"></div>
-          <label>起始 <select id="px-kpi-start"></select></label>
-          <label>结束 <select id="px-kpi-end"></select></label>
-        </div>
-        ${dining ? '<button type="button" class="px-inline-control" data-dining-detail aria-haspopup="dialog">查看本期逐日明细</button>' : ''}
-      </section>`);
+      <div class="px-trend-metric"><label>指标 <select id="px-kpi-metric" class="mini-select">${Object.entries(kpiCatalog).map(([key, item]) =>
+        `<option value="${key}" ${key === id ? 'selected' : ''}>${item.label}</option>`).join('')}</select></label></div>
+      <div id="px-mount" class="px-mounted-panel px-trend-host"></div>
+      ${dining ? '<button type="button" class="px-inline-control" data-dining-detail aria-haspopup="dialog">查看本期逐日明细</button>' : ''}`);
     bindDiningDetail(dining);
     document.getElementById('px-kpi-metric').onchange = (event) => {
       location.hash = route('kpi', event.target.value, name);
     };
-    document.getElementById('px-kpi-store').onchange = (event) => {
-      location.hash = route('kpi', id, event.target.value);
-    };
-    const plot = document.getElementById('px-kpi-plot');
-    const readout = document.getElementById('px-kpi-readout');
-    const extremaLegend = document.getElementById('px-kpi-extrema');
-    const overview = document.getElementById('px-kpi-overview');
-    const overviewPlot = overview.querySelector('.px-history-overview-plot');
-    const shortcutHost = document.getElementById('px-kpi-shortcuts');
-    const startSelect = document.getElementById('px-kpi-start');
-    const endSelect = document.getElementById('px-kpi-end');
-    const grainButtons = [...app.querySelectorAll('[data-kpi-grain]')];
-    const readoutMetric = metric.unit === '元' ? { ...metric, decimals: 2 } : metric;
-    let history = [], slots = [], graphic, active, width, first, last, drag;
-    function inspect(index, spoken = false) {
-      const slot = slots?.[index];
-      if (!slot) return;
-      active = index;
-      readout.setAttribute('aria-live', spoken ? 'polite' : 'off');
-      const readSlot = (label, period, range) => {
-        const { observed, expected } = slot.coverage?.[period]?.[id] || {};
-        const coverage = measured(observed) && measured(expected) && observed < expected ? `（${observed}/${expected} 个店日）` : '';
-        const value = slot[period]?.[id];
-        const extreme = period === 'current' && measured(value) && graphic.extremes.find(([, v]) => v === Number(value));
-        const extremeLabel = extreme ? (extreme[0] === 'high' ? ' · 区间最高' : ' · 区间最低') : '';
-        return `${label} ${range} · ${kpiValue(readoutMetric, value)}${coverage}${extremeLabel}`;
-      };
-      readout.textContent = [
-        readSlot('本期', 'current', slot.currentRange || slot.label),
-        readSlot('去年同期', 'prior', slot.priorRange || '—'),
-      ].join('　');
-      const marker = plot.querySelector('[data-history-marker]');
-      if (marker) {
-        marker.removeAttribute('hidden');
-        marker.setAttribute('transform', `translate(${graphic.x(index)})`);
-      }
-    }
-    function draw() {
-      width = Math.max(275, Math.floor(plot.clientWidth));
-      if (!slots.length) {
-        graphic = null;
-        extremaLegend.hidden = true;
-        plot.innerHTML = '<p class="px-empty">这项指标暂无可用历史。</p>';
-        readout.textContent = '';
-        return;
-      }
-      graphic = kpiGraphic(metric, id, slots, width);
-      extremaLegend.hidden = !graphic.extremes.length;
-      const anyValues = slots.some((slot) => [slot.current?.[id], slot.prior?.[id]].some(measured));
-      plot.innerHTML = anyValues ? graphic.html : '<p class="px-empty">所选范围暂无可用数据。</p>';
-      inspect(Math.min(active, slots.length - 1));
-    }
-    const clampSlot = (value) => Math.max(0, Math.min(value, history.length - 1));
-    function updateOverviewWindow() {
-      if (overview.hidden) return;
-      overview.style.setProperty('--range-start', `${first / history.length * 100}%`);
-      overview.style.setProperty('--range-end', `${(last + 1) / history.length * 100}%`);
-      overview.classList.toggle('is-narrow', overview.clientWidth * (last - first + 1) / history.length < 48);
-    }
-    function drawOverview() {
-      overview.hidden = history.length < 2;
-      if (overview.hidden) return;
-      overviewPlot.innerHTML = kpiGraphic(metric, id, history, width, true).html;
-      updateOverviewWindow();
-    }
-    function showRange(begin, finish, remember = true) {
-      first = clampSlot(begin);
-      last = Math.max(first, clampSlot(finish));
-      slots = history.slice(first, last + 1);
-      if (remember && history.length > 1) historyRanges.set(activeGrain, [first, last]);
-      active = Math.max(0, slots.length - 1);
-      startSelect.value = String(first);
-      endSelect.value = String(last);
-      const preset = history.length && last === history.length - 1
-        ? (first === 0 ? 0 : windows[activeGrain].find((size) => first === history.length - size))
-        : undefined;
-      for (const button of shortcutHost.querySelectorAll('button')) {
-        button.setAttribute('aria-pressed', String(Number(button.dataset.recent) === preset));
-      }
-      updateOverviewWindow();
-      draw();
-    }
-    function setGrain(grain) {
-      activeGrain = grain;
-      for (const button of grainButtons) {
-        button.setAttribute('aria-pressed', String(button.dataset.kpiGrain === grain));
-      }
-      history = kpiEntities[name]?.history?.[grain] || [];
-      const rangeOptions = history.map((slot, index) => `<option value="${index}">${esc(slot.currentRange || slot.label)}</option>`).join('');
-      for (const select of [startSelect, endSelect]) {
-        select.innerHTML = rangeOptions;
-        select.disabled = history.length < 2;
-      }
-      shortcutHost.innerHTML = [...windows[grain], 0].map((size) =>
-        `<button type="button" data-recent="${size}" ${history.length < 2 ? 'disabled' : ''}>${size ? '最近 ' + size + (grain === 'month' ? ' 个月' : ' ' + (grain === 'day' ? '天' : '周')) : '全年'}</button>`).join('');
-      for (const button of shortcutHost.querySelectorAll('button')) {
-        button.onclick = () => {
-          const size = Number(button.dataset.recent);
-          showRange(size ? history.length - size : 0, history.length - 1);
-        };
-      }
-      showRange(...(historyRanges.get(grain) || [0, history.length - 1]), false);
-      drawOverview();
-    }
-    grainButtons.forEach((button) => { button.onclick = () => setGrain(button.dataset.kpiGrain); });
-    startSelect.onchange = () => showRange(Number(startSelect.value), Math.max(Number(startSelect.value), last));
-    endSelect.onchange = () => showRange(Math.min(first, Number(endSelect.value)), Number(endSelect.value));
-    const pointerPosition = (event) => {
-      const bounds = overview.getBoundingClientRect();
-      return (event.clientX - bounds.left) / bounds.width * history.length;
-    };
-    const dragRange = (event) => {
-      if (!drag || event.pointerId !== drag.id) return;
-      const position = pointerPosition(event);
-      const { mode, anchor, start, end } = drag;
-      const delta = Math.round(position - anchor);
-      let next = [start, end];
-      if (mode === 'start') next = [Math.min(start + delta, end), end];
-      else if (mode === 'end') next = [start, Math.max(start, end + delta)];
-      else if (mode === 'pan') {
-        const offset = Math.max(-start, Math.min(delta, history.length - 1 - end));
-        next = [start + offset, end + offset];
-      } else {
-        const slot = Math.floor(position), initial = Math.floor(anchor);
-        next = [Math.min(slot, initial), Math.max(slot, initial)];
-      }
-      if (clampSlot(next[0]) !== first || clampSlot(next[1]) !== last) showRange(...next);
-    };
-    overview.onpointerdown = (event) => {
-      if (drag || event.button !== 0 || history.length < 2 || !overview.clientWidth) return;
-      const mode = event.target.closest('[data-range-drag]')?.dataset.rangeDrag || 'select';
-      drag = { id: event.pointerId, mode, anchor: pointerPosition(event), start: first, end: last };
-      overview.setPointerCapture(event.pointerId);
-      if (mode === 'select') dragRange(event);
-      event.preventDefault();
-    };
-    overview.onpointermove = dragRange;
-    const clearDrag = (event) => { if (event.pointerId === drag?.id) drag = null; };
-    overview.onpointerup = (event) => { dragRange(event); clearDrag(event); };
-    overview.onpointercancel = overview.onlostpointercapture = clearDrag;
-    plot.onpointermove = (event) => {
-      if (!graphic || !slots.length) return;
-      const bounds = plot.getBoundingClientRect();
-      inspect(Math.max(0, Math.min(slots.length - 1,
-        Math.floor(((event.clientX - bounds.left) * graphic.width / bounds.width - graphic.left) / graphic.stride))));
-    };
-    plot.onkeydown = (event) => {
-      if (!slots?.length || !['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
-      event.preventDefault();
-      const direction = { ArrowLeft: active - 1, ArrowRight: active + 1, Home: 0, End: slots.length - 1 }[event.key];
-      inspect(Math.max(0, Math.min(slots.length - 1, direction)), true);
-    };
-    setGrain(activeGrain);
-    dashboardObserver = new ResizeObserver(() => {
-      if (Math.max(275, Math.floor(plot.clientWidth)) !== width) {
-        draw();
-        drawOverview();
-      } else updateOverviewWindow();
-    });
-    dashboardObserver.observe(plot);
+    mountTrend({id, store: name, state: kpiTrendState,
+      changeStore: (store) => { location.hash = route('kpi', id, store); }});
   }
 
   const summary = (text, label = `${currentLabel}判断`) =>
@@ -445,9 +269,6 @@
     if (dashboardObserver) {
       dashboardObserver.disconnect();
       dashboardObserver = null;
-    }
-    if (app.dataset.page === 'home') {
-      dashboardTrendStore = document.getElementById('trendStoreSelect')?.value || '__all__';
     }
     for (const { node, mark } of mounted) {
       mark.before(node);
@@ -674,7 +495,6 @@
   let dashboardObserver = null;
   let dashboardTrendObserver = null;
   let dashboardHour = '__all__';
-  let dashboardTrendStore = '__all__';
   const palette = {
     teal: '#087f86',
     blue: '#426eb1',
@@ -1028,7 +848,8 @@
   const panels = STRUCTURE.dashboard.panels.filter(
     (panel) =>
       ({
-        trend: D.availability.trend,
+        trend: D.availability.trend || kpiTrendRows('net_revenue', '__all__', defaultGrain)
+          .some((row) => [row.current_value, row.prior_value].some(measured)),
         ranking: rows.length,
         growth: rows.some(
           (row) => Number.isFinite(row.wow_net_revenue_pct) || Number.isFinite(row.yoy_net_revenue_pct),
@@ -1094,11 +915,7 @@
       `<div class="dash-title"><h1 tabindex="-1">企业全景驾驶舱</h1><span>${periodKey === 'monthly' ? '月度' : '周度'} · ${esc(dateRange('current', true))} · ${rows.length} 家门店</span></div>${content.headline ? `<div class="dash-verdict"><span>${currentLabel}判断</span><p>${esc(content.headline)}</p><a href="${route('priorities')}">看依据 →</a></div>` : ''}${cockpitCards()}<div class="dash-grid" style="--dash-columns:${STRUCTURE.dashboard.desktopColumns}">${panels.map(dashPanel).join('')}</div><section class="dash-store-section"><div class="dash-section-heading"><h2>进入门店</h2></div><div class="dash-store-links">${rows.map((r, i) => `<a href="${route('store', i)}"><b>${esc(short(r['门店名称']))}</b><span class="${r.wow_net_revenue_pct < 0 ? 'px-down' : 'px-up'}">${pct(r.wow_net_revenue_pct)} <i>环比</i></span><span aria-hidden="true">↗</span></a>`).join('')}</div></section>`,
     );
     if (document.getElementById('dash-trend-host')) {
-      mount(trendNode, 'dash-trend-host');
-      const select = document.getElementById('trendStoreSelect');
-      select.value = dashboardTrendStore;
-      if (!select.value) select.value = '__all__';
-      select.dispatchEvent(new Event('change'));
+      mountTrend({state: homeTrendState, target: 'dash-trend-host'});
       readableTrendTicks();
       dashboardTrendObserver = new MutationObserver(readableTrendTicks);
       dashboardTrendObserver.observe(document.getElementById('trend'), { childList: true, subtree: true });
@@ -1189,10 +1006,8 @@
       ['淘宝闪购／饿了么', 'eleme'],
       ['京东', 'jd'],
     ].map(([label, key]) => [label, row['current_' + key + '_delivery_revenue']]);
-    const netHistory = kpiEntities[name]?.history?.[defaultGrain]?.slice(-9) || [];
-    const trendAvailable = netHistory.some((slot) => [slot.current?.net_revenue, slot.prior?.net_revenue].some(measured));
-    const trend = trendAvailable ? kpiGraphic(kpiCatalog.net_revenue, 'net_revenue', netHistory, 300, true).html
-      : '<p class="px-module-empty">暂无收入趋势数据</p>';
+    const netHistory = kpiTrendRows('net_revenue', name, defaultGrain).slice(-9);
+    const trend = renderTrendPreview(netHistory)?.outerHTML || '<p class="px-module-empty">暂无收入趋势数据</p>';
     const { observedDays, expectedDays } = currentOrders[0] || {};
     const orderCoverage = observedDays < expectedDays ? ` · 覆盖 ${observedDays}/${expectedDays} 天` : '';
     const orderHint = orderRows.length ? '按用餐人数 · 订单数' + orderCoverage : '缺少同期堂食订单明细';
@@ -1202,7 +1017,7 @@
       ['堂食订单结构', orderHint, route('orders', i), miniBars(orderRows, counts)],
       ['外卖渠道与费用', '各平台外卖收入', route('takeaway', i), miniBars(channelRows, revenue)],
       ['顾客声音', '本期评价提及的词语', route('reviews', i), storeWordCloud(voiceStore(i))],
-      ['收入趋势', '本期历史与去年同期', route('kpi', 'net_revenue', name), trend],
+      ['收入趋势', '本期／同期', route('kpi', 'net_revenue', name), trend],
     ];
     shell(`${storeCrumbs(i)}${heading(name, `${periodKey === 'monthly' ? '月度' : '周度'} · ${dateRange('current', true)}`)}
       ${cockpitCards(name)}
@@ -1664,15 +1479,18 @@
   }
 
   function chartPage(kind, i) {
-    const isTrend = kind === 'trend',
-      node = isTrend ? trendNode : hourlyNode;
+    const isTrend = kind === 'trend';
     const title = isTrend ? '收入趋势' : '全天时段收入';
     shell(
-      `${i === 'all' ? crumbs([[title]]) : storeCrumbs(Number(i), [title])}${heading(title, '可使用图表中的门店与时间控件继续探索。')}<div id="px-mount" class="px-mounted-panel"></div>`,
+      `${i === 'all' ? crumbs([[title]]) : storeCrumbs(Number(i), [title])}${heading(title, '可使用图表中的门店与时间控件继续探索。')}<div id="px-mount" class="px-mounted-panel${isTrend ? ' px-trend-host' : ''}"></div>`,
     );
-    mount(node);
-    const select = document.getElementById(isTrend ? 'trendStoreSelect' : 'hourlyStoreSelect');
     const label = i === 'all' ? '全体门店' : rows[Number(i)]['门店名称'];
+    if (isTrend) {
+      mountTrend({state: legacyTrendState, store: i === 'all' ? '__all__' : label});
+      return;
+    }
+    mount(hourlyNode);
+    const select = document.getElementById('hourlyStoreSelect');
     const opt = [...select.options].find((o) => o.textContent === label);
     if (opt) {
       select.value = opt.value;
@@ -1743,9 +1561,10 @@
       else if (page === 'chart') {
         const c = charts[Number(arg)];
         shell(
-          `${crumbs([['跨店经营专题', route('benchmark')], [c.title]])}${heading(c.title)}<div class="px-mounted-panel" id="px-mount"></div>`,
+          `${crumbs([['跨店经营专题', route('benchmark')], [c.title]])}${heading(c.title)}<div class="px-mounted-panel${c.node === trendNode ? ' px-trend-host' : ''}" id="px-mount"></div>`,
         );
-        mount(c.node);
+        if (c.node === trendNode) mountTrend({state: legacyTrendState});
+        else mount(c.node);
       } else home();
       app.dataset.page = routeRule.id;
       app.dataset.depth = routeRule.depth;
