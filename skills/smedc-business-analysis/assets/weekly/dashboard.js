@@ -141,11 +141,11 @@
         notes.push(`${label}未计算，${measured(basis?.baseline) && Number(basis.baseline) === 0
           ? '基期为零' : '可比店日不足或基期无有效值'}`);
       } else if (basis?.stores < basis?.totalStores) {
-        partial.push(`${label} ${basis.stores}/${basis.totalStores} 店`);
+        partial.push(`${label}按 ${basis.stores}/${basis.totalStores} 家数据完整的门店计算`);
       }
     }
     if (partial.length) {
-      notes.unshift(`图中两期各汇总当期有数据的门店。卡片涨跌按两期均完整的可比门店计算（${partial.join('，')}）`);
+      notes.unshift(`趋势按各期实绩汇总。${partial.join('，')}`);
     }
     return notes.length ? notes.join('。') + '。' : '';
   }
