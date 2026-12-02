@@ -152,7 +152,7 @@ body {
   padding: 18px 24px;
   background: white;
 }
-.px-kpi:first-child {
+.px-kpis:not(.px-cockpit-kpis) > .px-kpi:first-child {
   background: var(--px-ink);
   color: #fff;
 }
@@ -1674,15 +1674,9 @@ body.px-sidebar-collapsed {
 #px-app .px-cockpit-kpis .px-kpi {
   min-width: 0;
 }
-#px-app .px-cockpit-kpis .px-kpi:first-child {
-  color: #fff;
-}
 #px-app .px-cockpit-kpis .px-kpi:hover,
 #px-app .px-cockpit-kpis .px-kpi:focus-visible {
   background: var(--px-soft);
-}
-#px-app .px-cockpit-kpis .px-kpi:first-child:is(:hover, :focus-visible) {
-  background: #294a41;
 }
 #px-app .px-cockpit-kpis .px-kpi:focus-visible {
   outline-offset: -3px;
@@ -1702,15 +1696,6 @@ body.px-sidebar-collapsed {
   color: var(--px-muted);
   opacity: 1;
   white-space: normal;
-}
-#px-app .px-cockpit-kpis .px-kpi:first-child :is(.px-kpi-label, .px-kpi-label > span, small) {
-  color: #e7f0ec;
-}
-#px-app .px-cockpit-kpis .px-kpi:first-child .px-up {
-  color: #c4e6d4;
-}
-#px-app .px-cockpit-kpis .px-kpi:first-child .px-down {
-  color: #f5c2b9;
 }
 #px-app .px-cockpit-kpis .px-kpi-scope {
   display: block;
