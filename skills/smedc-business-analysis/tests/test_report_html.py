@@ -345,6 +345,41 @@ const document = {
         self.assertIn("未分组（2家）", labels)
         self.assertIn("中位数 3万", labels)
 
+    @unittest.skipUnless(shutil.which("node"), "Node.js is needed to execute the report renderer")
+    def test_store_entries_show_same_revenue_comparisons_and_preserve_missing_values(self) -> None:
+        source = (ROOT / "assets/weekly/dashboard.js").read_text(encoding="utf-8")
+        functions = "".join(source[source.index(start):source.index(end)] for start, end in (
+            ("  const num =", "  const link ="),
+            ("  const measured =", "  function legacyKpis("),
+            ("  function cards()", "  function storeGrid()"),
+        ))
+        script = """
+const assert = require("node:assert/strict");
+const rows = [
+  {"门店名称":"示例一店",store_size_bucket:"大店",current_net_revenue:99000,yoy_net_revenue_pct:.9,wow_net_revenue_pct:.9},
+  {"门店名称":"示例二店",store_size_bucket:"小店",current_net_revenue:22500,yoy_net_revenue_pct:.3,wow_net_revenue_pct:-.2},
+];
+const kpiEntities = {"示例一店":{metrics:{net_revenue:{value:null,yoy:null,previous:-0}}}};
+const esc=String, resolveRoute=()=>true, ptext=()=>"", mealNode=()=>null;
+let storeQuery="",storeGroup="全部";
+""" + functions + """
+const plain = html => html.replace(/<[^>]+>/g, "");
+for (const render of [cards, storeLinks]) {
+  const html = render();
+  assert.ok(plain(html).includes("同比 — · 环比 +0.0%"));
+  assert.ok(plain(html).includes("同比 +30.0% · 环比 -20.0%"));
+  assert.ok(html.includes('同比 <b class="px-muted">—</b>'));
+  assert.ok(html.includes('href="#/alpha/store/0"') && html.includes('href="#/alpha/store/1"'));
+  assert.doesNotMatch(html, /90[.]0%/);
+}
+assert.ok(cards().includes("<strong>—</strong>"));
+storeQuery="二店"; storeGroup="小店";
+assert.doesNotMatch(cards(), /示例一店/);
+assert.match(cards(), /示例二店/);
+"""
+        result = subprocess.run(["node", "-e", script], text=True, capture_output=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
     @unittest.skipUnless(shutil.which("node"), "Node.js is needed to execute the embedded chart")
     def test_shared_trend_tracks_x_at_any_height_and_switches_grains(self) -> None:
         for grain in ("weekly", "monthly"):

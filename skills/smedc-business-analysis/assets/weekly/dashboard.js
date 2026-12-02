@@ -92,6 +92,20 @@
     return num(value, decimals) + (showUnit ? ' ' + unit : '');
   };
 
+  function storeRevenue(row) {
+    return kpiEntities[row['门店名称']]?.metrics?.net_revenue ?? {
+      value: row.current_net_revenue, yoy: row.yoy_net_revenue_pct, previous: row.wow_net_revenue_pct,
+    };
+  }
+  function storeComparisons({yoy, previous}) {
+    const change = (label, raw) => {
+      const value = measured(raw) ? Number(raw) || 0 : null;
+      const tone = value < 0 ? 'px-down' : value > 0 ? 'px-up' : 'px-muted';
+      return `<span>${label} <b class="${tone}">${pct(value)}</b></span>`;
+    };
+    return `<span class="px-store-comparisons">${change('同比', yoy)} · ${change('环比', previous)}</span>`;
+  }
+
   function legacyKpis(name) {
     const row = rows.find((item) => item['门店名称'] === name);
     const aggregate = (field) => row ? row[field] : dashSum(field);
@@ -100,7 +114,7 @@
     const delivery = aggregate('current_delivery_revenue');
     const dining = diningMetrics(name === '__all__' ? null : name)?.total;
     return {
-      net_revenue: { value: revenue, yoy: row?.yoy_net_revenue_pct, previous: row ? row.wow_net_revenue_pct : D.kpis.wow_pct },
+      net_revenue: row ? storeRevenue(row) : { value: revenue, previous: D.kpis.wow_pct },
       positive_orders: { value: orders },
       post_discount_aov: { value: measured(revenue) && orders > 0 ? revenue / orders : null },
       delivery_revenue_share: { value: measured(delivery) && revenue > 0 ? delivery / revenue : null },
@@ -109,9 +123,10 @@
     };
   }
   function cockpitCards(name = '__all__') {
+    const store = rows.find((row) => row['门店名称'] === name);
     const metrics = kpiEntities[name]?.metrics || legacyKpis(name);
     return `<div class="px-kpis px-kpis-six px-cockpit-kpis">${Object.entries(kpiCatalog).map(([id, metric]) => {
-      const current = metrics[id] || {};
+      const current = (store && id === 'net_revenue' ? storeRevenue(store) : metrics[id]) || {};
       const { observed, expected } = current.coverage || {};
       const comparable = ['yoy', 'previous'].map((key) => current.comparisons?.[key]);
       const partial = comparable.map((item, index) => item?.stores < item?.totalStores
@@ -461,12 +476,15 @@
             (storeGroup === '全部' || r.store_size_bucket === storeGroup) &&
             r['门店名称'].includes(storeQuery),
         )
-        .map(
-          ({ r, i }) =>
-            `<a class="px-store" href="${route('store', i)}"><div class="px-store-top"><h3>${esc(r['门店名称'])}</h3><span class="px-chip">${esc(r.store_size_bucket)}</span></div><div class="px-store-revenue"><strong>${wan(r.current_net_revenue)}</strong><span class="${r.wow_net_revenue_pct < 0 ? 'px-down' : 'px-up'}">环比 ${pct(r.wow_net_revenue_pct)}</span></div><p>${esc(ptext(mealNode(r['门店名称']), 1).split('。')[0])}。</p><div class="px-store-foot"><span>餐段 · 菜品 · 订单 · 评价</span><span>进入门店 →</span></div></a>`,
-        )
+        .map(({ r, i }) => {
+          const revenue = storeRevenue(r);
+          return `<a class="px-store" href="${route('store', i)}"><div class="px-store-top"><h3>${esc(r['门店名称'])}</h3><span class="px-chip">${esc(r.store_size_bucket)}</span></div><div class="px-store-revenue"><strong>${measured(revenue.value) ? wan(revenue.value) : '—'}</strong>${storeComparisons(revenue)}</div><p>${esc(ptext(mealNode(r['门店名称']), 1).split('。')[0])}。</p><div class="px-store-foot"><span>餐段 · 菜品 · 订单 · 评价</span><span>进入门店 →</span></div></a>`;
+        })
         .join('') || '<p class="px-empty">未找到匹配门店</p>'
     );
+  }
+  function storeLinks() {
+    return rows.map((row, i) => `<a href="${route('store', i)}"><b>${esc(short(row['门店名称']))}</b>${storeComparisons(storeRevenue(row))}<span aria-hidden="true">↗</span></a>`).join('');
   }
   function storeGrid() {
     return `<section class="px-section"><div class="px-section-head"><div><h2>从一家门店开始</h2><p>${rows.length} 家门店 · 先看概况，再选要深入的经营问题</p></div><div class="px-tools"><input aria-label="搜索门店" placeholder="搜索门店" value="${esc(storeQuery)}">${['全部', ...new Set(rows.map((row) => row.store_size_bucket))].map((g) => `<button data-group="${g}" aria-pressed="${storeGroup === g}">${g}</button>`).join('')}</div></div><div class="px-stores" id="px-stores">${cards()}</div></section>`;
@@ -912,7 +930,7 @@
       return;
     }
     shell(
-      `<div class="dash-title"><h1 tabindex="-1">企业全景驾驶舱</h1><span>${periodKey === 'monthly' ? '月度' : '周度'} · ${esc(dateRange('current', true))} · ${rows.length} 家门店</span></div>${content.headline ? `<div class="dash-verdict"><span>${currentLabel}判断</span><p>${esc(content.headline)}</p><a href="${route('priorities')}">看依据 →</a></div>` : ''}${cockpitCards()}<div class="dash-grid" style="--dash-columns:${STRUCTURE.dashboard.desktopColumns}">${panels.map(dashPanel).join('')}</div><section class="dash-store-section"><div class="dash-section-heading"><h2>进入门店</h2></div><div class="dash-store-links">${rows.map((r, i) => `<a href="${route('store', i)}"><b>${esc(short(r['门店名称']))}</b><span class="${r.wow_net_revenue_pct < 0 ? 'px-down' : 'px-up'}">${pct(r.wow_net_revenue_pct)} <i>环比</i></span><span aria-hidden="true">↗</span></a>`).join('')}</div></section>`,
+      `<div class="dash-title"><h1 tabindex="-1">企业全景驾驶舱</h1><span>${periodKey === 'monthly' ? '月度' : '周度'} · ${esc(dateRange('current', true))} · ${rows.length} 家门店</span></div>${content.headline ? `<div class="dash-verdict"><span>${currentLabel}判断</span><p>${esc(content.headline)}</p><a href="${route('priorities')}">看依据 →</a></div>` : ''}${cockpitCards()}<div class="dash-grid" style="--dash-columns:${STRUCTURE.dashboard.desktopColumns}">${panels.map(dashPanel).join('')}</div><section class="dash-store-section"><div class="dash-section-heading"><h2>进入门店</h2></div><div class="dash-store-links">${storeLinks()}</div></section>`,
     );
     if (document.getElementById('dash-trend-host')) {
       mountTrend({state: homeTrendState, target: 'dash-trend-host'});
