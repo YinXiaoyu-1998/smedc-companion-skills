@@ -1,6 +1,5 @@
-> **WorkBuddy 副本（browser-skill profile）：本文件不适用**
+# WorkBuddy 运行与收尾
 
-本文件描述原宿主的运行机制，在本副本中整体不适用，且未做逐句改写，以免产生似是而非的
-等价指令。权威运行规则见 `workbuddy/HOST_MAP.md`、`workbuddy/WORKFLOWS.md` 与
-`workbuddy/references/browser-skill.md`；中央 claim/check/record、证据与清理门槛以 `workbuddy/WORKFLOWS.md` 和中央
-冻结快照为准。未改动的正本保留在仓库 `skills/` 下供审阅对照。
+## 临时文件清理
+
+依照 [WorkBuddy 工作流手册](../workbuddy/WORKFLOWS.md)逐项核对中央回执和本地证据。每日入库只清理已确认的对应文件，评价遵循整轮清理门槛，驾驶舱保留最终 HTML。未完成或待核对的材料留在本轮目录。

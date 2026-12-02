@@ -373,9 +373,19 @@ SECTION_REPLACEMENTS = {
 FULL_FILE_REPLACEMENTS = {
     "smedc-workflows/browser.md": WORKFLOW_BROWSER_REF,
     "smedc-workflows/gmail.md": HOST_REF_NOTE,
-    "smedc-workflows/installation.md": HOST_REF_NOTE,
+    "smedc-workflows/installation.md": """# WorkBuddy 安装与升级
+
+## 升级本机定时任务
+
+安装文件与宿主任务分别核对。按[安装与验证](../workbuddy/INSTALL.md)核对适配文件和所选业务依赖，再读回任务的包版本、指定安装与中央登记。缺少宿主读回时登记为待核实，保留原任务状态。
+""",
     "smedc-workflows/invocation.md": HOST_REF_NOTE,
-    "smedc-workflows/runtime.md": HOST_REF_NOTE,
+    "smedc-workflows/runtime.md": """# WorkBuddy 运行与收尾
+
+## 临时文件清理
+
+依照 [WorkBuddy 工作流手册](../workbuddy/WORKFLOWS.md)逐项核对中央回执和本地证据。每日入库只清理已确认的对应文件，评价遵循整轮清理门槛，驾驶舱保留最终 HTML。未完成或待核对的材料留在本轮目录。
+""",
     "reply-meituan-reviews/browser-recovery.md": HOST_REF_NOTE,
     "reply-meituan-reviews/email-notifications.md": HOST_REF_NOTE,
 }

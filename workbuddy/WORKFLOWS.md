@@ -44,8 +44,8 @@ Window: previous complete business day. Only the datasets enabled in
 `snapshot.configuration.datasets`, each independently recoverable.
 
 - `business` / `dishes` / `in_store_orders` / `takeaway_orders` /
-  `combo_sales` / `delivery_ledger` map to the same source skills as upstream. Keep the
-  `settled_only` order scope, `全量数据` / `全量菜品` selections, full result
+  `combo_sales` / `delivery_ledger` map to the same source skills as upstream. Use `settled_only` for in-store orders. For takeaway, select valid orders across all platforms and statuses. Preserve the
+  `全量数据` / `全量菜品` selections, full result
   exports, async export IDs, bounded waits and per-page reconciliation.
 - Verify exact columns, row counts, filter evidence, SHA-256 and original
   source store before upload. Never rewrite store names from a mapping.
@@ -84,7 +84,7 @@ scheduled-run reference before collecting.
 
 Window: previous natural week. Use the existing business-analysis chain in
 order: `build_query_plan` → official range download → `load_partition_extract`
-→ `assemble_query_bundle` → `run_weekly_report` → advisory prepare/attach.
+→ `assemble_query_bundle` → `run_weekly_report` → advisory prepare/attach/verify. When using reviews, pass the same `--review-facts` through all three advisory steps.
 
 - Pass exact full store names; apply exact-match filtering again after
   extraction. Similar long names must not enter the result. Groups come from

@@ -22,7 +22,7 @@
 
 按各技能原有筛选回读、异步导出 ID、分段与有界等待规则取得原件。上传前核对实际列、行数、筛选证据、SHA 和原始来源门店；原文件不改字节、不按映射重写门店。ERP 名称与授权来源店不一致时阻塞该类上传并校正配置，不能本地改表绕过。
 
-套餐销售按「每日美团入库」选定的采集范围执行。已部署服务须支持工作流绑定的套餐上传，launcher 至少 0.22.2，套餐上传协议要求工作流包至少 1.0.12；使用同店菜品销售持续授权执行套餐采集时，宿主任务须按[原地升级流程](installation.md#升级本机定时任务)锁定到 1.0.14 或更新版本。按来源账号、实际门店和每个冻结营业日导出一份原始 XLSX。先从工作簿内核对单日营业日期、筛选、规格列及实际门店。默认文件名的日期是导出时间。用已核对门店及同一天的起止日期构建上传动作；向 `combo_sales` 上传的 `startDate` 和 `endDate` 取该营业日。用官方 Job 回读确认 `published` 后才完成动作和清理该份文件。
+套餐销售按「每日美团入库」选定的采集范围执行。已部署服务须支持工作流绑定的套餐上传，当前工作流包的 launcher 兼容下限见 [manifest.json](../manifest.json)，安装版本以核心 Skill 为准。旧任务的套餐上传协议从工作流包 1.0.12 开始支持；使用同店菜品销售持续授权执行套餐采集时，宿主任务须按[原地升级流程](installation.md#升级本机定时任务)锁定到 1.0.14 或更新版本。按来源账号、实际门店和每个冻结营业日导出一份原始 XLSX。先从工作簿内核对单日营业日期、筛选、规格列及实际门店。默认文件名的日期是导出时间。用已核对门店及同一天的起止日期构建上传动作；向 `combo_sales` 上传的 `startDate` 和 `endDate` 取该营业日。用官方 Job 回读确认 `published` 后才完成动作和清理该份文件。
 
 新工作流的店内订单只有在实际 launcher／服务支持 orderScope 且首个发布版本已验证时才上传 settled_only；仅安装新 skill 或旧路径允许省略参数都不算兼容。原30列契约缺结账时间整列仍拒绝，不补造。不同／unknown 来源范围替换须服务受控预览和明确确认，ORDER_SCOPE_CONFLICT 时不强行上传或改键。历史未知口径继续 unknown。
 
@@ -72,7 +72,7 @@ ID 时，可用已知导入类型与原 ID 重建同一引用。仅有当前工�
 
 ## 企业全景驾驶舱（自然周）
 
-使用 `smedc-business-analysis` 已有链路：build_query_plan → 官方范围下载 → load_partition_extract → assemble_query_bundle → run_weekly_report → attach_business_advisory 的 prepare/attach。使用同一生成器输出六项指标、每店图表和评价词云；智能体填写首页判断、经营建议和有证据的评价总结。按业务技能的驾驶舱驾驶舱指引完成 prepare／attach，并在 verify_final 运行同一脚本的 `verify --report-type weekly --facts-dir ... --advisory ... --report ...`。使用评价时三步均传同一 `--review-facts`。只有 verify 通过的离线 HTML 可进入后续阶段。
+使用 `smedc-business-analysis` 已有链路：build_query_plan → 官方范围下载 → load_partition_extract → assemble_query_bundle → run_weekly_report → attach_business_advisory 的 prepare/attach。使用同一生成器输出六项指标、每店图表和评价词云；智能体填写首页判断、经营建议和有证据的评价总结。按业务技能的[驾驶舱指标与顾客声音指引](../../smedc-business-analysis/references/weekly-dashboard.md)完成 prepare／attach，并在 verify_final 运行同一脚本的 `verify --report-type weekly --facts-dir ... --advisory ... --report ...`。使用评价时三步均传同一 `--review-facts`。只有 verify 通过的离线 HTML 可进入后续阶段。
 
 build_query_plan 的 `--store-names` 传冻结的准确完整名称列表；官方下载使用这些完整名称作已授权候选范围，load_partition_extract 在聚合前再做精确等值过滤，相似长店名不进入结果。不要把 `--store-name-contains` 当精确授权。超过20店时保持最多2000个完整选择，按20个来源筛选分批请求，消费时仍按全体准确名称过滤；覆盖结果也按所有选定分批完整收集，不能覆盖前一批。默认 range 下载，只有原技能明确选择且部署验证通过时才用 bundle。
 
