@@ -1,6 +1,6 @@
 # 在 WorkBuddy 安装企业智脑（SMEDC）配套 Skills
 
-以下是同一台电脑上的 WorkBuddy、Chrome 和 BrowserSkill 本地连接流程。需要 Git、Python 3.10+
+以下是同一台电脑上的 WorkBuddy、Chrome 和 BrowserSkill 本地连接流程。需要 Git、Python 3.11+
 以及核心 Skill 要求的 Node.js 22+ 和 npm。命令示例使用 macOS/Linux shell，Windows 的 CLI
 安装命令和终端设置见各官方指南。
 
@@ -59,8 +59,7 @@ cp -R "$core_checkout/skills/smedc-mcp/." ~/.workbuddy/skills/smedc-mcp/
 
 回到配套仓库根目录，按[安装与验证](INSTALL.md)运行 `check`、`install`、`verify`。
 然后开一个新 WorkBuddy 会话，加载 `smedc-workflows` 和 `download-meituan-business-data`。
-再次运行本地自检修复缺项。自然周驾驶舱等工作流需要的宿主通用 Skills 可按各自的官方说明
-装入 WorkBuddy。
+再次运行本地自检修复缺项。按所选任务核对[需要另行安装的配套技能](INSTALL.md#按所选任务补齐依赖)，并在新会话中确认依赖也可加载。
 
 ## 5. 第一次下载验收
 
