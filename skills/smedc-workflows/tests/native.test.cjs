@@ -1694,3 +1694,285 @@ test("queries typed upload receipts separately from job history", async () => {
   await assert.rejects(native.queryImportReceipt({ kind: "partition_import", id: "mismatch" }), /did not match/);
   await assert.rejects(native.queryImportReceipt({ kind: "workflow_run", id: "b" }), /Typed import/);
 });
+
+function weeklyDeliveryFixture({ email = false } = {}) {
+  const crypto = require("node:crypto");
+  const html = "<html>Synthetic verified weekly report</html>";
+  const artifactHash = crypto.createHash("sha256").update(html).digest("hex");
+  const authorizations = [{
+    revokedAt: null, scope: {
+      kind: "email", purpose: "weekly_report", storeNames: ["Demo"],
+      recipients: ["owner@example.test"], allowedSender: "sender@example.test", deliveryVersion: 1,
+    },
+  }];
+  const target = (chatId, chatType) => ({ chatId, chatType });
+  const targets = [target("reachable-group", "group"), target("missing-group", "group"),
+    target("reachable-person", "single")];
+  const reachable = [targets[0], targets[2]];
+  const session = {
+    workflowId: "weekly", enterpriseKey: "demo", installationId: "device", runId: "run",
+    assignmentEpoch: 1, controlVersion: 1,
+    snapshot: {
+      workflowPackageVersion: "1.0.18",
+      workflowType: "weekly-business-report",
+      configurationVersion: 4,
+      window: { startDate: "2026-10-26", endDate: "2026-11-01" },
+      configuration: {
+        type: "weekly-business-report", storeNames: ["Demo"],
+        delivery: { enabled: email, recipients: ["owner@example.test"], allowedSender: "sender@example.test" },
+        wecomDelivery: { enabled: true, botId: "weekly-bot", targets },
+      },
+    },
+  };
+  const input = {
+    workspaceRoot: "/demo",
+    reportPath: "/demo/runs/period/report.html",
+    verifiedArtifactHash: artifactHash,
+    email: {
+      payload: {
+        mime_type: "multipart/mixed",
+        parts: [{
+          mime_type: "text/html", filename: "report.html",
+          content_disposition: "attachment", body: { content: html },
+        }],
+      },
+    },
+  };
+  const actions = new Map(), savedOutcomes = new Map(), provider = [], journal = [], summaries = [];
+  const failure = new Map([
+    ["reachable-group/attachment", "failed"],
+    ["reachable-person/attachment", "unknown"],
+  ]);
+  let revoke, discovery, emailRequest, loseHostResponse, currentSummary = null, version = "0.28.0";
+  const assertLocalBinding = (value) => {
+    assert.equal(value.workflowId, "weekly");
+    assert.equal(value.installationId, "device");
+    assert.equal(value.workspaceRoot, "/demo");
+  };
+  const tools = {
+    mcp__smedc__query_enterprise_workflows: async ({ query }) => {
+      assert.equal(query.enterpriseKey, "demo");
+      return {
+        workflowId: "weekly", authorizations, wecomDiscovery: discovery,
+        capability: { id: "enterprise-workflows-v1", version: "1.0.0",
+          configurationSchemaVersion: 1, minimumLauncherVersion: "0.17.0" },
+      };
+    },
+    mcp__smedc__get_workflow_status: async ({ runId }) => ({
+      workflowId: "weekly", enterpriseKey: "demo", workflowType: "weekly-business-report",
+      assignedInstallationId: "device",
+      installations: [{ installationId: "device", launcherVersion: version,
+        readinessChecks: [], firstRunVerification: "not_run" }],
+      runs: runId === "run" ? [{
+        id: "run", workflowId: "weekly", installationId: "device",
+        finishedAt: null, summary: currentSummary,
+      }] : [],
+    }),
+    mcp__smedc__manage_workflow_installation: async ({ operation }) => {
+      assert.equal(operation.kind, "record_checks");
+      discovery = { ...operation.wecomDiscovery, installationId: "device", deviceAlias: "Demo" };
+      return { installationId: "device", readinessChecks: operation.checks };
+    },
+    mcp__smedc__manage_workflow_run: async ({ operation }) => {
+      if (operation.kind === "record_summary") {
+        currentSummary = operation.summary;
+        summaries.push(currentSummary);
+      }
+      if (operation.kind === "check_actions") {
+        if (revoke?.(operation.actions[0], actions))
+          return { isError: true, structuredContent: { error: { code: "WORKFLOW_CONTROL_REVOKED" } } };
+        return { allowed: true, intentRequired: true };
+      }
+      return {};
+    },
+    mcp__smedc__record_workflow_action: async ({ operation }) => {
+      if (operation.kind === "get")
+        return { actions: operation.actionIds.map((id) => actions.get(id)).filter(Boolean) };
+      if (operation.kind === "intent") {
+        const [intent] = operation.actions;
+        assert.equal(intent.artifactHash, artifactHash);
+        if (intent.identity.kind === "email")
+          assert.equal(intent.identity.deliveryVersion, 1);
+        else
+          assert.equal(intent.identity.deliveryVersion, 4);
+        const prior = actions.get(intent.actionId);
+        if (prior && prior.state !== "failed")
+          return { actions: [{ ...prior, permitted: false }] };
+        const action = { ...intent, runId: session.runId, state: "intent",
+          identityHash: "a".repeat(64), permitted: true };
+        actions.set(intent.actionId, action);
+        return { actions: [action] };
+      }
+      const [receipt] = operation.receipts;
+      const action = actions.get(receipt.actionId);
+      assert.ok(action);
+      if (receipt.evidence === "wecom_send_ack") {
+        assert.equal(receipt.wecomSendAck.artifactHash, artifactHash);
+        assert.equal(receipt.wecomSendAck.correlationMarker, action.correlationMarker);
+        assert.equal(receipt.wecomSendAck.identityHash, action.identityHash);
+      }
+      Object.assign(action, { state: receipt.state, receipt });
+      return { recorded: 1 };
+    },
+    exec_command: async ({ cmd }) => {
+      const match = cmd.match(/ wecom --json '([^']+)'$/);
+      assert.ok(match, cmd);
+      const value = JSON.parse(match[1]);
+      assertLocalBinding(value);
+      const result = (data) => ({ exit_code: 0, output: JSON.stringify(data) });
+      switch (value.operation) {
+        case "freeze":
+          assert.equal(value.verifiedArtifactHash, artifactHash);
+          return result({ artifactHash });
+        case "probe":
+          return result({
+            checks: [{ capability: "wecom_targets", status: "unavailable" }],
+            discovery: { discoveredAt: "2026-11-02T03:01:00.000Z",
+              bots: [{ botId: "weekly-bot", displayName: "Synthetic",
+                targets: reachable.map((item) => ({ ...item, displayName: "Same Name" })) }] },
+          });
+        case "outcome":
+          return result({ outcome: savedOutcomes.get(value.actionId) ?? null });
+        case "target":
+          if (reachable.includes(targets.find((target) => target.chatId === value.target.chatId)))
+            return result({ target: { ...value.target, liveChatId: "opaque-" + value.target.chatId } });
+          return result({ target: null });
+        case "upload":
+          assert.equal(value.reportPath, input.reportPath);
+          assert.equal(value.artifactHash, artifactHash);
+          return result({ mediaId: "upload-ref" });
+        case "send": {
+          assert.equal(actions.get(value.actionId).state, "intent");
+          assert.equal(value.liveChatId, "opaque-" + value.target.chatId);
+          if (value.part === "attachment") assert.equal(value.mediaId, "upload-ref");
+          const key = value.target.chatId + "/" + value.part;
+          provider.push(key);
+          const outcome = { state: failure.get(key) ?? "confirmed", verifiedAt: "2026-11-02T03:02:00.000Z" };
+          savedOutcomes.set(value.actionId, outcome);
+          if (loseHostResponse === key) throw new Error("host tool interrupted after saving CLI response");
+          return result(outcome);
+        }
+        default:
+          assert.fail("Unexpected local command");
+      }
+    },
+  };
+  if (email) Object.assign(tools, {
+    mcp__codex_apps__gmail_get_profile: async () => ({ email_address: "sender@example.test" }),
+    mcp__codex_apps__gmail_send_email: async (request) => {
+      emailRequest = request;
+      provider.push("gmail");
+      return { id: "email-1" };
+    },
+    mcp__codex_apps__gmail_read_email_thread: async () => ({
+      messages: [{
+        message_id: "email-1", from: { email: "sender@example.test" },
+        to: [{ email: "owner@example.test" }], subject: emailRequest.subject, cc: [], bcc: [],
+        attachments: [{
+          filename: "report.html", attachment_id: "attachment-1",
+          size: Buffer.byteLength(html), mime_type: "text/html",
+        }],
+      }],
+    }),
+  });
+  const native = factory()(tools, {
+    localScript: "/demo/workflow.py",
+    saveOutcome: async (entry) => journal.push(entry),
+  });
+  return { native, session, input, actions, provider, failure, journal, summaries, authorizations,
+    revokeWhen: (predicate) => { revoke = predicate; },
+    loseHostResponseFor: (key) => { loseHostResponse = key; },
+    setVersion: (oldVersion) => { version = oldVersion; },
+    setSummary: (summary) => { currentSummary = summary; },
+  };
+}
+
+test("weekly WeCom works without Gmail and safely resumes individual failed or unknown parts", async () => {
+  const f = weeklyDeliveryFixture();
+  const first = await f.native.deliverWeeklyReport(f.session, f.input);
+  assert.equal(first.email, null);
+  assert.deepEqual(f.provider, [
+    "reachable-group/message", "reachable-group/attachment",
+    "reachable-person/message", "reachable-person/attachment",
+  ]);
+  assert.equal(first.wecom[0].message.state, "confirmed");
+  assert.equal(first.wecom[0].attachment.state, "failed");
+  assert.equal(first.wecom[1].message.state, "failed");
+  assert.equal(first.wecom[1].attachment.state, "failed");
+  assert.equal(first.wecom[2].attachment.state, "unknown");
+  assert.equal(f.actions.size, 4);
+  assert.equal(f.summaries[0].status, "partial");
+  assert.equal(f.summaries[0].unresolved.length, 4);
+  assert.match(f.summaries[0].unresolved.find((item) => /第 2 个/.test(item.nextStep)).nextStep, /已选群聊/);
+  assert.ok(f.journal.some((entry) => entry.meta.stage === "weekly_delivery"));
+
+  f.failure.delete("reachable-group/attachment");
+  const resumed = await f.native.deliverWeeklyReport(f.session, f.input);
+  assert.equal(resumed.wecom[0].message.alreadyDelivered, true);
+  assert.equal(resumed.wecom[0].attachment.state, "confirmed");
+  assert.equal(resumed.wecom[2].attachment.state, "unknown");
+  assert.deepEqual(f.provider.slice(4), ["reachable-group/attachment"]);
+
+  const unknown = f.actions.get(resumed.wecom[2].attachment.actionId);
+  Object.assign(unknown, { state: "failed", receipt: { state: "failed", evidence: "manual_resolution" } });
+  f.failure.delete("reachable-person/attachment");
+  const resolved = await f.native.deliverWeeklyReport(f.session, f.input);
+  assert.equal(resolved.wecom[2].attachment.state, "confirmed");
+  assert.deepEqual(f.provider.slice(5), ["reachable-person/attachment"]);
+});
+
+test("weekly dual delivery uses the frozen HTML and existing Gmail grant despite a different config revision", async () => {
+  const f = weeklyDeliveryFixture({ email: true });
+  f.loseHostResponseFor("reachable-group/message");
+  const first = await f.native.deliverWeeklyReport(f.session, f.input);
+  assert.equal(first.email.state, "confirmed");
+  assert.equal(first.wecom[0].message.state, "confirmed");
+  await f.native.deliverWeeklyReport(f.session, f.input);
+  assert.equal(f.provider.filter((value) => value === "gmail").length, 1);
+  assert.equal(f.provider.filter((value) => value === "reachable-group/message").length, 1);
+});
+
+test("revoked WeCom control between intent and dispatch blocks the exact send", async () => {
+  const f = weeklyDeliveryFixture();
+  f.revokeWhen((intent, actions) => intent.identity.target.chatId === "reachable-group"
+    && actions.has(intent.actionId));
+  const result = await f.native.deliverWeeklyReport(f.session, f.input);
+  assert.equal(result.wecom[0].message.state, "failed");
+  assert.equal(result.wecom[0].attachment.state, "failed");
+  assert.equal(f.summaries[0].unresolved[0].code, "WORKFLOW_CONTROL_REVOKED");
+  assert.deepEqual(f.provider, ["reachable-person/message", "reachable-person/attachment"]);
+});
+
+test("old launcher blocks WeCom checks and dispatch while local verified HTML remains available", async () => {
+  const f = weeklyDeliveryFixture();
+  f.setVersion("0.27.0");
+  const result = await f.native.deliverWeeklyReport(f.session, f.input);
+  assert.equal(result.wecom[0].message.state, "failed");
+  assert.match(result.wecom[0].message.reason, /WORKFLOW_VERSION_INCOMPATIBLE/);
+  assert.equal(f.provider.length, 0);
+  assert.equal(f.actions.size, 0);
+});
+
+
+test("weekly delivery preserves current non-delivery summary entries and reports overflow locally", async () => {
+  const prior = {
+    phase: "delivering", status: "needs_attention", cleanup: "retained",
+    observations: [{ dataset: "business", storeName: "Demo" }],
+    unresolved: [{ code: "WORKFLOW_SOURCE_UNAVAILABLE", actionId: "download-original", nextStep: "Check original" }],
+  };
+  const f = weeklyDeliveryFixture();
+  f.setSummary(prior);
+  await f.native.deliverWeeklyReport(f.session, f.input);
+  assert.deepEqual(f.summaries[0].observations, prior.observations);
+  assert.deepEqual(f.summaries[0].unresolved[0], prior.unresolved[0]);
+  assert.equal(f.summaries[0].status, "needs_attention");
+
+  const full = weeklyDeliveryFixture();
+  full.setSummary({ ...prior, observations: Array(99).fill(prior.observations[0]) });
+  const result = await full.native.deliverWeeklyReport(full.session, full.input);
+  assert.equal(full.summaries.length, 0);
+  assert.equal(result.summaryRecorded, false);
+  assert.match(result.summaryError, /Prior summary retained/);
+  assert.ok(full.journal.some((entry) => entry.meta.stage === "weekly_delivery_summary"
+    && entry.result.reason === result.summaryError));
+});

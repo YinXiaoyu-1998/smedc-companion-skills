@@ -753,6 +753,7 @@
     return {
       ...run,
       workflowId: current.workflowId,
+      enterpriseKey: input.enterpriseKey,
       installationId: input.installationId,
       assignmentEpoch: current.assignmentEpoch,
       controlVersion: current.controlVersion,
@@ -1594,6 +1595,337 @@
     await record(session, receipt);
     return { state: "confirmed", receipt };
   }
+  const wecomCapabilities = ["wecom_cli", "wecom_identity", "wecom_targets"];
+  const weeklyType = "weekly-business-report";
+
+  async function localWecom(input, operation) {
+    if (!options.localScript || typeof tools.exec_command !== "function")
+      throw new Error("Local WeCom helper unavailable");
+    const result = await runLocalCommand({
+      cmd: quote(pythonExecutable) + " " + quote(options.localScript) +
+        " wecom --json " + quote(JSON.stringify({ ...input, operation })),
+      max_output_tokens: 30000,
+    });
+    if (result.exit_code !== 0)
+      throw new Error("Local WeCom operation failed: " + operation);
+    return JSON.parse(result.output);
+  }
+
+  function requireWecomLauncher(installation) {
+    const version = /^([0-9]+)\.([0-9]+)\.([0-9]+)$/.exec(installation?.launcherVersion ?? "");
+    if (!version || (Number(version[1]) === 0 && Number(version[2]) < 28))
+      throw new Error("WORKFLOW_VERSION_INCOMPATIBLE: WeCom requires launcher 0.28.0 or later");
+  }
+
+  async function refreshWecom(input) {
+    const { workflowId, installationId, botId, targets, workspaceRoot } = input;
+    const status = await mcp("get_workflow_status", { workflowId, limit: 1 });
+    const registration = status.installations?.find((item) => item.installationId === installationId);
+    if (status.workflowId !== workflowId || status.workflowType !== weeklyType || !registration)
+      throw new Error("WeCom requires the registered local weekly installation");
+    requireWecomLauncher(registration);
+    const observed = await localWecom({ workflowId, installationId, workspaceRoot, botId, targets }, "probe");
+    if (status.assignedInstallationId !== installationId)
+      throw new Error("Assign this installation before publishing WeCom candidates");
+    const checks = [
+      ...(registration.readinessChecks ?? []).filter((check) => !wecomCapabilities.includes(check.capability)),
+      ...observed.checks,
+    ];
+    const save = (firstRunVerification) => mcp("manage_workflow_installation", {
+      workflowId,
+      operation: {
+        kind: "record_checks", installationId, checks, firstRunVerification,
+        wecomDiscovery: observed.discovery,
+      },
+    });
+    let saved;
+    try {
+      saved = await save(registration.firstRunVerification);
+    } catch (error) {
+      // A newer configuration can invalidate the version previously verified.
+      if (registration.firstRunVerification !== "verified" || error.code !== "WORKFLOW_SOURCE_UNAVAILABLE")
+        throw error;
+      saved = await save("not_run");
+    }
+    const current = await getWorkflow({ enterpriseKey: status.enterpriseKey, workflowType: weeklyType });
+    if (saved.installationId !== installationId || current.workflowId !== workflowId ||
+        current.wecomDiscovery?.installationId !== installationId ||
+        current.wecomDiscovery.discoveredAt !== observed.discovery.discoveredAt ||
+        canonical(current.wecomDiscovery.bots) !== canonical(observed.discovery.bots))
+      throw new Error("WeCom installation discovery readback differs");
+    return observed;
+  }
+
+  function weeklyIntent(session, identity, artifactHash) {
+    const suffix = sha256(utf8(canonical({ runId: session.runId, identity }))).slice(0, 40);
+    const marker = `weekly-${identity.kind}-${suffix}`;
+    return { actionId: marker, correlationMarker: marker, identity, artifactHash };
+  }
+
+  async function wecomAction(session, actionId) {
+    const result = await mcp("record_workflow_action", {
+      workflowId: session.workflowId,
+      operation: { kind: "get", actionIds: [actionId] },
+    });
+    if (!Array.isArray(result.actions) || result.actions.length > 1 ||
+        result.actions.some((action) => action.actionId !== actionId))
+      throw new Error("Invalid WeCom action readback");
+    return result.actions[0];
+  }
+
+  async function recordWecomOutcome(session, intent, identityHash, outcome) {
+    const { actionId, artifactHash, correlationMarker } = intent;
+    const { state, verifiedAt } = outcome;
+    if (!["confirmed", "failed", "unknown"].includes(state) || !Number.isFinite(Date.parse(verifiedAt)))
+      throw new Error("Unverifiable WeCom outcome");
+    const receipt = state === "confirmed"
+      ? { actionId, state, verifiedAt, evidence: "wecom_send_ack",
+          wecomSendAck: { identityHash, artifactHash, correlationMarker, acceptedAt: verifiedAt } }
+      : { actionId, state, verifiedAt, evidence: state === "failed" ? "request_rejected" : "transport_unknown",
+          reason: outcome.reason ?? (state === "failed" ? "WeCom declined the exact send" :
+            "WeCom send acknowledgment unavailable. Verify the original conversation before resolving.") };
+    await record(session, receipt);
+    return { state, receipt, reconcile: state === "unknown", code: outcome.code };
+  }
+
+  async function deliverWecomPart(session, intent, local, reachable) {
+    const { identity, actionId, artifactHash, correlationMarker } = intent;
+    const bound = {
+      ...local, runId: session.runId, actionId, artifactHash, correlationMarker,
+      ...identity,
+    };
+    const prior = await wecomAction(session, actionId);
+    if (prior?.state === "confirmed")
+      return { state: "confirmed", alreadyDelivered: true, receipt: prior.receipt };
+    if (prior?.state === "intent" || prior?.state === "unknown") {
+      const { outcome } = await localWecom({ ...bound, identityHash: prior.identityHash }, "outcome");
+      if (outcome?.state === "confirmed" || (outcome?.state === "failed" && prior.state === "intent"))
+        return recordWecomOutcome(session, intent, prior.identityHash, outcome);
+      if (prior.state === "intent")
+        return recordWecomOutcome(session, intent, prior.identityHash, {
+          state: "unknown", verifiedAt: now(),
+        });
+      return { state: "unknown", reconcile: true, receipt: prior.receipt };
+    }
+    if (!reachable)
+      return { state: "failed", reason: "已选会话当前不可达，请恢复会话后刷新" };
+    const claimed = await claim(session, intent);
+    if (!claimed.permitted) {
+      return {
+        state: claimed.state === "confirmed" ? "confirmed" : "unknown",
+        reconcile: claimed.state !== "confirmed",
+        alreadyDelivered: claimed.state === "confirmed",
+        receipt: claimed.receipt,
+      };
+    }
+    const proof = { ...bound, identityHash: claimed.identityHash };
+    let dispatched = false;
+    let outcome;
+    try {
+      let mediaId;
+      if (identity.part === "attachment") {
+        const upload = await withLease(session, {
+          stage: "wecom_media_upload", effect: "external_write", actionId,
+        }, async () => {
+          if ((await check(session, intent)).allowed !== true)
+            throw new Error("Live WeCom upload authorization unavailable");
+          return localWecom(proof, "upload");
+        });
+        if (!upload.mediaId) throw new Error("WeCom target unavailable before upload");
+        mediaId = upload.mediaId;
+      }
+      outcome = await withLease(session, {
+        stage: "wecom_send", effect: "external_write", actionId,
+      }, async () => {
+        const { target } = await localWecom(proof, "target");
+        if (!target?.liveChatId || target.chatId !== identity.target.chatId ||
+            target.chatType !== identity.target.chatType)
+          throw new Error("WeCom target unavailable before send");
+        if ((await check(session, intent)).allowed !== true)
+          throw new Error("Live WeCom send authorization unavailable");
+        dispatched = true;
+        return localWecom({
+          ...proof, mediaId, liveChatId: target.liveChatId,
+          resolvedNotSent: prior?.receipt?.evidence === "manual_resolution",
+        }, "send");
+      });
+    } catch (error) {
+      // Only a send attempt can leave delivery uncertain. Upload never confirms delivery.
+      if (dispatched) {
+        try {
+          ({ outcome } = await localWecom(proof, "outcome"));
+        } catch {
+          // A lost helper response leaves the original action reserved for reconciliation.
+        }
+      }
+      outcome ??= {
+        state: dispatched ? "unknown" : "failed", verifiedAt: now(),
+        code: dispatched ? undefined : error.code,
+        reason: dispatched ? undefined : "External send was not started (" + (error.code ?? "preparation") + ")",
+      };
+    }
+    return recordWecomOutcome(session, intent, claimed.identityHash, outcome);
+  }
+
+  // This is the delivery entry point after the existing report verifier has
+  // completed verify_final. Both channels are bound to one retained HTML.
+  async function deliverWeeklyReport(session, input) {
+    const snapshot = session.snapshot;
+    if (snapshot?.workflowType !== weeklyType || snapshot.configuration?.type !== weeklyType)
+      throw new Error("Frozen weekly configuration is required");
+    const { configurationVersion, configuration, window } = snapshot;
+    const { delivery, wecomDelivery } = configuration;
+    if ((delivery?.enabled || wecomDelivery?.enabled) && typeof options.saveOutcome !== "function")
+      throw new Error("Durable weekly delivery evidence writer required");
+    const local = {
+      workflowId: session.workflowId, installationId: session.installationId,
+      workspaceRoot: input.workspaceRoot, reportPath: input.reportPath,
+    };
+    const { artifactHash } = await localWecom({
+      ...local, runId: session.runId, configurationVersion,
+      verifiedArtifactHash: input.verifiedArtifactHash,
+    }, "freeze");
+    if (artifactHash !== input.verifiedArtifactHash)
+      throw new Error("Final HTML differs from the verified artifact");
+    const result = { artifactHash, email: null, wecom: [], unresolved: [] };
+    const deliveryActionIds = new Set();
+    const addIssue = (actionId, issue, label) => {
+      deliveryActionIds.add(actionId);
+      if (issue.state === "confirmed") return;
+      const code = issue.state === "unknown" || issue.reconcile
+        ? "WORKFLOW_ACTION_UNKNOWN"
+        : (String(issue.code ?? issue.reason).match(/^WORKFLOW_(?:CONTROL_REVOKED|PERMISSION_DENIED|VERSION_INCOMPATIBLE|INSTALLATION_MISMATCH)$/)?.[0]
+          ?? "WORKFLOW_SOURCE_UNAVAILABLE");
+      const next = code === "WORKFLOW_ACTION_UNKNOWN" ? "核对原投递及回执，确认结果后再恢复"
+        : code === "WORKFLOW_SOURCE_UNAVAILABLE" ? "检查该渠道身份和目标是否可达，再恢复原轮"
+        : "核对该渠道的当前版本、指定安装和持续授权";
+      result.unresolved.push({ actionId, code, nextStep: label + "：" + (issue.nextStep ?? next) });
+    };
+    const base = { window, storeNames: configuration.storeNames, deliveryVersion: configurationVersion };
+    if (delivery?.enabled) {
+      const emailIdentity = {
+        ...base, kind: "email", purpose: "weekly_report",
+        recipients: delivery.recipients, sender: delivery.allowedSender,
+      };
+      let intent;
+      try {
+        const current = await getWorkflow({ enterpriseKey: session.enterpriseKey, workflowType: weeklyType });
+        if (current.workflowId !== session.workflowId)
+          throw new Error("Weekly email authorization workflow differs");
+        const recipients = delivery.recipients.map((address) => address.toLowerCase());
+        const revisions = new Set((current.authorizations ?? [])
+          .filter(({ scope, revokedAt }) => revokedAt === null &&
+            scope.kind === "email" && scope.purpose === "weekly_report" &&
+            scope.allowedSender.toLowerCase() === delivery.allowedSender.toLowerCase() &&
+            configuration.storeNames.every((store) => scope.storeNames.includes(store)) &&
+            recipients.every((address) => scope.recipients.some((allowed) => allowed.toLowerCase() === address)))
+          .map(({ scope }) => scope.deliveryVersion));
+        if (revisions.size !== 1)
+          throw Object.assign(new Error("Weekly email requires an unambiguous exact standing grant"),
+            { code: "WORKFLOW_PERMISSION_DENIED" });
+        intent = weeklyIntent(session, { ...emailIdentity, deliveryVersion: [...revisions][0] }, artifactHash);
+        result.email = await sendEmail(session, intent, { ...input.email, artifactHash });
+        if (result.email.reconcile && result.email.state !== "confirmed") {
+          result.email = { ...result.email, intent };
+          const reconciled = await reconcileEmail(session, intent, result.email.action);
+          result.email = { ...result.email, ...reconciled };
+        }
+      } catch (error) {
+        result.email = { ...result.email, state: "incomplete", intent,
+          reason: error.code ?? "Gmail send or verification unavailable" };
+      }
+      addIssue(intent?.actionId ?? weeklyIntent(session, emailIdentity, artifactHash).actionId,
+        result.email, "Gmail 周报附件");
+    }
+    if (wecomDelivery?.enabled) {
+      const { botId, targets } = wecomDelivery;
+      let discovery, discoveryError;
+      try {
+        discovery = await withLease(session, { stage: "wecom_discovery", effect: "read" },
+          () => refreshWecom({ ...local, botId, targets }));
+      } catch (error) {
+        discoveryError = error.code ?? error.message;
+      }
+      const candidates = discovery?.discovery.bots.find((bot) => bot.botId === botId)?.targets ?? [];
+      const failedSetup = discovery?.checks.find((entry) =>
+        ["wecom_cli", "wecom_identity"].includes(entry.capability) && entry.status !== "ready");
+      for (const [index, target] of targets.entries()) {
+        const candidate = candidates.find((candidate) =>
+          candidate.chatId === target.chatId && candidate.chatType === target.chatType);
+        const parts = {};
+        for (const part of ["message", "attachment"]) {
+          const intent = weeklyIntent(session, { ...base, kind: "wecom", botId, target, part }, artifactHash);
+          try {
+            parts[part] = await deliverWecomPart(session, intent, local, Boolean(candidate));
+            if (!candidate && parts[part].state === "failed") {
+              if (discoveryError) parts[part].reason = discoveryError;
+              if (failedSetup) parts[part].nextStep = failedSetup.nextStep;
+            }
+          } catch (error) {
+            parts[part] = { state: "incomplete", actionId: intent.actionId,
+              reason: error.code ?? "WeCom action or verification unavailable" };
+          }
+          parts[part].actionId = intent.actionId;
+          const type = target.chatType === "group" ? "群聊" : "单聊";
+          const destination = candidate?.displayName ?? `第 ${index + 1} 个已选${type}`;
+          addIssue(intent.actionId, parts[part],
+            `企业微信 ${destination} · ${part === "message" ? "报告期消息" : "HTML 附件"}`);
+        }
+        result.wecom.push({ target, ...parts });
+      }
+    }
+    if (delivery?.enabled || wecomDelivery?.enabled) {
+      await options.saveOutcome({
+        runId: session.runId,
+        meta: { stage: "weekly_delivery", effect: "local" },
+        state: result.unresolved.length ? "partial" : "succeeded",
+        endedAt: now(),
+        result,
+      });
+      // Preserve current non-delivery observations and issues before replacing the summary.
+      try {
+        const status = await mcp("get_workflow_status", {
+          workflowId: session.workflowId, runId: session.runId, limit: 1,
+        });
+        const run = status.runs?.find((item) => item.id === session.runId);
+        if (status.workflowId !== session.workflowId || run?.workflowId !== session.workflowId ||
+            run.installationId !== session.installationId || run.finishedAt ||
+            !Object.hasOwn(run, "summary"))
+          throw new Error("Cannot verify the latest summary of this open run");
+        const prior = run.summary;
+        const kept = (prior?.unresolved ?? []).filter((item) => !deliveryActionIds.has(item.actionId));
+        if (result.unresolved.length || kept.length < (prior?.unresolved?.length ?? 0)) {
+          const summary = {
+            phase: "delivering",
+            status: kept.length ? prior.status : result.unresolved.length ? "partial" : "running",
+            observations: prior?.observations ?? [],
+            unresolved: [...kept, ...result.unresolved],
+            cleanup: prior?.cleanup ?? "retained",
+          };
+          if (summary.observations.length + summary.unresolved.length > 100 ||
+              utf8(JSON.stringify(summary)).length > 262144)
+            throw new Error("Central summary limit reached. Prior summary retained; see local delivery evidence.");
+          await mcp("manage_workflow_run", {
+            workflowId: session.workflowId,
+            operation: { kind: "record_summary", ...bind(session), summary },
+          });
+          result.summaryRecorded = true;
+        }
+      } catch (error) {
+        result.summaryRecorded = false;
+        result.summaryError = error.code ?? error.message;
+        await options.saveOutcome({
+          runId: session.runId,
+          meta: { stage: "weekly_delivery_summary", effect: "local" },
+          state: "failed",
+          endedAt: now(),
+          result: { reason: result.summaryError },
+        });
+      }
+    }
+    return result;
+  }
+
   async function reconcileEmail(session, intent, action, continuation) {
     const originalActionId = action?.actionId ?? intent.actionId;
     const persisted = await mcp("record_workflow_action", {
@@ -2043,7 +2375,7 @@
         ).length;
         state.pendingMetadataIncomplete += actions.filter(
           (a) =>
-            ["email", "review_publish"].includes(a.identity.kind) &&
+            ["email", "review_publish", "wecom"].includes(a.identity.kind) &&
             (!a.artifactHash || !a.correlationMarker),
         ).length;
         state.actionPages.push(
@@ -2192,6 +2524,10 @@
     syncJobHistory,
     sendEmail,
     reconcileEmail,
+    deliverWeeklyReport,
+    refreshWecom,
+    probeWecom: (input) => localWecom(input, "probe"),
+    prepareWecomBot: (input) => localWecom(input, "add_bot"),
     closeRun,
     cleanupProof,
     finishedCleanupProof,

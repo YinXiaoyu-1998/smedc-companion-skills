@@ -18,7 +18,7 @@
 
 ## 每任务准备检查
 
-读取运行环境真实工具文档。检查结果用 `workflow.py readiness`，`checks` 按 manifest capability 名给出 `status/nextStep`，另给 `checkedAt/workflowType/mailEnabled`。状态只能是 ready、needs_configuration、needs_login、permission_denied、unsupported、unavailable。未实际检查的能力是 unavailable，不能填 ready。
+读取运行环境真实工具文档。检查结果用 `workflow.py readiness`，`checks` 按 manifest capability 名给出 `status/nextStep`，另给 `checkedAt/workflowType/mailEnabled/wecomEnabled`。状态只能是 ready、needs_configuration、needs_login、permission_denied、unsupported、unavailable。未实际检查的能力是 unavailable，不能填 ready。
 
 - configuration：实时兼容服务、已保存精确企业／来源账号／来源集团品牌绑定、门店映射和独立任务选择。未知门店 needs_configuration；不是闭店。
 - permissions：用 `get_my_permissions` 核对当前有效 admin，以及任务实际需要读取的资料范围和密级。从所选任务详情核对当前持续授权的操作种类和门店。每日入库用 `query_enterprise_workflows` 的 detail 读取目标企业的每日任务、采集范围和持续授权。对每个选定门店和报表，找到一条仍有效（`revokedAt: null`）的 `upload` 记录，同时包含该门店和所需类别。套餐销售可用同店的 `dishes` 或历史 `combo_sales`，普通菜品销售需要 `dishes`，其他报表按原数据集匹配。任一组合缺失即记 `permission_denied` 并列出门店和报表；无法读回记为 `unavailable`。全部覆盖后才继续读取原件。依靠 `dishes` 采集套餐的任务还须核实宿主实际锁定的工作流包至少为 1.0.14。运行时仍按服务端动作检查执行。
@@ -29,6 +29,8 @@
 - host_schedule / host_timezone / host_model：原生独立本地 cron、系统 Asia/Shanghai、实际支持的模型与推理选项；缺失就暂停。迁移保留旧任务模型和推理设置，不擅自降级。
 - assignment：中央指定 installationId、epoch 与本机登记一致。到期租约不自动授权另一台机器。
 - email_identity / sent_mail_lookup：仅影响启用的邮件阶段，分别检查 Gmail 当前身份和可用的已发送查询／读回。Gmail 缺失仍允许本地报告和独立采集。收件人可为任何邮箱，不增加抄送、密送或隐式收件人。
+
+- wecom_cli / wecom_identity / wecom_targets：自然周驾驶舱仅在启用企微或管理员主动准备该渠道时检查。按[企业微信](wecom.md)核对独立机器人授权、官方 CLI／Skill 及已选目标。先做只读准备；指定电脑后刷新候选并回读原安装登记。企微依赖失败不阻塞本地报告及已授权的 Gmail。
 
 通过 `manage_workflow_installation` register / record_checks 保存随机非秘密 installationId、设备别名、包版本和真实检查。`firstRunVerification:not_run`；真实已授权运行后才能记录 verified / partial / failed。不要为检查发送测试邮件或发布顾客回复。
 

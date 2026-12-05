@@ -94,10 +94,13 @@ def window(value):
 def readiness(value):
     definition = manifest()["workflows"][value["workflowType"]]
     checks = []
+    wecom_checks = {"wecom_cli", "wecom_identity", "wecom_targets"}
     for capability in [
         *definition["capabilities"],
         *definition.get("optionalCapabilities", []),
     ]:
+        if capability in wecom_checks and not value.get("wecomEnabled"):
+            continue
         observed = value["checks"].get(
             capability,
             {"status": "unavailable", "nextStep": "Run the actual capability check"},
@@ -141,10 +144,15 @@ def readiness(value):
         for c in checks
         if c["capability"] in {"email_identity", "sent_mail_lookup"}
     )
+    wecom_ready = not value.get("wecomEnabled") or (
+        value["workflowType"] == "weekly-business-report" and all(
+            c["status"] == "ready" for c in checks if c["capability"] in wecom_checks
+        )
+    )
     return {
         "checks": checks,
         "localReady": local_ready,
-        "deliveryReady": mail_ready,
+        "deliveryReady": mail_ready and wecom_ready,
         "firstRunVerification": "not_run",
         "installationState": "paused",
     }
@@ -172,6 +180,7 @@ def main():
             "review-sync-intent",
             "prepare-workspace",
             "execution-plan",
+            "wecom",
         ],
     )
     source = parser.add_mutually_exclusive_group(required=True)
@@ -181,7 +190,11 @@ def main():
     args = parser.parse_args()
     try:
         value = json.loads(args.json) if args.json is not None else load(args.input)
-        if args.operation == "execution-plan":
+        if args.operation == "wecom":
+            from wecom import operate
+
+            result = operate(value)
+        elif args.operation == "execution-plan":
             from execution import plan
 
             result = plan(value)
