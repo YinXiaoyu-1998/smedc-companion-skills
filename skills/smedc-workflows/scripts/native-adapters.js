@@ -1685,7 +1685,7 @@
           reason: outcome.reason ?? (state === "failed" ? "WeCom declined the exact send" :
             "WeCom send acknowledgment unavailable. Verify the original conversation before resolving.") };
     await record(session, receipt);
-    return { state, receipt, reconcile: state === "unknown" };
+    return { state, receipt, reconcile: state === "unknown", code: outcome.code };
   }
 
   async function deliverWecomPart(session, intent, local, reachable) {
@@ -1760,6 +1760,7 @@
       }
       outcome ??= {
         state: dispatched ? "unknown" : "failed", verifiedAt: now(),
+        code: dispatched ? undefined : error.code,
         reason: dispatched ? undefined : "External send was not started (" + (error.code ?? "preparation") + ")",
       };
     }
@@ -1791,12 +1792,12 @@
       if (issue.state === "confirmed") return;
       const code = issue.state === "unknown" || issue.reconcile
         ? "WORKFLOW_ACTION_UNKNOWN"
-        : (String(issue.reason).match(/^WORKFLOW_(?:CONTROL_REVOKED|PERMISSION_DENIED|VERSION_INCOMPATIBLE|INSTALLATION_MISMATCH)$/)?.[0]
+        : (String(issue.code ?? issue.reason).match(/^WORKFLOW_(?:CONTROL_REVOKED|PERMISSION_DENIED|VERSION_INCOMPATIBLE|INSTALLATION_MISMATCH)$/)?.[0]
           ?? "WORKFLOW_SOURCE_UNAVAILABLE");
       const next = code === "WORKFLOW_ACTION_UNKNOWN" ? "核对原投递及回执，确认结果后再恢复"
         : code === "WORKFLOW_SOURCE_UNAVAILABLE" ? "检查该渠道身份和目标是否可达，再恢复原轮"
         : "核对该渠道的当前版本、指定安装和持续授权";
-      result.unresolved.push({ actionId, code, nextStep: label + "：" + next });
+      result.unresolved.push({ actionId, code, nextStep: label + "：" + (issue.nextStep ?? next) });
     };
     const base = { window, storeNames: configuration.storeNames, deliveryVersion: configurationVersion };
     if (delivery?.enabled) {
@@ -1844,6 +1845,8 @@
         discoveryError = error.code ?? error.message;
       }
       const candidates = discovery?.discovery.bots.find((bot) => bot.botId === botId)?.targets ?? [];
+      const failedSetup = discovery?.checks.find((entry) =>
+        ["wecom_cli", "wecom_identity"].includes(entry.capability) && entry.status !== "ready");
       for (const [index, target] of targets.entries()) {
         const candidate = candidates.find((candidate) =>
           candidate.chatId === target.chatId && candidate.chatType === target.chatType);
@@ -1852,8 +1855,10 @@
           const intent = weeklyIntent(session, { ...base, kind: "wecom", botId, target, part }, artifactHash);
           try {
             parts[part] = await deliverWecomPart(session, intent, local, Boolean(candidate));
-            if (!candidate && discoveryError && parts[part].state === "failed")
-              parts[part].reason = discoveryError;
+            if (!candidate && parts[part].state === "failed") {
+              if (discoveryError) parts[part].reason = discoveryError;
+              if (failedSetup) parts[part].nextStep = failedSetup.nextStep;
+            }
           } catch (error) {
             parts[part] = { state: "incomplete", actionId: intent.actionId,
               reason: error.code ?? "WeCom action or verification unavailable" };

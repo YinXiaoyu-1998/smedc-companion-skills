@@ -1931,6 +1931,7 @@ test("revoked WeCom control between intent and dispatch blocks the exact send", 
   const result = await f.native.deliverWeeklyReport(f.session, f.input);
   assert.equal(result.wecom[0].message.state, "failed");
   assert.equal(result.wecom[0].attachment.state, "failed");
+  assert.equal(f.summaries[0].unresolved[0].code, "WORKFLOW_CONTROL_REVOKED");
   assert.deepEqual(f.provider, ["reachable-person/message", "reachable-person/attachment"]);
 });
 
