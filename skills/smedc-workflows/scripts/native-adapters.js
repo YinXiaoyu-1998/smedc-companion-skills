@@ -1788,7 +1788,9 @@
     if (artifactHash !== input.verifiedArtifactHash)
       throw new Error("Final HTML differs from the verified artifact");
     const result = { artifactHash, email: null, wecom: [], unresolved: [] };
+    const deliveryActionIds = new Set();
     const addIssue = (actionId, issue, label) => {
+      deliveryActionIds.add(actionId);
       if (issue.state === "confirmed") return;
       const code = issue.state === "unknown" || issue.reconcile
         ? "WORKFLOW_ACTION_UNKNOWN"
@@ -1880,33 +1882,45 @@
         endedAt: now(),
         result,
       });
-      // Keep actionable partial results visible while the original run remains resumable.
-      const prior = input.summary ?? session.summary;
-      const kept = (prior?.unresolved ?? []).filter((item) =>
-        !/^weekly-(?:email|wecom)-[a-f0-9]{40}$/.test(item.actionId ?? ""));
-      if (result.unresolved.length || kept.length < (prior?.unresolved?.length ?? 0)) {
-        const unresolved = [...kept, ...result.unresolved];
-        const observations = prior?.observations ?? [];
-        // Full evidence remains local if the central summary reaches its item limit.
-        try {
+      // Preserve current non-delivery observations and issues before replacing the summary.
+      try {
+        const status = await mcp("get_workflow_status", {
+          workflowId: session.workflowId, runId: session.runId, limit: 1,
+        });
+        const run = status.runs?.find((item) => item.id === session.runId);
+        if (status.workflowId !== session.workflowId || run?.workflowId !== session.workflowId ||
+            run.installationId !== session.installationId || run.finishedAt ||
+            !Object.hasOwn(run, "summary"))
+          throw new Error("Cannot verify the latest summary of this open run");
+        const prior = run.summary;
+        const kept = (prior?.unresolved ?? []).filter((item) => !deliveryActionIds.has(item.actionId));
+        if (result.unresolved.length || kept.length < (prior?.unresolved?.length ?? 0)) {
+          const summary = {
+            phase: "delivering",
+            status: kept.length ? prior.status : result.unresolved.length ? "partial" : "running",
+            observations: prior?.observations ?? [],
+            unresolved: [...kept, ...result.unresolved],
+            cleanup: prior?.cleanup ?? "retained",
+          };
+          if (summary.observations.length + summary.unresolved.length > 100 ||
+              utf8(JSON.stringify(summary)).length > 262144)
+            throw new Error("Central summary limit reached. Prior summary retained; see local delivery evidence.");
           await mcp("manage_workflow_run", {
             workflowId: session.workflowId,
-            operation: {
-              kind: "record_summary", ...bind(session),
-              summary: {
-                phase: "delivering",
-                status: unresolved.length ? "partial" : "running",
-                observations: observations.slice(0, Math.max(0, 100 - unresolved.length)),
-                unresolved: unresolved.slice(0, 100),
-                cleanup: "retained",
-              },
-            },
+            operation: { kind: "record_summary", ...bind(session), summary },
           });
           result.summaryRecorded = true;
-        } catch (error) {
-          result.summaryRecorded = false;
-          result.summaryError = error.code ?? "Central partial summary unavailable";
         }
+      } catch (error) {
+        result.summaryRecorded = false;
+        result.summaryError = error.code ?? error.message;
+        await options.saveOutcome({
+          runId: session.runId,
+          meta: { stage: "weekly_delivery_summary", effect: "local" },
+          state: "failed",
+          endedAt: now(),
+          result: { reason: result.summaryError },
+        });
       }
     }
     return result;

@@ -1743,7 +1743,7 @@ function weeklyDeliveryFixture({ email = false } = {}) {
     ["reachable-group/attachment", "failed"],
     ["reachable-person/attachment", "unknown"],
   ]);
-  let revoke, discovery, emailRequest, loseHostResponse, version = "0.28.0";
+  let revoke, discovery, emailRequest, loseHostResponse, currentSummary = null, version = "0.28.0";
   const assertLocalBinding = (value) => {
     assert.equal(value.workflowId, "weekly");
     assert.equal(value.installationId, "device");
@@ -1758,11 +1758,15 @@ function weeklyDeliveryFixture({ email = false } = {}) {
           configurationSchemaVersion: 1, minimumLauncherVersion: "0.17.0" },
       };
     },
-    mcp__smedc__get_workflow_status: async () => ({
+    mcp__smedc__get_workflow_status: async ({ runId }) => ({
       workflowId: "weekly", enterpriseKey: "demo", workflowType: "weekly-business-report",
       assignedInstallationId: "device",
       installations: [{ installationId: "device", launcherVersion: version,
         readinessChecks: [], firstRunVerification: "not_run" }],
+      runs: runId === "run" ? [{
+        id: "run", workflowId: "weekly", installationId: "device",
+        finishedAt: null, summary: currentSummary,
+      }] : [],
     }),
     mcp__smedc__manage_workflow_installation: async ({ operation }) => {
       assert.equal(operation.kind, "record_checks");
@@ -1770,7 +1774,10 @@ function weeklyDeliveryFixture({ email = false } = {}) {
       return { installationId: "device", readinessChecks: operation.checks };
     },
     mcp__smedc__manage_workflow_run: async ({ operation }) => {
-      if (operation.kind === "record_summary") summaries.push(operation.summary);
+      if (operation.kind === "record_summary") {
+        currentSummary = operation.summary;
+        summaries.push(currentSummary);
+      }
       if (operation.kind === "check_actions") {
         if (revoke?.(operation.actions[0], actions))
           return { isError: true, structuredContent: { error: { code: "WORKFLOW_CONTROL_REVOKED" } } };
@@ -1876,6 +1883,7 @@ function weeklyDeliveryFixture({ email = false } = {}) {
     revokeWhen: (predicate) => { revoke = predicate; },
     loseHostResponseFor: (key) => { loseHostResponse = key; },
     setVersion: (oldVersion) => { version = oldVersion; },
+    setSummary: (summary) => { currentSummary = summary; },
   };
 }
 
@@ -1943,4 +1951,28 @@ test("old launcher blocks WeCom checks and dispatch while local verified HTML re
   assert.match(result.wecom[0].message.reason, /WORKFLOW_VERSION_INCOMPATIBLE/);
   assert.equal(f.provider.length, 0);
   assert.equal(f.actions.size, 0);
+});
+
+
+test("weekly delivery preserves current non-delivery summary entries and reports overflow locally", async () => {
+  const prior = {
+    phase: "delivering", status: "needs_attention", cleanup: "retained",
+    observations: [{ dataset: "business", storeName: "Demo" }],
+    unresolved: [{ code: "WORKFLOW_SOURCE_UNAVAILABLE", actionId: "download-original", nextStep: "Check original" }],
+  };
+  const f = weeklyDeliveryFixture();
+  f.setSummary(prior);
+  await f.native.deliverWeeklyReport(f.session, f.input);
+  assert.deepEqual(f.summaries[0].observations, prior.observations);
+  assert.deepEqual(f.summaries[0].unresolved[0], prior.unresolved[0]);
+  assert.equal(f.summaries[0].status, "needs_attention");
+
+  const full = weeklyDeliveryFixture();
+  full.setSummary({ ...prior, observations: Array(99).fill(prior.observations[0]) });
+  const result = await full.native.deliverWeeklyReport(full.session, full.input);
+  assert.equal(full.summaries.length, 0);
+  assert.equal(result.summaryRecorded, false);
+  assert.match(result.summaryError, /Prior summary retained/);
+  assert.ok(full.journal.some((entry) => entry.meta.stage === "weekly_delivery_summary"
+    && entry.result.reason === result.summaryError));
 });
