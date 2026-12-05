@@ -517,6 +517,29 @@ class WorkflowCliTests(unittest.TestCase):
         self.assertTrue(value["localReady"])
         self.assertFalse(value["deliveryReady"])
         self.assertEqual(value["firstRunVerification"], "not_run")
+        self.assertFalse(any(c["capability"].startswith("wecom_") for c in value["checks"]))
+
+        checks.update({
+            name: {"status": "ready", "nextStep": ""}
+            for name in ("wecom_cli", "wecom_identity", "wecom_targets")
+        })
+        result, value = self.run_cli(
+            "readiness",
+            {
+                "workflowType": "weekly-business-report",
+                "checks": checks,
+                "wecomEnabled": True,
+                "checkedAt": "2026-11-02T00:00:00Z",
+            },
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue(value["localReady"])
+        self.assertTrue(value["deliveryReady"])
+        self.assertEqual(
+            [c["capability"] for c in value["checks"] if c["capability"].startswith("wecom_")],
+            ["wecom_cli", "wecom_identity", "wecom_targets"],
+        )
+
 
     def test_installer_copies_only_selected_dependency_closure_and_is_idempotent(self):
         with tempfile.TemporaryDirectory() as temporary:

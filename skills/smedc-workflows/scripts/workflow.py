@@ -94,10 +94,13 @@ def window(value):
 def readiness(value):
     definition = manifest()["workflows"][value["workflowType"]]
     checks = []
+    wecom_checks = {"wecom_cli", "wecom_identity", "wecom_targets"}
     for capability in [
         *definition["capabilities"],
         *definition.get("optionalCapabilities", []),
     ]:
+        if capability in wecom_checks and not value.get("wecomEnabled"):
+            continue
         observed = value["checks"].get(
             capability,
             {"status": "unavailable", "nextStep": "Run the actual capability check"},
@@ -143,9 +146,7 @@ def readiness(value):
     )
     wecom_ready = not value.get("wecomEnabled") or (
         value["workflowType"] == "weekly-business-report" and all(
-            c["status"] == "ready" for c in checks if c["capability"] in {
-                "wecom_cli", "wecom_identity", "wecom_targets",
-            }
+            c["status"] == "ready" for c in checks if c["capability"] in wecom_checks
         )
     )
     return {
