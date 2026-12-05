@@ -65,7 +65,14 @@ def plan(value):
     else:
         previous = []
         for stage in stages:
-            applicable = stage != "deliver_optional" or config.get("delivery", {}).get("enabled", False)
+            applicable = True
+            if stage == "deliver_optional":
+                applicable = config.get("delivery", {}).get("enabled", False) or config.get(
+                    "wecomDelivery", {}
+                ).get("enabled", False)
+            if stage == "retain_final_report":
+                # Keep the verified file locally even when an enabled channel is unresolved.
+                previous = ["verify_final"]
             add(stage, stage, base, previous, applicable)
             previous = [stage]
 

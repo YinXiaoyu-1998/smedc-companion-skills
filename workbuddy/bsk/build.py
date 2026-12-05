@@ -373,6 +373,10 @@ SECTION_REPLACEMENTS = {
 FULL_FILE_REPLACEMENTS = {
     "smedc-workflows/browser.md": WORKFLOW_BROWSER_REF,
     "smedc-workflows/gmail.md": HOST_REF_NOTE,
+    "smedc-workflows/wecom.md": """# 企业微信周报投递
+
+此适配依赖已验证的 Codex 原生定时运行入口。WorkBuddy 继续支持驾驶舱生成和本机留存；配置打开企微时，请在企业智脑的「自动任务」页将工作流指定给已验证的 Codex 安装。
+""",
     "smedc-workflows/installation.md": """# WorkBuddy 安装与升级
 
 ## 升级本机定时任务
