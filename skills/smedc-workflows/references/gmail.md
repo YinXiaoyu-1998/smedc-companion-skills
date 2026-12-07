@@ -21,6 +21,8 @@
 
 ## 结果未知
 
+适配器先持久保存派发检查点，再复核当前设置并调用 Gmail。复核拒绝且尚未调用 Gmail 时，原动作记为 `failed/request_rejected`，原因保留中央错误码。
+
 超时／响应丢失不重发。`native.reconcileEmail(session,intent,action,continuation)` 先从中央 get 原动作的完整身份、artifactHash 与 marker，再用 in:sent＋原 marker 查询。逐页核对，保存 continuation 的 pageToken/matchedIds，完整结束后只接受唯一精确匹配。
 
 未知恢复没有本次明确发送回执的绑定，单凭相同主题、文件名、摘要或预览不能确认原 artifact。必须有实际可取的原 body／附件字节匹配哈希及准确身份；若只见附件标识、内容截断或能力不足，继续 unknown 并列具体证据缺口，可由用户明确的人工核对解决。不能合成 MIME 哈希，不能换 marker/deliveryVersion 重发。零命中也不证明未执行。

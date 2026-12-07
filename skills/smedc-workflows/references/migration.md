@@ -39,6 +39,8 @@ agent 在私有目录生成迁移描述 JSON，用户只审阅业务差异，不
 
 `native.migrate` 调 migration_preview、逐页 migration_append、migration_seal。原子保存每次 migrationId/version/摘要，失败恢复同一流；封口后不再追加。用户核对字段去向、未解决项和封口后的 confirmationDigest，再 `native.advanceMigration` 分别 validated 和 imported；每调用只处理一批，complete=false 时继续同阶段，不能提前切宿主。
 
+换用兼容宿主后，仍可提交已保存、尚无 migrationId 的旧迁移包。适配器从预览请求移除旧授权字段，并沿用原来源哈希、批次及摘要。
+
 `native.verifyMigrationReadback` 使用 migration_get 分页读取全部批次，逐页哈希／顺序／计数／全链核对并保存到本机。检查全部业务配置、历史身份及必要例外都能从中央读回，而不是只看第一页或 imported 标签。导入保持中央 paused，不激活旧企业 orderScope-required，不更改现有任务。
 
 ## 切换及旧机丢失

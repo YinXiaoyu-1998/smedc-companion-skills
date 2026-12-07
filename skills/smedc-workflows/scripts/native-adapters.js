@@ -69,9 +69,10 @@
     }
     return data.data ?? data;
   }
-  async function call(name, input) {
+  async function call(name, input, onDispatch) {
     if (typeof tools[name] !== "function")
       throw new Error("unsupported: missing native tool " + name);
+    onDispatch?.();
     return unwrap(await tools[name](input));
   }
   async function mcp(name, input) {
@@ -970,7 +971,7 @@
     } while (cursor);
     return summary;
   }
-  async function withLease(session, meta, invoke, save = options.saveOutcome) {
+  async function withLease(session, meta, invoke, save = options.saveOutcome, didDispatch) {
     const factual =
       meta.factualReceipt === true &&
       meta.effect === "local" &&
@@ -1034,10 +1035,12 @@
       result?.isError === true ||
       (result?.exit_code !== undefined && result.exit_code !== 0);
     const unfinished = Boolean(result?.session_id);
+    const dispatchSkipped = meta.effect === "external_write" && didDispatch?.() === false;
+    const uncertainLease = loss && !factual && !dispatchSkipped;
     const state =
       unfinished ||
-      (loss && !factual) ||
-      ((thrown || returnedError) && meta.effect === "external_write")
+      uncertainLease ||
+      ((thrown || returnedError) && meta.effect === "external_write" && !dispatchSkipped)
         ? "unknown"
         : thrown || returnedError
           ? "failed"
@@ -1062,7 +1065,7 @@
         : {}),
       ...(loss ? { leaseError: String(loss.message ?? loss) } : {}),
     });
-    if (loss && !factual) {
+    if (uncertainLease) {
       const error = new Error(
         "Run lease lost during operation; retained result requires reconciliation",
       );
@@ -1553,9 +1556,8 @@
         action,
       };
     }
-    // Recheck current control immediately before the external action, after durable intent.
-    await check(session, intent);
-    let sent;
+    let sent, refusal;
+    let dispatched = false;
     try {
       sent = await withLease(
         session,
@@ -1564,16 +1566,49 @@
           effect: "external_write",
           actionId: intent.actionId,
         },
-        () =>
-          call(names.send, {
+        async () => {
+          // The journal write can outlast the current workflow settings.
+          try {
+            const permission = await check(session, intent);
+            if (permission.allowed !== true)
+              throw Object.assign(new Error("Gmail dispatch requires an allowed workflow action"), {
+                code: "WORKFLOW_PERMISSION_DENIED",
+              });
+            if (session.leaseLost)
+              throw Object.assign(new Error("Run lease lost before Gmail dispatch"), {
+                code: "WORKFLOW_CONTROL_REVOKED",
+              });
+          } catch (error) {
+            refusal = error;
+            throw error;
+          }
+          return call(names.send, {
             to: intent.identity.recipients.join(", "),
             from_address: intent.identity.sender,
             subject,
             payload: mail.payload,
             response_fields: ["id", "thread_id"],
-          }),
+          }, () => { dispatched = true; });
+        },
+        undefined,
+        () => dispatched,
       );
     } catch (error) {
+      if (!dispatched) {
+        const rejected = refusal ?? error;
+        try {
+          await record(session, {
+            actionId: intent.actionId,
+            state: "failed",
+            evidence: "request_rejected",
+            reason: "Gmail send was not started (" + (rejected.code ?? "preparation") + ")",
+            verifiedAt: now(),
+          });
+        } catch (receiptError) {
+          rejected.receiptError = receiptError;
+        }
+        throw rejected;
+      }
       await record(session, {
         actionId: intent.actionId,
         state: "unknown",
@@ -2167,9 +2202,18 @@
   async function migrate(workflowId, bundle, saved, save) {
     const operate = (operation) =>
       mcp("manage_workflow_installation", { workflowId, operation });
-    let state =
-      saved.migration ??
-      (await operate({ kind: "migration_preview", manifest: bundle.manifest }));
+    let state = saved.migration;
+    if (!state) {
+      // A locally stored legacy preview may predate the configuration-only contract.
+      const { workflows, ...manifest } = bundle.manifest;
+      state = await operate({
+        kind: "migration_preview",
+        manifest: {
+          ...manifest,
+          workflows: workflows.map(({ authorizations, ...workflow }) => workflow),
+        },
+      });
+    }
     saved.migration = state;
     await save(saved);
     if (state.sealedAt) return state;
