@@ -10,7 +10,7 @@ agent 在私有目录生成迁移描述 JSON，用户只审阅业务差异，不
 
 描述字段：integration、targetVersion、workflows、sources。
 
-- workflows 为目标稳定 workflowId、严格中央 configuration、authorizations 和 taskSource（来源 id）。授权是从现行明确授权核对出的迁移草案，不从 installed 技能或安装操作推断。
+- workflows 为目标稳定 workflowId、严格中央 configuration 和 taskSource（来源 id）。复用已核实的采集、发布、邮件及企微设置。旧授权字段的去向记为 obsolete，原动作和回执继续保留。
 - sources 每项有随机／通用 `id`、`kind`、规范绝对 path、可选 expectedSha256、所属 workflowId。kind 只允许 task、settings、policy、groups、receipts、control、evidence。任一文件变化使来源摘要变化，不覆盖既有已确认预览。
 - task：完整真实 TOML，固定 observedAt。references 列出所需来源 id；promptDecisions 为 prompt 全部非空规则的精确 excerpt 及去向。不得只把 prompt 当完整配置。activeRun=true 立即阻塞，旧锁不能按年龄被夺取。
 - settings/groups：fields 对每一个顶层字段声明 source JSON pointer 和 destination。central 要求 target JSON pointer 及与目标完全相同的值；仅允许 identity、named_groups（旧 groups 字典→中央具名数组）、recipient_list、review_policy:字段名 和 ignored_review_identities 转换。四个已知 policy 字段各自核对精确语义，再映射到同一 executionPolicy 预设；忽略身份转换须显式 sourceAccountRef，唯一核对中央来源映射。local_evidence/obsolete 必须在预览说明原因；needs_review 阻塞。未处理字段、两份来源不一致都阻塞，不能默认后一份覆盖。
@@ -22,7 +22,7 @@ agent 在私有目录生成迁移描述 JSON，用户只审阅业务差异，不
 
 明确排除的来源店铺使用现有 integration.exclusions，每项保留 product/accountRef/channel、稳定来源 ID（有则优先）或精确全名及 reason；真实名单只保存企业配置。已有明确排除决定按原记录迁入，不因迁移再次要求选择；旧“所有未映射均闭店”规则需由用户确认改为有限排除名单＋未知店 needs_configuration。当前会话已有确认即复用，在迁移预览中记录依据，不重复确认。排除不等于闭店、不删除历史，不自动扩展到其他账号或渠道；已映射但未被任务选择也不等于闭店。未知来源保留待配置，不能暗中扩容或自动排除。
 
-报表的关联名称优先、原品项数量与餐具收费分列属于官方固定实现。升级时逐目录合并遗漏的通用能力并验证，不迁成企业开关，也不以保留本机渲染补丁代替官方实现。日期、分组、门店、收件人与授权仍属企业设置。
+报表的关联名称优先、原品项数量与餐具收费分列属于官方固定实现。升级时逐目录合并遗漏的通用能力并验证，不迁成企业开关，也不以保留本机渲染补丁代替官方实现。日期、分组、门店及投递目标仍属企业设置。
 
 ## 不支持的旧容器：私有规范投影
 
@@ -39,11 +39,13 @@ agent 在私有目录生成迁移描述 JSON，用户只审阅业务差异，不
 
 `native.migrate` 调 migration_preview、逐页 migration_append、migration_seal。原子保存每次 migrationId/version/摘要，失败恢复同一流；封口后不再追加。用户核对字段去向、未解决项和封口后的 confirmationDigest，再 `native.advanceMigration` 分别 validated 和 imported；每调用只处理一批，complete=false 时继续同阶段，不能提前切宿主。
 
-`native.verifyMigrationReadback` 使用 migration_get 分页读取全部批次，逐页哈希／顺序／计数／全链核对并保存到本机。检查全部配置、授权、历史身份及必要例外都能从中央读回，而不是只看第一页或 imported 标签。导入保持中央 paused，不激活旧企业 orderScope-required，不更改现有任务。
+换用兼容宿主后，仍可提交已保存、尚无 migrationId 的旧迁移包。适配器从预览请求移除旧授权字段，并沿用原来源哈希、批次及摘要。
+
+`native.verifyMigrationReadback` 使用 migration_get 分页读取全部批次，逐页哈希／顺序／计数／全链核对并保存到本机。检查全部业务配置、历史身份及必要例外都能从中央读回，而不是只看第一页或 imported 标签。导入保持中央 paused，不激活旧企业 orderScope-required，不更改现有任务。
 
 ## 切换及旧机丢失
 
-旧机可用：先用原生工具暂停旧实际任务，读回状态；等待已发动作核验、处理未知并释放租约。新机读取中央现有企业／门店／邮箱／分组／授权，只完成官方登录、两个美团入口、Gmail、目录和宿主能力检查；不要求重新配置业务。
+旧机可用：先用原生工具暂停旧实际任务，读回状态；等待已发动作核验、处理未知并释放租约。新机复用中央保存的企业、门店、邮箱、分组、发布及企微设置，完成官方登录、目录和宿主能力检查，并验证启用的来源、Gmail 和企微渠道。
 
 在目标机安装官方固定工作流包，由新提示词调用该包的 invocation，按 [临时文件清理](runtime.md#临时文件清理) 收尾。每日收货单按 [中央逐单对账](execution.md#收货单逐单对账) 查旧批次和状态。旧机已清理的临时副本无需复制，未完成轮仍保留恢复所需原件和采集证据。核对旧 prompt 中已由新包接管的留存规则后，在迁移清单登记为 obsolete。
 
@@ -91,4 +93,4 @@ const state = await native.restoreMachine(
 
 ## 原有企微周报换机
 
-复用中央保存的企微配置、原动作和回执历史。在新机的既有安装或专属工作目录按[企业微信](wecom.md)为中央已选的同一业务机器人重新做官方 Bot ID＋Secret 交互授权。确认指定安装切换后，刷新并核对精确会话身份和可达状态。凭据仍由本机官方 CLI 管理。缺失的会话请在企微恢复后刷新；选用其他机器人或目标需回到管理台预览并确认。已确认和未知的投递沿用中央状态。
+复用中央保存的企微配置、原动作和回执历史。在新机的既有安装或专属工作目录按[企业微信](wecom.md)为中央已选的同一业务机器人重新做官方 Bot ID＋Secret 交互授权。确认指定安装切换后，刷新并核对精确会话身份和可达状态。凭据仍由本机官方 CLI 管理。缺失的会话请在企微恢复后刷新；选用其他机器人或目标在管理台保存对应投递设置。已确认和未知的投递沿用中央状态。

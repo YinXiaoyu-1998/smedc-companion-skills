@@ -132,7 +132,10 @@ def task(value):
             for name, names in grouped.items()
         ],
         "sourceIdentityMappings": mappings,
-        "replyWhitelist": config["publication"]["storeNames"] or config["storeNames"],
+        "draftStoreNames": config["storeNames"],
+        "replyWhitelist": (
+            config["publication"]["storeNames"] if config["publication"]["enabled"] else []
+        ),
         "ignoredRecords": [],
         "ignoredReviewIdentities": config.get("ignoredReviewIdentities", []),
         "executionPolicy": PRESET,

@@ -134,6 +134,7 @@ test("revoked live control blocks a native Gmail send", async () => {
         actionId: "a",
         identity: {
           kind: "email",
+          purpose: "review_drafts",
           sender: "sender@example.test",
           recipients: ["receiver@example.test"],
         },
@@ -149,7 +150,19 @@ test("revoked live control blocks a native Gmail send", async () => {
   );
   assert.equal(sends, 0);
 });
-test("readback confirms the exact sent artifact without a manual-resolution bypass", async () => {
+test("exception email has no business settings and never reaches Gmail", async () => {
+  const native = factory()({});
+  await assert.rejects(
+    native.sendEmail({}, {
+      actionId: "exception",
+      identity: { kind: "email", purpose: "exception" },
+      artifactHash: "hash",
+      correlationMarker: "marker",
+    }, {}),
+    { code: "WORKFLOW_PERMISSION_DENIED" },
+  );
+});
+test("stale email preflight refreshes readiness before claiming and confirms the exact sent artifact", async () => {
   const crypto = require("node:crypto");
   const content = "<html>Final report</html>";
   const hash = crypto.createHash("sha256").update(content).digest("hex");
@@ -194,11 +207,14 @@ test("readback confirms the exact sent artifact without a manual-resolution bypa
         refreshed = true;
         return { ...installation, readinessChecks: operation.checks };
       },
-      mcp__smedc__manage_workflow_run: async () => ({ ok: true }),
-      mcp__smedc__record_workflow_action: async (input) => {
-        if (input.operation.kind === "intent" && ++claims === 1)
+      mcp__smedc__manage_workflow_run: async ({ operation }) => {
+        if (operation.kind === "check_actions" && !refreshed)
           return { error: { code: "WORKFLOW_SOURCE_UNAVAILABLE" } };
-        if (input.operation.kind === "intent")
+        return { allowed: true };
+      },
+      mcp__smedc__record_workflow_action: async (input) => {
+        if (input.operation.kind === "intent") {
+          claims++;
           return {
             actions: [
               {
@@ -209,12 +225,13 @@ test("readback confirms the exact sent artifact without a manual-resolution bypa
               },
             ],
           };
+        }
         receipt = input.operation.receipts[0];
         return { recorded: 1, receipts: [receipt] };
       },
       mcp__codex_apps__gmail_send_email: async () => {
         assert.equal(refreshed, true);
-        assert.equal(claims, 2);
+        assert.equal(claims, 1);
         return { id: "provider-id" };
       },
       mcp__codex_apps__gmail_read_email_thread: async () => ({
@@ -318,9 +335,9 @@ test("host activation is refused when the central assignment belongs to another 
       assignedInstallationId: "another",
       capability: {
         id: "enterprise-workflows-v1",
-        version: "1.0.0",
+        version: "1.1.0",
         configurationSchemaVersion: 1,
-        minimumLauncherVersion: "0.17.0",
+        minimumLauncherVersion: "0.29.0",
       },
     }),
     mcp__codex_app__automation_update: async () => {
@@ -369,7 +386,7 @@ test("an unknown send is reconciled after a fresh task context without sending a
     correlationMarker: "stable-marker",
   };
   const tools = {
-    mcp__smedc__manage_workflow_run: async () => ({}),
+    mcp__smedc__manage_workflow_run: async () => ({ allowed: true }),
     mcp__smedc__record_workflow_action: async ({ operation }) => {
       if (operation.kind === "intent")
         return {
@@ -455,6 +472,49 @@ test("an unknown send is reconciled after a fresh task context without sending a
   assert.equal(sends, 1);
   assert.equal(resolution.receiptId, "original-provider-id");
 });
+test("a stored legacy migration bundle previews without grants and keeps its original hashes", async () => {
+  const sourceSnapshotHash = "a".repeat(64);
+  const workflow = {
+    workflowId: "weekly",
+    configuration: { type: "weekly-business-report", storeNames: ["Demo"] },
+    completedActions: [],
+    unresolved: [],
+  };
+  const source = {
+    ...workflow,
+    authorizations: [{ kind: "email" }],
+  };
+  const chunk = [{ workflowId: workflow.workflowId, completedActions: [], unresolved: [] }];
+  const page = { sequence: 1, chunk, chunkHash: "b".repeat(64) };
+  const bundle = {
+    manifest: { sourceSnapshotHash, targetVersion: 2, workflows: [source] },
+    pages: [page],
+    chunkCount: 2,
+    recordCount: 0,
+    chunksDigest: "c".repeat(64),
+  };
+  const operations = [];
+  const native = factory()({
+    mcp__smedc__manage_workflow_installation: async ({ workflowId, operation }) => {
+      assert.equal(workflowId, "weekly");
+      operations.push(JSON.parse(JSON.stringify(operation)));
+      return { migrationId: "original", version: operations.length,
+        ...(operation.kind === "migration_seal" ? { sealedAt: "now" } : {}) };
+    },
+  });
+  const state = await native.migrate("weekly", bundle, {}, async () => {});
+  assert.equal(state.migrationId, "original");
+  assert.deepEqual(operations, [
+    { kind: "migration_preview", manifest: { ...bundle.manifest, workflows: [workflow] } },
+    { kind: "migration_append", migrationId: "original", expectedVersion: 1, ...page },
+    {
+      kind: "migration_seal", migrationId: "original", expectedVersion: 2,
+      chunkCount: 2, recordCount: 0, chunksDigest: bundle.chunksDigest,
+    },
+  ]);
+  assert.deepEqual(bundle.manifest.workflows[0].authorizations, [{ kind: "email" }]);
+});
+
 test("a fresh machine discovers all migration pages and restores original unknown metadata without old local state", async () => {
   const crypto = require("node:crypto");
   const hash = (value) =>
@@ -527,9 +587,9 @@ test("a fresh machine discovers all migration pages and restores original unknow
     configuration: { delivery: { recipients: ["new-owner@example.test"] } },
     capability: {
       id: "enterprise-workflows-v1",
-      version: "1.0.0",
+      version: "1.1.0",
       configurationSchemaVersion: 1,
-      minimumLauncherVersion: "0.17.0",
+      minimumLauncherVersion: "0.29.0",
     },
   };
   const tools = {
@@ -698,7 +758,7 @@ test("a clear Gmail send receipt confirms observable attachment identity without
     correlationMarker: "exact-marker",
   };
   const tools = {
-    mcp__smedc__manage_workflow_run: async () => ({}),
+    mcp__smedc__manage_workflow_run: async () => ({ allowed: true }),
     mcp__smedc__record_workflow_action: async ({ operation }) => {
       if (operation.kind === "intent")
         return {
@@ -871,9 +931,9 @@ test("activation cannot mutate central installation state while its real local h
       controlState: "active",
       capability: {
         id: "enterprise-workflows-v1",
-        version: "1.0.0",
+        version: "1.1.0",
         configurationSchemaVersion: 1,
-        minimumLauncherVersion: "0.17.0",
+        minimumLauncherVersion: "0.29.0",
       },
     }),
     exec_command: async () => ({
@@ -918,9 +978,9 @@ test("workflow discovery forwards the enterprise filter and pagination and prese
     setupUrl: "https://example.test/admin/test-org/workflows/demo",
     capability: {
       id: "enterprise-workflows-v1",
-      version: "1.0.0",
+      version: "1.1.0",
       configurationSchemaVersion: 1,
-      minimumLauncherVersion: "0.17.0",
+      minimumLauncherVersion: "0.29.0",
     },
   };
   const native = factory()({
@@ -945,9 +1005,9 @@ test("workflow detail requires the compatible live launcher minimum", async () =
     version: 2,
     capability: {
       id: "enterprise-workflows-v1",
-      version: "1.0.0",
+      version: "1.1.0",
       configurationSchemaVersion: 1,
-      minimumLauncherVersion: "0.17.0",
+      minimumLauncherVersion: "0.29.0",
     },
   };
   const native = factory()({
@@ -960,7 +1020,7 @@ test("workflow detail requires the compatible live launcher minimum", async () =
   });
   assert.deepEqual(await native.getWorkflow(selector), detail);
 
-  detail.capability.minimumLauncherVersion = "0.16.0";
+  detail.capability.minimumLauncherVersion = "0.28.0";
   await assert.rejects(
     native.getWorkflow(selector),
     /WORKFLOW_VERSION_INCOMPATIBLE/,
@@ -1114,13 +1174,24 @@ test("a partially claimed notification batch is not reported wholly confirmed or
   assert.equal(sends, 0);
 });
 
-test("a cold claimant follows the server's original action ID when reconciling confirmed mail", async () => {
-  const receipt = {
+test("a weekly claimant reconciles unknown mail using the original recipients, version and marker", async () => {
+  const content = "<html>Original weekly report</html>";
+  const artifactHash = require("node:crypto").createHash("sha256").update(content).digest("hex");
+  const original = {
     actionId: "legacy-mail",
-    state: "confirmed",
-    receiptId: "sent-original",
+    state: "unknown",
+    identity: {
+      kind: "email",
+      purpose: "weekly_report",
+      recipients: ["owner@example.test", "second@example.test"],
+      sender: "sender@example.test",
+      deliveryVersion: 1,
+    },
+    identityHash: "a".repeat(64),
+    artifactHash,
+    correlationMarker: "legacy-marker",
   };
-  let lookup;
+  let lookup, resolution;
   const native = factory()({
     mcp__smedc__manage_workflow_run: async () => ({ allowed: true }),
     mcp__smedc__record_workflow_action: async ({ operation }) => {
@@ -1129,21 +1200,36 @@ test("a cold claimant follows the server's original action ID when reconciling c
           actions: [
             {
               actionId: "legacy-mail",
-              state: "confirmed",
+              state: "unknown",
               permitted: false,
               conflictActionIds: ["legacy-mail"],
               claimedItems: 1,
               requestedItems: 1,
-              receipt,
             },
           ],
         };
+      if (operation.kind === "resolve_unknown") {
+        resolution = operation.receipt;
+        return {};
+      }
       assert.equal(operation.kind, "get");
       lookup = [...operation.actionIds];
-      return {
-        actions: [{ actionId: "legacy-mail", state: "confirmed", receipt }],
-      };
+      return { actions: [original] };
     },
+    mcp__codex_apps__gmail_search_email_ids: async ({ query }) => {
+      assert.equal(query, "in:sent subject:legacy-marker");
+      return { message_ids: ["sent-original"] };
+    },
+    mcp__codex_apps__gmail_read_email_thread: async () => ({
+      messages: [{
+        id: "sent-original",
+        label_ids: ["SENT"],
+        subject: "Weekly [legacy-marker]",
+        from: original.identity.sender,
+        to: original.identity.recipients,
+        payload: { body: { content } },
+      }],
+    }),
   });
   const session = {
     workflowId: "flow",
@@ -1152,11 +1238,18 @@ test("a cold claimant follows the server's original action ID when reconciling c
     assignmentEpoch: 1,
     controlVersion: 1,
   };
-  const intent = { actionId: "new-local-id", identity: { kind: "email" } };
+  const intent = {
+    ...original,
+    actionId: "new-local-id",
+    correlationMarker: "new-marker",
+    identity: { ...original.identity, recipients: ["owner@example.test"], deliveryVersion: 4 },
+  };
   const claimed = await native.claim(session, intent);
   assert.equal(claimed.permitted, false);
   const result = await native.reconcileEmail(session, intent, claimed);
   assert.deepEqual(lookup, ["legacy-mail"]);
+  assert.equal(resolution.actionId, "legacy-mail");
+  assert.equal(resolution.providerReadback.identityHash, original.identityHash);
   assert.equal(result.receipt.receiptId, "sent-original");
 });
 
@@ -1221,9 +1314,9 @@ test("openRun rebinds the original run to current verified control and assignmen
   const current = {
     capability: {
       id: "enterprise-workflows-v1",
-      version: "1.0.0",
+      version: "1.1.0",
       configurationSchemaVersion: 1,
-      minimumLauncherVersion: "0.17.0",
+      minimumLauncherVersion: "0.29.0",
     },
     workflowId: "flow",
     controlState: "active",
@@ -1277,9 +1370,9 @@ test("cold recovery discovers an unfinished run on a later page instead of start
     mcp__smedc__query_enterprise_workflows: async () => ({
       capability: {
         id: "enterprise-workflows-v1",
-        version: "1.0.0",
+        version: "1.1.0",
         configurationSchemaVersion: 1,
-        minimumLauncherVersion: "0.17.0",
+        minimumLauncherVersion: "0.29.0",
       },
       workflowId: "flow",
       controlState: "active",
@@ -1318,6 +1411,16 @@ test("cold recovery discovers an unfinished run on a later page instead of start
   assert.equal(run.snapshot.window.startDate, "2026-11-02");
   assert.equal(operations.length, 1);
   assert.equal(operations[0].kind, "resume");
+  const upgraded = await native.recoverRun({
+    workflowId: "flow",
+    enterpriseKey: "demo",
+    workflowType: snapshot.workflowType,
+    installationId: "mac",
+    packageVersion: "1.0.19",
+  });
+  assert.equal(upgraded.runId, "original");
+  assert.equal(upgraded.installedPackageVersion, "1.0.19");
+  assert.equal(operations[1].kind, "resume");
   await assert.rejects(
     native.recoverRun({
       workflowId: "flow",
@@ -1328,7 +1431,7 @@ test("cold recovery discovers an unfinished run on a later page instead of start
     }),
     /original package version/,
   );
-  assert.equal(operations.length, 1);
+  assert.equal(operations.length, 2);
 });
 
 test("scheduled Goal uses the host lifecycle and reuses the active Goal after continuation", async () => {
@@ -1440,9 +1543,9 @@ test("a blank daily host reuses the completed current window instead of creating
     mcp__smedc__query_enterprise_workflows: async () => ({
       capability: {
         id: "enterprise-workflows-v1",
-        version: "1.0.0",
+        version: "1.1.0",
         configurationSchemaVersion: 1,
-        minimumLauncherVersion: "0.17.0",
+        minimumLauncherVersion: "0.29.0",
       },
       workflowId: "flow",
       controlState: "active",
@@ -1571,8 +1674,8 @@ test("expired or missing checks stop a new run until actual results are recorded
   const native = factory()({
     mcp__smedc__query_enterprise_workflows: async () => ({
       capability: {
-        id: "enterprise-workflows-v1", version: "1.0.0",
-        configurationSchemaVersion: 1, minimumLauncherVersion: "0.17.0",
+        id: "enterprise-workflows-v1", version: "1.1.0",
+        configurationSchemaVersion: 1, minimumLauncherVersion: "0.29.0",
       },
       workflowId: "flow", assignedInstallationId: "mac", controlState: "active",
       version: 1, integration: { version: 1 }, assignmentEpoch: 1, controlVersion: 1,
@@ -1699,12 +1802,6 @@ function weeklyDeliveryFixture({ email = false } = {}) {
   const crypto = require("node:crypto");
   const html = "<html>Synthetic verified weekly report</html>";
   const artifactHash = crypto.createHash("sha256").update(html).digest("hex");
-  const authorizations = [{
-    revokedAt: null, scope: {
-      kind: "email", purpose: "weekly_report", storeNames: ["Demo"],
-      recipients: ["owner@example.test"], allowedSender: "sender@example.test", deliveryVersion: 1,
-    },
-  }];
   const target = (chatId, chatType) => ({ chatId, chatType });
   const targets = [target("reachable-group", "group"), target("missing-group", "group"),
     target("reachable-person", "single")];
@@ -1713,7 +1810,7 @@ function weeklyDeliveryFixture({ email = false } = {}) {
     workflowId: "weekly", enterpriseKey: "demo", installationId: "device", runId: "run",
     assignmentEpoch: 1, controlVersion: 1,
     snapshot: {
-      workflowPackageVersion: "1.0.18",
+      workflowPackageVersion: "1.0.19",
       workflowType: "weekly-business-report",
       configurationVersion: 4,
       window: { startDate: "2026-10-26", endDate: "2026-11-01" },
@@ -1743,7 +1840,8 @@ function weeklyDeliveryFixture({ email = false } = {}) {
     ["reachable-group/attachment", "failed"],
     ["reachable-person/attachment", "unknown"],
   ]);
-  let revoke, discovery, emailRequest, loseHostResponse, currentSummary = null, version = "0.28.0";
+  let revoke, onJournal, discovery, emailRequest, loseHostResponse;
+  let currentSummary = null, version = "0.29.0";
   const assertLocalBinding = (value) => {
     assert.equal(value.workflowId, "weekly");
     assert.equal(value.installationId, "device");
@@ -1753,9 +1851,9 @@ function weeklyDeliveryFixture({ email = false } = {}) {
     mcp__smedc__query_enterprise_workflows: async ({ query }) => {
       assert.equal(query.enterpriseKey, "demo");
       return {
-        workflowId: "weekly", authorizations, wecomDiscovery: discovery,
-        capability: { id: "enterprise-workflows-v1", version: "1.0.0",
-          configurationSchemaVersion: 1, minimumLauncherVersion: "0.17.0" },
+        workflowId: "weekly", wecomDiscovery: discovery,
+        capability: { id: "enterprise-workflows-v1", version: "1.1.0",
+          configurationSchemaVersion: 1, minimumLauncherVersion: "0.29.0" },
       };
     },
     mcp__smedc__get_workflow_status: async ({ runId }) => ({
@@ -1779,8 +1877,9 @@ function weeklyDeliveryFixture({ email = false } = {}) {
         summaries.push(currentSummary);
       }
       if (operation.kind === "check_actions") {
-        if (revoke?.(operation.actions[0], actions))
-          return { isError: true, structuredContent: { error: { code: "WORKFLOW_CONTROL_REVOKED" } } };
+        const code = revoke?.(operation.actions[0], actions);
+        if (code)
+          return { isError: true, structuredContent: { error: { code } } };
         return { allowed: true, intentRequired: true };
       }
       return {};
@@ -1791,13 +1890,13 @@ function weeklyDeliveryFixture({ email = false } = {}) {
       if (operation.kind === "intent") {
         const [intent] = operation.actions;
         assert.equal(intent.artifactHash, artifactHash);
-        if (intent.identity.kind === "email")
-          assert.equal(intent.identity.deliveryVersion, 1);
-        else
-          assert.equal(intent.identity.deliveryVersion, 4);
-        const prior = actions.get(intent.actionId);
+        assert.equal(intent.identity.deliveryVersion, session.snapshot.configurationVersion);
+        const previousEmail = intent.identity.kind === "email" && [...actions.values()].find((action) =>
+          action.identity.kind === "email" &&
+          action.identity.recipients.includes(intent.identity.recipients[0]));
+        const prior = actions.get(intent.actionId) ?? previousEmail;
         if (prior && prior.state !== "failed")
-          return { actions: [{ ...prior, permitted: false }] };
+          return { actions: [{ ...prior, permitted: false, conflictActionIds: [prior.actionId] }] };
         const action = { ...intent, runId: session.runId, state: "intent",
           identityHash: "a".repeat(64), permitted: true };
         actions.set(intent.actionId, action);
@@ -1867,7 +1966,7 @@ function weeklyDeliveryFixture({ email = false } = {}) {
     mcp__codex_apps__gmail_read_email_thread: async () => ({
       messages: [{
         message_id: "email-1", from: { email: "sender@example.test" },
-        to: [{ email: "owner@example.test" }], subject: emailRequest.subject, cc: [], bcc: [],
+        to: [{ email: emailRequest.to }], subject: emailRequest.subject, cc: [], bcc: [],
         attachments: [{
           filename: "report.html", attachment_id: "attachment-1",
           size: Buffer.byteLength(html), mime_type: "text/html",
@@ -1877,10 +1976,14 @@ function weeklyDeliveryFixture({ email = false } = {}) {
   });
   const native = factory()(tools, {
     localScript: "/demo/workflow.py",
-    saveOutcome: async (entry) => journal.push(entry),
+    saveOutcome: async (entry) => {
+      journal.push(entry);
+      await onJournal?.(entry);
+    },
   });
-  return { native, session, input, actions, provider, failure, journal, summaries, authorizations,
+  return { native, session, input, actions, provider, failure, journal, summaries,
     revokeWhen: (predicate) => { revoke = predicate; },
+    duringJournal: (callback) => { onJournal = callback; },
     loseHostResponseFor: (key) => { loseHostResponse = key; },
     setVersion: (oldVersion) => { version = oldVersion; },
     setSummary: (summary) => { currentSummary = summary; },
@@ -1921,7 +2024,7 @@ test("weekly WeCom works without Gmail and safely resumes individual failed or u
   assert.deepEqual(f.provider.slice(5), ["reachable-person/attachment"]);
 });
 
-test("weekly dual delivery uses the frozen HTML and existing Gmail grant despite a different config revision", async () => {
+test("weekly dual delivery uses the frozen HTML and business settings without an authorization record", async () => {
   const f = weeklyDeliveryFixture({ email: true });
   f.loseHostResponseFor("reachable-group/message");
   const first = await f.native.deliverWeeklyReport(f.session, f.input);
@@ -1932,10 +2035,75 @@ test("weekly dual delivery uses the frozen HTML and existing Gmail grant despite
   assert.equal(f.provider.filter((value) => value === "reachable-group/message").length, 1);
 });
 
+for (const change of ["recipient changed", "task paused"]) {
+  test(`weekly email rejects dispatch when ${change} during the durable send checkpoint`, async () => {
+    const f = weeklyDeliveryFixture({ email: true });
+    const paused = change === "task paused";
+    const code = paused ? "WORKFLOW_CONTROL_REVOKED" : "WORKFLOW_PERMISSION_DENIED";
+    f.duringJournal(async ({ meta, state }) => {
+      if (meta.stage === "gmail_send" && state === "started") {
+        assert.equal(f.actions.get(meta.actionId).state, "intent");
+        await Promise.resolve();
+        f.revokeWhen((intent) => (paused || intent.identity.kind === "email") && code);
+      }
+    });
+    const result = await f.native.deliverWeeklyReport(f.session, f.input);
+    const action = f.actions.get(result.email.intent.actionId);
+    assert.equal(result.email.reason, code);
+    assert.equal(action.receipt.state, "failed");
+    assert.equal(action.receipt.evidence, "request_rejected");
+    const emailJournal = f.journal.filter((entry) => entry.meta.stage === "gmail_send");
+    assert.deepEqual(emailJournal.map((entry) => entry.state), ["started", "failed"]);
+    assert.equal(result.wecom[0].message.state, paused ? "incomplete" : "confirmed");
+    assert.ok(!f.provider.includes("gmail"));
+  });
+}
+
+test("an added weekly mail recipient is sent once while historical recipients reuse their receipts", async () => {
+  const f = weeklyDeliveryFixture({ email: true });
+  f.session.snapshot.configuration.wecomDelivery.enabled = false;
+  f.session.snapshot.configuration.delivery.recipients.push("added@example.test");
+  const receipt = { receiptId: "original-receipt", state: "confirmed" };
+  f.actions.set("legacy-email", {
+    actionId: "legacy-email",
+    identity: { kind: "email", recipients: ["owner@example.test"], deliveryVersion: 1 },
+    receipt,
+    state: "confirmed",
+  });
+  const first = await f.native.deliverWeeklyReport(f.session, f.input);
+  assert.equal(first.email.state, "confirmed");
+  assert.equal(first.email.outcomes[0].action.receipt.receiptId, receipt.receiptId);
+  assert.equal(first.email.outcomes[1].receipt.state, "confirmed");
+  const [newAction] = [...f.actions.values()].filter((action) => action.actionId !== "legacy-email");
+  assert.deepEqual(Array.from(newAction.identity.recipients), ["added@example.test"]);
+  assert.deepEqual(f.provider, ["gmail"]);
+
+  const resumed = await f.native.deliverWeeklyReport(f.session, f.input);
+  assert.equal(resumed.email.state, "confirmed");
+  assert.deepEqual(f.provider, ["gmail"]);
+});
+
+test("weekly report remains local when both channels are disabled", async () => {
+  const f = weeklyDeliveryFixture();
+  f.session.snapshot.configuration.wecomDelivery.enabled = false;
+  const result = await f.native.deliverWeeklyReport(f.session, f.input);
+  assert.equal(result.artifactHash, f.input.verifiedArtifactHash);
+  assert.equal(result.email, null);
+  assert.equal(result.wecom.length, 0);
+  assert.equal(f.actions.size, 0);
+  assert.deepEqual(f.provider, []);
+});
+
 test("revoked WeCom control between intent and dispatch blocks the exact send", async () => {
   const f = weeklyDeliveryFixture();
-  f.revokeWhen((intent, actions) => intent.identity.target.chatId === "reachable-group"
-    && actions.has(intent.actionId));
+  const changed = new Set();
+  f.duringJournal(async ({ meta, state }) => {
+    if (meta.stage === "wecom_send" && state === "started" &&
+        f.actions.get(meta.actionId).identity.target.chatId === "reachable-group") {
+      changed.add(meta.actionId);
+    }
+  });
+  f.revokeWhen((intent) => changed.has(intent.actionId) && "WORKFLOW_CONTROL_REVOKED");
   const result = await f.native.deliverWeeklyReport(f.session, f.input);
   assert.equal(result.wecom[0].message.state, "failed");
   assert.equal(result.wecom[0].attachment.state, "failed");
@@ -1945,7 +2113,7 @@ test("revoked WeCom control between intent and dispatch blocks the exact send", 
 
 test("old launcher blocks WeCom checks and dispatch while local verified HTML remains available", async () => {
   const f = weeklyDeliveryFixture();
-  f.setVersion("0.27.0");
+  f.setVersion("0.28.0");
   const result = await f.native.deliverWeeklyReport(f.session, f.input);
   assert.equal(result.wecom[0].message.state, "failed");
   assert.match(result.wecom[0].message.reason, /WORKFLOW_VERSION_INCOMPATIBLE/);

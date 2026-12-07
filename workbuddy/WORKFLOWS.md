@@ -18,8 +18,9 @@ central snapshot at run time.
    window and binding. Only when the central status confirms no unfinished run
    may `init` open a new one.
 3. Read current identity, frozen configuration, designated installation and
-   permission card through native tools. Re-check control, assignment epoch and
-   lease before any external write.
+   permission card through native tools. Re-check the current business settings,
+   control, assignment epoch and lease before any external write. Upgrade the
+   official launcher and workflow package if the service reports incompatible versions.
 4. Central `upload` / `download` / `review_sync` / `review_publish` / `email`
    actions go through the native claim/check/record sequence. A long stage
    renews the lease at each bounded step; an unknown result is never replayed.
@@ -67,14 +68,16 @@ scheduled-run reference before collecting.
 - Generate the round `task.json` from the frozen snapshot; iterate the exact
   `sourceIdentityMappings` (account, POI, channel). Do not cross-expand by
   channel. Preserve existing replies, skip rating-only rows, keep the nine
-  columns, exact time/score, source reply and feedbackId.
+  columns, exact time/score, source reply and feedbackId. Draft for eligible
+  rows across all collection stores and channels.
 - `review_sync`: freeze the complete identity, payload and existingId; claim,
   then read back every page and compare full fields before recording.
-- New-draft notification: **blocked** on this host. `wb_mail.py plan` writes a
+- If new-draft notification is enabled, record it as **blocked** on this host.
+  `wb_mail.py plan` writes a
   hash-bound local delivery record; no mail is sent and no `email` intent is
   claimed. The frozen workbook and the new-draft list are retained.
-- `review_publish`: only when `publication.enabled` and the exact store/channel
-  are inside the current central standing authorization. Claim/check, publish,
+- `review_publish`: require `publication.enabled`, a store on
+  `publication.storeNames`, and a selected collection channel. Claim/check, publish,
   read back the real merchant reply, then record `provider_readback`. A
   `partialOverlap` only occupies the listed identities; never resend the batch.
 - Archive/cleanup still requires the full seven-gate success check plus the
@@ -92,9 +95,11 @@ order: `build_query_plan` → official range download → `load_partition_extrac
 - Keep the existing association, quantity and tableware-fee rules. Keep data
   gaps, partial reads and failures distinct.
 - Only a report that passes fact/advisory/HTML integrity checks may enter
-  delivery. With no native mail, `wb_mail.py plan` records the blocked stage
-  and keeps the final HTML locally (`retain_final_report`). No incomplete
-  report is delivered.
+  delivery. Evaluate each configured channel independently. For enabled mail,
+  `wb_mail.py plan` records the blocked stage. For enabled WeCom, report a
+  blocked channel when the registered bot, target, or verified send and readback
+  path is unavailable. Retain the final HTML locally, including when both
+  channels are disabled.
 
 ## Reporting
 

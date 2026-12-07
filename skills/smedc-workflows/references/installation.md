@@ -6,7 +6,7 @@
 
 从当前宿主发现七个官方工作流工具。用 `query_enterprise_workflows` 读取配置。首次发现传 `{"query":{"mode":"list"}}`，可在 `query` 内加 `enterpriseKey` 筛选企业、用 `limit` 控制页长。有 `nextCursor` 时，以相同筛选条件将其作为下一页的 `cursor`。读取单个工作流配置传 `{"query":{"mode":"detail","enterpriseKey":"demo","workflowType":"weekly-business-report"}}`，其中标识取自实时目录。查看安装、运行和迁移状态用 `get_workflow_status`。
 
-安装前确认当前批准 launcher 满足 manifest 要求，列表返回匹配的实时服务 `capability` 及官方 `setupUrl`。管理员选择业务企业，复用已有设置和授权；不存在时在官方“自动任务”页建立草案。不要拼组织 URL。普通账号不能登记、运行或借 admin 代理读取数据；每项业务读取仍需对应类别、门店及密级权限。
+安装前确认当前批准 launcher 满足 manifest 要求，列表返回与 manifest 匹配的实时服务 `capability` 及官方 `setupUrl`。若报 `WORKFLOW_VERSION_INCOMPATIBLE`，按核心 Skill 更新 launcher 和工作流，并核对服务能力版本后重新检查。管理员在官方“自动任务”页为所选业务企业复用或一次保存任务设置。不要拼组织 URL。普通账号不能登记、运行或借 admin 代理读取数据；每项业务读取仍需对应类别、门店及密级权限。
 
 首次核心安装仅介绍三个选项并报告可选状态。用户选定后，在官方 companion 默认分支的已记录 Git commit 检出源码；读更新后的文件、比较完整子树，不覆盖更新的本地定制。执行 `workflow.py install`，输入由 agent 准备：
 
@@ -21,9 +21,9 @@
 读取运行环境真实工具文档。检查结果用 `workflow.py readiness`，`checks` 按 manifest capability 名给出 `status/nextStep`，另给 `checkedAt/workflowType/mailEnabled/wecomEnabled`。状态只能是 ready、needs_configuration、needs_login、permission_denied、unsupported、unavailable。未实际检查的能力是 unavailable，不能填 ready。
 
 - configuration：实时兼容服务、已保存精确企业／来源账号／来源集团品牌绑定、门店映射和独立任务选择。未知门店 needs_configuration；不是闭店。
-- permissions：用 `get_my_permissions` 核对当前有效 admin，以及任务实际需要读取的资料范围和密级。从所选任务详情核对当前持续授权的操作种类和门店。每日入库用 `query_enterprise_workflows` 的 detail 读取目标企业的每日任务、采集范围和持续授权。对每个选定门店和报表，找到一条仍有效（`revokedAt: null`）的 `upload` 记录，同时包含该门店和所需类别。套餐销售可用同店的 `dishes` 或历史 `combo_sales`，普通菜品销售需要 `dishes`，其他报表按原数据集匹配。任一组合缺失即记 `permission_denied` 并列出门店和报表；无法读回记为 `unavailable`。全部覆盖后才继续读取原件。依靠 `dishes` 采集套餐的任务还须核实宿主实际锁定的工作流包至少为 1.0.14。运行时仍按服务端动作检查执行。
+- permissions：用 `get_my_permissions` 核对当前有效 admin，以及任务需要读取的资料类别、门店和密级。每日入库从任务详情核对门店、数据集及来源映射，套餐销售仅在配置已选 `combo_sales` 时采集；店内订单使用 `settled_only`。驾驶舱核对已选门店的营业、菜品、店内订单读取权限。缺少业务设置记 `needs_configuration`，缺少账号访问权限记 `permission_denied`，读回失败记 `unavailable`。运行时每次动作仍经服务端检查。
 - meituan_erp / meituan_reviews：先按 [浏览器选择与恢复](browser.md) 选择实际可用的 IAB 或本机 Chrome，再分别检查正确来源账号和真实会话；不搬 Cookie。IAB 不可用时必须检查 Chrome，不能提前停止整轮准备检查。
-- download / file_format：每日入库按原技能对当前授权范围作小样本导出，核对筛选、原件完整列、行数及来源身份；驾驶舱检查官方范围下载，并按[驾驶舱取数范围](execution.md#企业全景驾驶舱自然周)核对定时任务的营业、菜品和店内订单下载授权。评价导出是可选采集路径，不支持当天导出或零样本时保留真实 download 状态，另验证 meituan_reviews 的逐页读取；file_format 验证审阅表生成和独立重开。页面打开不是导出验证。sampleStatus 只用 verified、no_sample、not_checked；具体方法（如合成审阅表回读）放 nextStep，无样本不伪称导出成功。准备检查与首次实际运行分开。
+- download / file_format：每日入库按原技能对已选采集范围作小样本导出，核对筛选、原件完整列、行数及来源身份；驾驶舱检查官方范围下载，并按[驾驶舱取数范围](execution.md#企业全景驾驶舱自然周)核对定时任务的营业、菜品和店内订单读取范围。评价导出是可选采集路径，不支持当天导出或零样本时保留真实 download 状态，另验证 meituan_reviews 的逐页读取；file_format 验证审阅表生成和独立重开。页面打开不是导出验证。sampleStatus 只用 verified、no_sample、not_checked；具体方法（如合成审阅表回读）放 nextStep，无样本不伪称导出成功。准备检查与首次实际运行分开。
 - workspace：实际可写的专属本地工作目录、文件权限和精确清理归属；不把家目录或共享 Downloads 当 run 根。
 - dependencies：所选技能完整子树、版本／哈希及运行依赖。表格和文档依赖通过宿主 `load_workspace_dependencies` 获取，不硬编码库路径。评价解析需 openpyxl；工作簿复用 artifact-tool 构建器。
 - host_schedule / host_timezone / host_model：原生独立本地 cron、系统 Asia/Shanghai、实际支持的模型与推理选项；缺失就暂停。迁移保留旧任务模型和推理设置，不擅自降级。
@@ -32,7 +32,7 @@
 
 - wecom_cli / wecom_identity / wecom_targets：自然周驾驶舱仅在启用企微或管理员主动准备该渠道时检查。按[企业微信](wecom.md)核对独立机器人授权、官方 CLI／Skill 及已选目标。先做只读准备；指定电脑后刷新候选并回读原安装登记。企微依赖失败不阻塞本地报告及已授权的 Gmail。
 
-通过 `manage_workflow_installation` register / record_checks 保存随机非秘密 installationId、设备别名、包版本和真实检查。`firstRunVerification:not_run`；真实已授权运行后才能记录 verified / partial / failed。不要为检查发送测试邮件或发布顾客回复。
+通过 `manage_workflow_installation` register / record_checks 保存随机非秘密 installationId、设备别名、包版本和真实检查。`firstRunVerification:not_run`；完成实际运行后才能记录 verified / partial / failed。不要为检查发送测试邮件或发布顾客回复。
 
 ## 实际宿主安装
 
@@ -55,9 +55,9 @@
 “升级 SMEDC”包含本机已安装的官方工作流和对应定时任务，覆盖已启用及已暂停的任务。指定工作流升级按指定范围办理。通用升级还要按[已安装配套 Skill 更新流程](https://github.com/YinXiaoyu-1998/smedc-companion-skills/blob/main/README.md#refresh-installed-companions-during-a-general-upgrade)更新本机所有已安装的官方配套 Skill。用户在定时任务聊天中显式提出升级时也走本流程。日常调度继续按既有版本锁执行。
 
 1. **准确盘点。** 分页读取中央工作流和安装，对照本机 journal 与 `native.readHost(taskId)` 核对 `workflowId`、`installationId`、实际 `taskId` 及提示词绑定。journal 丢失时，可凭一致的中央登记与本机读回重建。只更新本机归属明确的现有任务，记录原启停状态、RRULE、名称、模型、推理档位、项目、工作目录、时区和通知设置。其他机器、仅有中央配置的项目及无法验证归属的任务按真实情况报告。
-2. **暂停后续触发并完成在途核对。** 在修改共用 launcher、工作流包或任务定义前，通过原生宿主暂停受影响的已启用任务，回读暂停状态。让未结束轮按原固定版本完成或恢复，核对租约和未知动作。若当前聊天正在执行该旧轮，先在旧版本下完成它，再接续升级。旧轮仍需原包时保留版本锁及依赖，待旧轮收尾后切换。将任务清单和原状态写入非秘密接续记录，宿主重启后按该记录接着做。
+2. **暂停后续触发并完成在途核对。** 在修改共用 launcher、工作流包或任务定义前，通过原生宿主暂停受影响的已启用任务，回读暂停状态。核对未结束轮、租约和未知动作。已切换到按业务配置执行的服务时，用兼容新包和重新登记的安装接续 1.0.0 至 1.0.18 未结束轮。保持原 runId、窗口和动作标记，并先读回原回执。其他未结束轮遵循原固定包版本。将任务清单和原状态写入非秘密接续记录，宿主重启后按该记录接着做。
 3. **原地更新同一任务。** 核心技能验证并接通批准的 launcher 后，按本节前面的安装检查更新已选依赖闭包与安装锁。以原任务实测设置和新包版本／源码 commit／锁路径生成新提示词，携带已有 `journal.taskId` 调用 `native.install(input,journal,save)`，设置 `update:true`，再回读同一个 ID。此路径使用 `failed_runs_only`。如果用户已自定义通知，使用宿主原生更新保留其当前设置，并执行相同的暂停、持久化更新意图和读回检查。
-4. **更新并读回中央登记。** 为原 `installationId` 提交 `register`，填已核实的 launcher／工作流包版本；原任务的实际宿主快照走 `record_host`。重新检查受影响的依赖和就绪项并保存 `record_checks`。版本变化后首次运行状态为 `not_run`，实际执行结果另行登记。当前中央控制与指定安装允许且原任务启用时，按原授权恢复同一任务并回读；原任务已暂停时保留暂停。
+4. **更新并读回中央登记。** 为原 `installationId` 提交 `register`，填已核实的 launcher／工作流包版本；原任务的实际宿主快照走 `record_host`。重新检查受影响的依赖和就绪项并保存 `record_checks`。版本变化后首次运行状态为 `not_run`，实际执行结果另行登记。当前中央控制与指定安装允许且原任务启用时，按原启停设置恢复同一任务并回读；原任务已暂停时保留暂停。
 5. **逐任务验收。** 核对本机任务 ID、提示词版本及原设置、实际加载的安装锁与依赖，以及中央版本和宿主状态。只有这些检查通过才算该任务升级完成。报告已更新和待处理的任务及原因；不为验证升级重跑业务或发送通知。
 
 ## 非技术用户的运行组件准备

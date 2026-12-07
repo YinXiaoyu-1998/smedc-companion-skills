@@ -467,10 +467,8 @@ class WorkflowCliTests(unittest.TestCase):
                 value["manifest"]["workflows"][1]["configuration"],
                 fixture["configurations"][1],
             )
-            self.assertEqual(
-                [w["authorizations"] for w in value["manifest"]["workflows"]],
-                fixture["authorizations"],
-            )
+            for workflow in value["manifest"]["workflows"]:
+                self.assertNotIn("authorizations", workflow)
             self.assertEqual(
                 value["manifest"]["workflows"][2]["configuration"]["groups"],
                 [{"name": "City Center", "storeNames": ["Demo"]}],
@@ -697,6 +695,8 @@ class WorkflowCliTests(unittest.TestCase):
         }
         result, task = self.run_cli("review-task", value)
         self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(task["draftStoreNames"], ["Demo"])
+        self.assertEqual(task["replyWhitelist"], [])
         self.assertEqual(task["ignoredReviewIdentities"], [ignored])
         self.assertEqual(
             task["sourceIdentityMappings"][0]["source"]["accountRef"], "demo-account"

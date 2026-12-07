@@ -68,6 +68,19 @@ class ReviewRunCliTests(unittest.TestCase):
                     "【2026-11-01 14:00:00】商家:谢谢光临",
                 ]
             )
+            sheet.append(
+                [
+                    "125",
+                    "匿名三",
+                    4,
+                    "喜欢",
+                    "来源门店",
+                    "2026-11-01 15:00:00",
+                    "美团",
+                    "否",
+                    None,
+                ]
+            )
             book.save(source)
             task = root / "task.json"
             task.write_text(
@@ -80,6 +93,7 @@ class ReviewRunCliTests(unittest.TestCase):
                                 "sourceStores": [{"storeName": "来源门店"}],
                             }
                         ],
+                        "draftStoreNames": ["标准门店"],
                         "replyWhitelist": [],
                         "ignoredRecords": [],
                         "sourceIdentityMappings": [
@@ -107,7 +121,7 @@ class ReviewRunCliTests(unittest.TestCase):
                             "sourceStoreName": "来源门店",
                             "storeName": "标准门店",
                             "snapshotAt": "2026-11-02T00:00:00+08:00",
-                            "pageCount": 2,
+                            "pageCount": 3,
                             "sourceIdentity": {
                                 "product": "meituan_reviews",
                                 "accountRef": "account-demo",
@@ -134,7 +148,7 @@ class ReviewRunCliTests(unittest.TestCase):
             )
             self.assertEqual(result.returncode, 0, result.stderr)
             records = json.loads((run / "records.json").read_text())
-            self.assertEqual(len(records), 2)
+            self.assertEqual(len(records), 3)
             self.assertIsNone(records[0]["content"])
             self.assertIsNone(records[0]["merchantReply"])
             self.assertEqual(records[0]["feedbackId"], "feedback-123")
@@ -142,6 +156,8 @@ class ReviewRunCliTests(unittest.TestCase):
             self.assertEqual(records[1]["merchantReply"], "谢谢光临")
             self.assertEqual(records[1]["sheetStatus"], "已回复")
             self.assertFalse(records[1]["needsDraft"])
+            self.assertTrue(records[2]["needsDraft"])
+            self.assertFalse(records[2]["whiteListed"])
             self.assertEqual(sum(bool(r["issues"]) for r in records), 0)
 
             exports = json.loads((run / "exports.json").read_text())

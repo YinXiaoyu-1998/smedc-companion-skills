@@ -5,6 +5,7 @@ This is a local work queue, not a scheduler, authorization decision or provider 
 from __future__ import annotations
 
 import hashlib
+import re
 from workflow import digest, manifest, regular
 
 
@@ -52,15 +53,18 @@ def plan(value):
         for stage in stages[1:]:
             dependencies = previous
             applicable = True
+            scope = base
             if stage == "notify_new_drafts":
                 applicable = config.get("draftNotification", {}).get("enabled", False)
             elif stage == "publish_authorized":
-                # An unavailable mail provider does not block authorized publication.
+                # An unavailable mail provider does not block configured publication.
                 dependencies = ["workbook"]
-                applicable = config.get("publication", {}).get("enabled", False)
+                publication_stores = source_task["replyWhitelist"]
+                applicable = bool(publication_stores)
+                scope = {**base, "storeNames": publication_stores}
             elif stage == "archive_complete_run":
                 dependencies = ["sync_and_readback", "notify_new_drafts"]
-            add(stage, stage, base, dependencies, applicable)
+            add(stage, stage, scope, dependencies, applicable)
             previous = [stage]
     else:
         previous = []
@@ -88,7 +92,13 @@ def plan(value):
             states[key] = "not_applicable"
         elif key in completed:
             record = completed[key]
-            if record.get("scopeHash") != item["scopeHash"] or not record.get("evidence"):
+            scope_matches = record.get("scopeHash") == item["scopeHash"]
+            if key == "publish_authorized" and re.fullmatch(
+                r"1\.0\.(?:[0-9]|1[0-8])", snapshot.get("workflowPackageVersion", "")
+            ):
+                # Earlier planners recorded all collection stores on this work item.
+                scope_matches |= record.get("scopeHash") == digest(base)
+            if not scope_matches or not record.get("evidence"):
                 raise ValueError("Completed work requires matching scope and durable evidence")
             for evidence in record["evidence"]:
                 path = regular(evidence["path"])
