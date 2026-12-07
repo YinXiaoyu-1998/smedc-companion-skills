@@ -1,8 +1,8 @@
 {
   "schemaVersion": 1,
-  "packageVersion": "1.0.18",
+  "packageVersion": "1.0.19",
   "minimumServiceCapability": "enterprise-workflows-v1",
-  "minimumLauncherVersion": "0.26.0",
+  "minimumLauncherVersion": "0.29.0",
   "launcherInstallationOwner": "smedc-mcp",
   "hosts": {
     "codex": {
@@ -16,7 +16,7 @@
   "mailAdapters": ["gmail"],
   "wecomAdapter": {
     "workflowType": "weekly-business-report",
-    "minimumLauncherVersion": "0.28.0",
+    "minimumLauncherVersion": "0.29.0",
     "cliPackage": "@wecom/cli",
     "verifiedCliVersion": "1.3.4",
     "skillSource": "https://github.com/WecomTeam/wecom-cli",
@@ -43,7 +43,7 @@
       ],
       "dependencyCompatibility": {
         "strategy": "same-immutable-source-revision-and-complete-subtree-hash",
-        "workflowPackageVersion": "1.0.18"
+        "workflowPackageVersion": "1.0.19"
       },
       "window": "previous-complete-business-day",
       "capabilities": [
@@ -59,7 +59,6 @@
         "assignment",
         "file_format"
       ],
-      "authorizations": ["download", "upload"],
       "orderScope": "settled_only",
       "stages": [
         "collect",
@@ -73,7 +72,7 @@
       "dependencies": ["reply-meituan-reviews", "review-responder"],
       "dependencyCompatibility": {
         "strategy": "same-immutable-source-revision-and-complete-subtree-hash",
-        "workflowPackageVersion": "1.0.18"
+        "workflowPackageVersion": "1.0.19"
       },
       "window": "previous-day-and-today",
       "capabilities": [
@@ -93,11 +92,6 @@
         "email_identity",
         "sent_mail_lookup"
       ],
-      "authorizations": [
-        "review_sync",
-        "review_publish",
-        "email:review_drafts"
-      ],
       "publicationDefault": false,
       "stages": [
         "collect",
@@ -115,7 +109,7 @@
       "dependencies": ["smedc-business-analysis"],
       "dependencyCompatibility": {
         "strategy": "same-immutable-source-revision-and-complete-subtree-hash",
-        "workflowPackageVersion": "1.0.18"
+        "workflowPackageVersion": "1.0.19"
       },
       "window": "previous-natural-week",
       "capabilities": [
@@ -132,7 +126,6 @@
       "optionalCapabilities": [
         "email_identity", "sent_mail_lookup", "wecom_cli", "wecom_identity", "wecom_targets"
       ],
-      "authorizations": ["download", "email:weekly_report", "wecom"],
       "stages": [
         "query_coverage",
         "download_authorized",
@@ -150,7 +143,7 @@
       "version": 1
     }
   ],
-  "capabilityVersion": "1.0.0",
+  "capabilityVersion": "1.1.0",
   "runtimeRequirements": {
     "python": ">=3.11",
     "node": ">=22",

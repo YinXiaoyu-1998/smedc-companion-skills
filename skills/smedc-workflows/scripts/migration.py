@@ -389,6 +389,7 @@ def build(value):
         raise ValueError("Duplicate target workflow")
     initial_recovery = []
     for workflow in by_id.values():
+        workflow.pop("authorizations", None)
         for item in workflow.pop("recoveryItems", []):
             initial_recovery.append((workflow["workflowId"], "recoveryItems", item))
         workflow["completedActions"] = []

@@ -88,6 +88,40 @@ class ExecutionTests(unittest.TestCase):
             self.assertEqual(remaining["next"]["stage"], "deliver_optional")
             self.assertFalse(remaining["readyToSummarize"])
 
+    def test_review_drafts_cover_collection_on_any_publication_selection(self):
+        run = self.run_fixture("meituan-review-operations")
+        snapshot = run["snapshot"]
+        config = snapshot["configuration"]
+        stores = ["A", "B", "C", "D"]
+        config["storeNames"] = stores
+        config["draftNotification"]["enabled"] = True
+        snapshot["integration"]["storeMappings"] = [
+            {
+                "storeName": store,
+                "source": {
+                    "product": "meituan_reviews",
+                    "accountRef": "demo",
+                    "channel": channel,
+                    "sourceStoreId": store,
+                    "sourceStoreName": store,
+                },
+            }
+            for store in stores for channel in config["channels"]
+        ]
+        for enabled, selected in [
+            (True, stores[:2]), (True, stores[:3]), (True, stores),
+            (False, stores), (True, []),
+        ]:
+            with self.subTest(enabled=enabled, selected=selected):
+                config["publication"] = {"enabled": enabled, "storeNames": selected}
+                tasks = {t["id"]: t for t in plan({"run": run})["tasks"]}
+                self.assertEqual(tasks["draft"]["scope"]["storeNames"], stores)
+                self.assertEqual(tasks["notify_new_drafts"]["scope"]["storeNames"], stores)
+                self.assertTrue(tasks["notify_new_drafts"]["applicable"])
+                publish = tasks["publish_authorized"]
+                self.assertEqual(publish["scope"]["storeNames"], selected if enabled else [])
+                self.assertEqual(publish["applicable"], enabled and bool(selected))
+
     def test_disabled_publication_does_not_allow_sync_before_collection(self):
         run = self.run_fixture("meituan-review-operations")
         run["snapshot"]["configuration"]["publication"]["enabled"] = False

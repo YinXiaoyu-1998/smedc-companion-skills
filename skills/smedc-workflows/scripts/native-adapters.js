@@ -12,6 +12,7 @@
   };
   const now = () => new Date().toISOString();
   const pythonExecutable = options.pythonExecutable ?? "python3";
+  const configurationBasedPackageVersion = "1.0.19";
   function unwrap(result) {
     if (!result) throw new Error("TOOL_UNAVAILABLE");
     if (result.isError) {
@@ -597,11 +598,13 @@
     const c = data.capability;
     if (
       c?.id !== "enterprise-workflows-v1" ||
-      c.version !== "1.0.0" ||
+      c.version !== "1.1.0" ||
       c.configurationSchemaVersion !== 1 ||
-      c.minimumLauncherVersion !== "0.17.0"
+      c.minimumLauncherVersion !== "0.29.0"
     )
-      throw new Error("WORKFLOW_VERSION_INCOMPATIBLE");
+      throw new Error(
+        "WORKFLOW_VERSION_INCOMPATIBLE: 升级企业智脑 launcher 和工作流包，并核对服务能力版本",
+      );
     return data;
   }
   async function getWorkflow(selector) {
@@ -755,6 +758,7 @@
       workflowId: current.workflowId,
       enterpriseKey: input.enterpriseKey,
       installationId: input.installationId,
+      ...(input.packageVersion ? { installedPackageVersion: input.packageVersion } : {}),
       assignmentEpoch: current.assignmentEpoch,
       controlVersion: current.controlVersion,
     };
@@ -827,7 +831,11 @@
       throw new Error("Local run differs from current central unfinished run");
     const pinnedVersion =
       run?.workflowPackageVersion ?? run?.snapshot?.workflowPackageVersion;
-    if (run && pinnedVersion && input.packageVersion !== pinnedVersion)
+    // A pre-cutover snapshot can resume after the compatible installation is upgraded.
+    const upgradingLegacyRun =
+      input.packageVersion === configurationBasedPackageVersion &&
+      /^1\.0\.(?:[0-9]|1[0-8])$/.test(pinnedVersion ?? "");
+    if (run && pinnedVersion && input.packageVersion !== pinnedVersion && !upgradingLegacyRun)
       throw new Error(
         "Resume requires original package version " + pinnedVersion,
       );
@@ -862,7 +870,7 @@
         "verify SMEDC uploads/synchronization and authorized publication, verify any enabled " +
         "email delivery or an evidenced no-new-draft/already-delivered result, and finish the " +
         "central run with its actual outcome. Use the execution plan and original provider " +
-        "receipts to choose remaining work. Respect live authorization and reconcile unknown actions.",
+        "receipts to choose remaining work. Follow current workflow settings and reconcile unknown actions.",
     });
   }
   async function recoverActions(session, savePage) {
@@ -1448,6 +1456,10 @@
       throw new Error(
         "Email requires frozen identity, artifact hash and marker",
       );
+    if (!["weekly_report", "review_drafts"].includes(intent.identity.purpose))
+      throw Object.assign(new Error("No workflow delivery settings for this mail purpose"), {
+        code: "WORKFLOW_PERMISSION_DENIED",
+      });
     if (
       mail.artifactHash !== intent.artifactHash ||
       mail.cc ||
@@ -1455,7 +1467,13 @@
       !mail.payload
     )
       throw new Error("Frozen artifact mismatch or forbidden recipients");
-    await check(session, intent);
+    let preflightError;
+    try {
+      await check(session, intent);
+    } catch (error) {
+      if (error.code !== "WORKFLOW_SOURCE_UNAVAILABLE") throw error;
+      preflightError = error;
+    }
     const isCockpit = intent.identity.purpose === "weekly_report";
     const baseSubject = isCockpit
       ? `企业全景驾驶舱｜自然周 · ${intent.identity.window.startDate} 至 ${intent.identity.window.endDate}`
@@ -1490,10 +1508,11 @@
     const identityCheckedAt = now();
     let action;
     try {
+      if (preflightError) throw preflightError;
       action = await claim(session, intent);
     } catch (error) {
-      // SMEDC rejects stale mail readiness before creating an intent.
-      // Refresh the two read-only checks before retrying that exact claim once.
+      // Both the preflight and the claim may reject stale readiness before dispatch.
+      // Refresh the two read-only checks before attempting the same intent again.
       if (error.code !== "WORKFLOW_SOURCE_UNAVAILABLE") throw error;
       const workflowType = intent.identity.purpose === "weekly_report"
         ? "weekly-business-report"
@@ -1502,12 +1521,12 @@
         workflowId: session.workflowId,
         installationId: session.installationId,
         workflowType,
-        packageVersion: session.snapshot?.workflowPackageVersion,
+        packageVersion: session.installedPackageVersion ?? session.snapshot?.workflowPackageVersion,
         refreshChecks: async (capabilities) => {
           const checks = [];
           if (capabilities.includes("email_identity")) {
             checks.push({ capability: "email_identity", status: "ready", checkedAt: identityCheckedAt,
-              nextStep: "Gmail account matches the authorized sender" });
+              nextStep: "Gmail account matches the configured sender" });
           }
           if (capabilities.includes("sent_mail_lookup")) {
             const result = await call(names.search, { query: "in:sent", max_results: 1 });
@@ -1613,8 +1632,8 @@
 
   function requireWecomLauncher(installation) {
     const version = /^([0-9]+)\.([0-9]+)\.([0-9]+)$/.exec(installation?.launcherVersion ?? "");
-    if (!version || (Number(version[1]) === 0 && Number(version[2]) < 28))
-      throw new Error("WORKFLOW_VERSION_INCOMPATIBLE: WeCom requires launcher 0.28.0 or later");
+    if (!version || (Number(version[1]) === 0 && Number(version[2]) < 29))
+      throw new Error("WORKFLOW_VERSION_INCOMPATIBLE: 企业微信需升级 launcher 至 0.29.0 或更新版本");
   }
 
   async function refreshWecom(input) {
@@ -1791,51 +1810,45 @@
     const deliveryActionIds = new Set();
     const addIssue = (actionId, issue, label) => {
       deliveryActionIds.add(actionId);
-      if (issue.state === "confirmed") return;
+      if (issue.state === "confirmed" || result.unresolved.some((item) => item.actionId === actionId))
+        return;
       const code = issue.state === "unknown" || issue.reconcile
         ? "WORKFLOW_ACTION_UNKNOWN"
         : (String(issue.code ?? issue.reason).match(/^WORKFLOW_(?:CONTROL_REVOKED|PERMISSION_DENIED|VERSION_INCOMPATIBLE|INSTALLATION_MISMATCH)$/)?.[0]
           ?? "WORKFLOW_SOURCE_UNAVAILABLE");
       const next = code === "WORKFLOW_ACTION_UNKNOWN" ? "核对原投递及回执，确认结果后再恢复"
         : code === "WORKFLOW_SOURCE_UNAVAILABLE" ? "检查该渠道身份和目标是否可达，再恢复原轮"
-        : "核对该渠道的当前版本、指定安装和持续授权";
+        : "核对该渠道的当前版本、指定安装和投递设置";
       result.unresolved.push({ actionId, code, nextStep: label + "：" + (issue.nextStep ?? next) });
     };
     const base = { window, storeNames: configuration.storeNames, deliveryVersion: configurationVersion };
     if (delivery?.enabled) {
-      const emailIdentity = {
-        ...base, kind: "email", purpose: "weekly_report",
-        recipients: delivery.recipients, sender: delivery.allowedSender,
-      };
-      let intent;
-      try {
-        const current = await getWorkflow({ enterpriseKey: session.enterpriseKey, workflowType: weeklyType });
-        if (current.workflowId !== session.workflowId)
-          throw new Error("Weekly email authorization workflow differs");
-        const recipients = delivery.recipients.map((address) => address.toLowerCase());
-        const revisions = new Set((current.authorizations ?? [])
-          .filter(({ scope, revokedAt }) => revokedAt === null &&
-            scope.kind === "email" && scope.purpose === "weekly_report" &&
-            scope.allowedSender.toLowerCase() === delivery.allowedSender.toLowerCase() &&
-            configuration.storeNames.every((store) => scope.storeNames.includes(store)) &&
-            recipients.every((address) => scope.recipients.some((allowed) => allowed.toLowerCase() === address)))
-          .map(({ scope }) => scope.deliveryVersion));
-        if (revisions.size !== 1)
-          throw Object.assign(new Error("Weekly email requires an unambiguous exact standing grant"),
-            { code: "WORKFLOW_PERMISSION_DENIED" });
-        intent = weeklyIntent(session, { ...emailIdentity, deliveryVersion: [...revisions][0] }, artifactHash);
-        result.email = await sendEmail(session, intent, { ...input.email, artifactHash });
-        if (result.email.reconcile && result.email.state !== "confirmed") {
-          result.email = { ...result.email, intent };
-          const reconciled = await reconcileEmail(session, intent, result.email.action);
-          result.email = { ...result.email, ...reconciled };
+      const outcomes = [];
+      for (const [index, recipient] of delivery.recipients.entries()) {
+        const intent = weeklyIntent(session, {
+          ...base, kind: "email", purpose: "weekly_report",
+          recipients: [recipient], sender: delivery.allowedSender,
+        }, artifactHash);
+        let outcome;
+        try {
+          outcome = await sendEmail(session, intent, { ...input.email, artifactHash });
+          if (outcome.reconcile && outcome.state !== "confirmed") {
+            const reconciled = await reconcileEmail(session, intent, outcome.action);
+            outcome = { ...outcome, ...reconciled, intent };
+          }
+        } catch (error) {
+          outcome = { ...outcome, state: "incomplete", intent,
+            reason: error.code ?? "Gmail send or verification unavailable" };
         }
-      } catch (error) {
-        result.email = { ...result.email, state: "incomplete", intent,
-          reason: error.code ?? "Gmail send or verification unavailable" };
+        deliveryActionIds.add(intent.actionId);
+        const label = delivery.recipients.length > 1 ? `Gmail 周报附件 · 收件人 ${index + 1}` : "Gmail 周报附件";
+        addIssue(outcome.action?.actionId ?? intent.actionId, outcome, label);
+        outcomes.push(outcome);
       }
-      addIssue(intent?.actionId ?? weeklyIntent(session, emailIdentity, artifactHash).actionId,
-        result.email, "Gmail 周报附件");
+      result.email = outcomes.length === 1 ? outcomes[0] : {
+        state: outcomes.every((outcome) => outcome.state === "confirmed") ? "confirmed" : "incomplete",
+        outcomes,
+      };
     }
     if (wecomDelivery?.enabled) {
       const { botId, targets } = wecomDelivery;

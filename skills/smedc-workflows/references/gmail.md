@@ -4,9 +4,9 @@
 
 首版只用固定的宿主原生 Gmail 工具命名空间，不选其他服务器同名后缀或 SMTP。gmail_get_profile 当前 email_address/emailAddress/email 必须与中央 allowedSender 完全一致；凭据留连接器。收件人只用快照显式列表，不加 cc/bcc。
 
-冻结 email intent 的 purpose、storeNames/window、recipients、sender、deliveryVersion；新稿再加每个 source/feedbackId/recipient。artifactHash 是准确最终 HTML／新稿通知正文的 UTF-8 SHA256，correlationMarker 是稳定可查询标记。正文、发件人或任务 ID 改变不改变中央去重身份。
+冻结 email intent 的 purpose、storeNames/window、recipients、sender、deliveryVersion。新动作的 `deliveryVersion` 取 `snapshot.configurationVersion`。新稿用途 `review_drafts` 取 `draftNotification`，并带每个 source/feedbackId/recipient。驾驶舱用途 `weekly_report` 取 `delivery`，按收件人分别核对原动作及回执，再发送尚未投递的部分。两种用途分别使用各自开关和目标。缺少业务设置的异常邮件会被拒绝。artifactHash 是准确最终 HTML／新稿通知正文的 UTF-8 SHA256，correlationMarker 是稳定可查询标记。正文、发件人或任务 ID 改变不改变中央去重身份。
 
-`native.sendEmail(session,intent,mail)` 在当前授权及持久 intent 后发一次，mail 含 artifactHash/subject/原生 MIME payload，subject 不接受换行并附 marker。正文先本地核对 SHA。驾驶舱唯一附件为最终 .html，MIME=text/html，content_disposition=attachment；正文和主题说明报告期、范围及缺口，不附原件、配置、中间事实或未完成报告。普通自动发送使用现行持续授权，不要求 manual_resolution 或逐封人工批准。 邮件登记另检查 `email_identity` 和 `sent_mail_lookup` 的 24 小时有效期。遇到中央登记拒绝且这两项已过期或缺失，适配器用实际 Gmail 账号和只读已发送查询补查，合并登记并读回后，只重试同一中央登记一次。这个重试发生在 Gmail 派发前；已派发或结果未知继续按原标记核对。
+`native.sendEmail(session,intent,mail)` 在服务端复核当前业务配置并持久记录 intent 后发一次，mail 含 artifactHash/subject/原生 MIME payload，subject 不接受换行并附 marker。正文先本地核对 SHA。驾驶舱唯一附件为最终 .html，MIME=text/html，content_disposition=attachment；正文和主题说明报告期、范围及缺口，不附原件、配置、中间事实或未完成报告。普通自动发送按现行邮件设置执行。中央预检和意图登记都会核对 `email_identity` 和 `sent_mail_lookup` 的 24 小时有效期。两项检查已过期或缺失时，适配器使用实际 Gmail 账号和只读已发送查询补查，合并登记并读回后，仅再尝试一次登记同一意图。已派发或结果未知时继续按原标记核对。
 
 ## 明确发送回执
 

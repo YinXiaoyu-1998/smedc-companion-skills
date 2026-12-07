@@ -34,4 +34,4 @@
 通知范围仅是调用方指定的新稿及其对应原评；不能用邮件通知选项放宽起草门店范围、重新发布已有回复、默认上传整表或绕过原有数据权限。
 
 
-企业工作流补充：notificationEmails 为显式列表，notificationEmail 仅是单地址兼容输入；各收件人独立去重，不增加 cc/bcc。通过 smedc-workflows 运行时仅使用首版 Gmail，中央 confirmed 必须完成已发送完整 MIME／收件人／哈希核对，不能以 provider 接受请求代替；普通自动发送使用现行持续授权，不需要 manual_resolution。其他独立使用路径保持原授权与邮件方式。企业工作流去重使用稳定企业工作流实例及来源账号命名空间，不能随 automationId 或换机改变。
+企业工作流补充：notificationEmails 为显式列表，notificationEmail 仅是单地址兼容输入；各收件人独立去重，不增加 cc/bcc。通过 smedc-workflows 运行时仅使用首版 Gmail，中央 confirmed 必须完成已发送完整 MIME／收件人／哈希核对，不能以 provider 接受请求代替；普通自动发送按当前新稿通知开关、配置的发件人和收件人执行。通知覆盖采集范围内的合格新稿。其他独立使用路径保持原授权与邮件方式。企业工作流去重使用稳定企业工作流实例及来源账号命名空间，不能随 automationId 或换机改变。

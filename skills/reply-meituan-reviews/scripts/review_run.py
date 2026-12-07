@@ -390,7 +390,7 @@ def parse_exports(a):
                     issues.append("商家状态与完整回复待核对")
                 r["whiteListed"] = r["storeName"] in task["replyWhitelist"]
                 r["needsDraft"] = (
-                    r["whiteListed"]
+                    r["storeName"] in task.get("draftStoreNames", task["replyWhitelist"])
                     and r.get("replyStatus") == "unreplied_with_content"
                     and not issues
                 )

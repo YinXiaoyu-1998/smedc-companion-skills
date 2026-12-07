@@ -20,7 +20,7 @@
 
 1. 本轮 `run.json` 至少含 `runId/startedAt/startDate/endDate`；`task.json` 含 `enterpriseName/mappings/replyWhitelist/ignoredRecords`。映射格式与主技能相同；忽略项为 `poiId/source/feedbackId`。
 2. 每份已明确归属的原导出登记到 `exports.json` 数组：`path/poiId/source/sourceStoreName/storeName/snapshotAt/pageCount`。只登记本轮实际文件，不用 Downloads 通配搜索猜归属。来源时间与生成任务关联仍按导出参考核验。逐份文件读取器验证完整行数及字段；页面兜底沿用同一 records 格式并单独对账。
-3. `python review_run.py parse --run-dir RUN --task TASK` 生成 records.json、来源文件摘要。页面兜底按主技能省略客户原评中不可识别的 emoji／图形，省略说明单独记录，不加入 `issues`，不以旧的 `contentHasUnlabelledImages` 标记跳过起草或同步；省略后为空则按无正文处理。需补读的其他问题行仍保留，`issues` 非空时仅对该行核验、修正；不因一行异常丢弃其余有效行，不直接同步有问题行。白名单新稿由模型按文案技能生成，写 `draftReply`，核验后设 `sheetStatus=新生成待审核`；`merchantReply` 只装真实已发布回复。
+3. `python review_run.py parse --run-dir RUN --task TASK` 生成 records.json、来源文件摘要。页面兜底按主技能省略客户原评中不可识别的 emoji／图形，省略说明单独记录，不加入 `issues`，不以旧的 `contentHasUnlabelledImages` 标记跳过起草或同步；省略后为空则按无正文处理。需补读的其他问题行仍保留，`issues` 非空时仅对该行核验、修正；不因一行异常丢弃其余有效行，不直接同步有问题行。用 `draftStoreNames` 选起草门店，独立定时任务缺此字段时遵循其原 `replyWhitelist`。合格新稿由模型按文案技能生成，写 `draftReply`，核验后设 `sheetStatus=新生成待审核`；`merchantReply` 只装真实已发布回复。
 4. `node review_workbook.mjs RECORDS OUTPUT_XLSX PREVIEW_DIR` 构建九列与预览；`python review_run.py verify --records RECORDS --workbook OUTPUT_XLSX` 独立逐行重开校验。构建器使用原生 Excel 日期序列值并固定北京时间显示，导出后逐秒回读一致。按当前表格技能查看预览。仅修改发生变化的构建输入，重复生成用同一脚本。若发布后内容没有变化，要求两版本的任务可复制同一文件并核对SHA，不重复构建/渲染；发布有变化则更新真实回复/状态，构建并核验执行版。
 5. `python review_run.py checkpoint --run-dir RUN --observation SCOPE_JSON` 按 `poiId/source` 保存进度；JSON须含真实观测的 `observedAt/startDate/endDate/sourceStoreName/storeName/pageCount/stage`。在采集、发布、同步等阶段边界写 `timings.json`，只记时间、结果数、错误及可计时工具耗时，不声称能从空档区分模型思考与网络。
 6. 归档可用 `archive --run-dir RUN --archive-dir ARCHIVE --files FILE...`，逐项复制后重开JSON并核对SHA；文件必须是本轮普通文件且归档不在run内部。归档目录由任务指定。归档成功不自动放行清理。
@@ -37,4 +37,4 @@
 结束时原子覆盖调用方紧凑state（目标约2KB，不含客户原评/回复全文）：最近runId/范围/结果/归档路径、未解决事项的精确记录路径、持久通知/忽略标记路径。先读并保留旧轮未解决事项，新增或有证据解决后再更新，不能用“本轮成功”清空历史异常。禁止向state/memory前插整份本轮报告或连续堆叠历史摘要。完整证据留本轮归档；通知去重台账永久沿用。
 
 
-企业工作流补充：task 的 sourceIdentityMappings 为中央冻结的 `{source,storeName}` 列表，export 的 sourceIdentity 为已核实的 product/accountRef/channel/sourceStoreId/sourceStoreName。不得以另一账号的同名门店匹配；原 source POI 和 channel 继续保留。run.json 的 workflowBinding 启用中央清理补充门槛，gate 中登记 centralProofPath/centralProofSha256/centralActionIds。中央证明仅补充原七项整轮门槛，不能取代 archive/lock/hash 验证。完整运行与迁移由 smedc-workflows 负责。
+企业工作流补充：`draftStoreNames` 覆盖采集门店，`replyWhitelist` 指定可自动发布门店，空名单跳过自动发布。task 的 sourceIdentityMappings 为中央冻结的 `{source,storeName}` 列表，export 的 sourceIdentity 为已核实的 product/accountRef/channel/sourceStoreId/sourceStoreName。不得以另一账号的同名门店匹配；原 source POI 和 channel 继续保留。run.json 的 workflowBinding 启用中央清理补充门槛，gate 中登记 centralProofPath/centralProofSha256/centralActionIds。中央证明仅补充原七项整轮门槛，不能取代 archive/lock/hash 验证。完整运行与迁移由 smedc-workflows 负责。
