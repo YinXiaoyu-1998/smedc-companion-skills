@@ -4,7 +4,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 
-from calculate import COVERAGE, FIELDS, calculate
+from calculate import COVERAGE, EXCLUDED_FIELDS, FIELDS, calculate, excluded_sales_rows
 
 
 class CostControlTest(unittest.TestCase):
@@ -65,9 +65,28 @@ class CostControlTest(unittest.TestCase):
         row = self.row()
         self.assertEqual(row["期末量"], "")
         self.assertEqual(row["实际用量"], "")
-        self.assertEqual(row["理论用量"], "")
+        self.assertEqual(row["理论用量"], "40.0")
         self.assertIn("盘点缺失或范围不足", row["状态"])
-        self.assertIn("缺已核实配方", row["状态"])
+        self.assertIn("1 个售出菜品身份已排除", row["状态"])
+
+    def test_excluded_dish_keeps_known_material_math_and_audit(self):
+        sale = self.data["sales"][1]
+        sale.update(channel="单品", dish_name="羊锅", excluded_reason="销量缺 SKU／规格",
+                    candidate_specifications="小、中")
+        # A second verified sale for the same dish in the other source channel counts too.
+        self.data["sales"].append(dict(self.data["sales"][0], channel="套餐子菜", quantity="10", source="combo#4"))
+        extra = dict(self.data["snapshots"][0], item_code="002", source="open#5")
+        self.data["snapshots"].append(extra)
+        audit = []
+        first, second = [dict(zip(FIELDS, row)) for row in calculate(self.data, audit)]
+        excluded = [dict(zip(EXCLUDED_FIELDS, row)) for row in excluded_sales_rows(audit)]
+        self.assertEqual(first["理论用量"], "45.0")
+        self.assertEqual(first["金额差额"], "320.00")
+        self.assertIn("差额为试算", first["状态"])
+        self.assertEqual(second["理论用量"], "")
+        self.assertEqual(len(excluded), 1)
+        self.assertEqual([excluded[0][k] for k in ("菜品", "销量", "候选规格", "首条证据")],
+                         ["羊锅", "20", "小、中", "b:2"])
 
     def test_no_inbound_preserves_quantity_difference(self):
         self.data["snapshots"][0]["quantity"] = "90"

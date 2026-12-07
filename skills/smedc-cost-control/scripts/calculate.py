@@ -24,6 +24,11 @@ FIELDS = (
     "报损量", "期末量", "进货及调入金额", "状态",
 )
 
+EXCLUDED_FIELDS = (
+    "营业日", "门店", "销量来源", "菜品", "SKU", "规格", "候选规格",
+    "排除原因", "销量", "明细行数", "首条证据",
+)
+
 
 def label(value):
     if not isinstance(value, str) or not value.strip() or value != value.strip():
@@ -56,7 +61,21 @@ def csv_text(value):
     return "'" + value if value.startswith(("=", "+", "-", "@", "\t", "\r", "\n")) else value
 
 
-def calculate(data):
+def excluded_sales_rows(excluded):
+    grouped = defaultdict(list)
+    for sale in excluded:
+        key = (
+            sale["date"], sale["store"], sale.get("channel", ""), sale.get("dish_name", sale["dish"]),
+            sale.get("sku", ""), sale.get("specification", ""), sale.get("candidate_specifications", ""),
+            sale.get("excluded_reason") or "缺少已核实成本卡配方",
+        )
+        grouped[key].append(sale)
+    for key, rows in sorted(grouped.items()):
+        sold = sum((number(row["quantity"]) for row in rows), ZERO)
+        yield (*map(csv_text, key), output_number(sold), len(rows), csv_text(rows[0]["source"]))
+
+
+def calculate(data, excluded=None):
     start, end = (date.fromisoformat(data[key]) for key in ("start_date", "end_date"))
     if end < start:
         raise ValueError("结束日期早于开始日期")
@@ -119,12 +138,12 @@ def calculate(data):
         key = material(store, row)
         ledger[(*key, kind)].append((quantity, amount))
 
-    sales = defaultdict(lambda: ZERO)
+    sales = defaultdict(list)
     for row in data["sales"]:
         if not start <= date.fromisoformat(row["date"]) <= end:
             raise ValueError("销量日期超出范围")
         store = register(row, "sale")
-        sales[store, label(row["dish"])] += number(row["quantity"])
+        sales[store, label(row["dish"])].append(row)
 
     recipes = defaultdict(list)
     for row in data["recipes"]:
@@ -133,12 +152,17 @@ def calculate(data):
 
     theory = defaultdict(lambda: ZERO)
     missing_recipes = Counter()
-    for (store, dish), sold in sales.items():
+    for (store, dish), rows in sales.items():
+        sold = sum((number(row["quantity"]) for row in rows), ZERO)
         if not sold:
             continue
-        if not recipes[store, dish]:
+        recipe = recipes[store, dish]
+        if not recipe or any(row.get("excluded_reason") for row in rows):
             missing_recipes[store] += 1
-        for row in recipes[store, dish]:
+            if excluded is not None:
+                excluded.extend(rows)
+            continue
+        for row in recipe:
             per_sale = number(row["quantity"])
             if per_sale < 0:
                 raise ValueError("成本卡单份用量不能为负")
@@ -167,7 +191,10 @@ def calculate(data):
         added = total([opening, purchase, parts["transfer_in"]])
         removed = total([parts["transfer_out"], parts["damage"], closing])
         actual = added - removed if added is not None and removed is not None else None
-        theoretical = theory[store, code] if "sales" in complete and not missing_recipes[store] else None
+        theoretical = None
+        if "sales" in complete:
+            default = None if missing_recipes[store] else ZERO
+            theoretical = theory.get((store, code), default)
         difference = actual - theoretical if actual is not None and theoretical is not None else None
 
         def money(quantity):
@@ -185,7 +212,9 @@ def calculate(data):
         if "sales" not in complete:
             issues.append("销量取数不完整")
         if missing_recipes[store]:
-            issues.append(f"{missing_recipes[store]} 个售出菜品缺已核实配方")
+            issues.append(f"{missing_recipes[store]} 个售出菜品身份已排除")
+            if theoretical is not None:
+                issues.append("理论仅含已匹配菜品，差额为试算")
         if actual is not None and actual < 0:
             issues.append("实际用量为负")
         yield (
@@ -203,24 +232,32 @@ def main():
     parser.add_argument("input", type=Path)
     parser.add_argument("output", type=Path)
     args = parser.parse_args()
-    if args.input.resolve() == args.output.resolve():
-        parser.error("输入文件和输出文件须不同")
-    temp = None
+    audit = args.output.with_name(f"{args.output.stem}-excluded-sales.csv")
+    if len({path.resolve() for path in (args.input, args.output, audit)}) != 3:
+        parser.error("输入文件、结果和排除表须使用不同路径")
+    pending = []
     try:
         data = json.loads(args.input.read_text(encoding="utf-8-sig"))
         with localcontext() as context:
             context.prec = 50
-            with NamedTemporaryFile(mode="w", encoding="utf-8-sig", newline="",
-                                    dir=args.output.parent, delete=False) as handle:
-                temp = Path(handle.name)
-                writer = csv.writer(handle)
-                writer.writerow(FIELDS)
-                writer.writerows(calculate(data))
-        temp.replace(args.output)
+            exclusions = []
+            result = list(calculate(data, exclusions))
+            for target, headers, rows in (
+                (audit, EXCLUDED_FIELDS, excluded_sales_rows(exclusions)),
+                (args.output, FIELDS, result),
+            ):
+                with NamedTemporaryFile(mode="w", encoding="utf-8-sig", newline="",
+                                        dir=target.parent, delete=False) as handle:
+                    pending.append((Path(handle.name), target))
+                    writer = csv.writer(handle)
+                    writer.writerow(headers)
+                    writer.writerows(rows)
+        for temp, target in pending:
+            temp.replace(target)
     except (OSError, ValueError, TypeError, KeyError) as error:
         parser.exit(2, f"计算失败：{error}\n")
     finally:
-        if temp is not None:
+        for temp, _ in pending:
             temp.unlink(missing_ok=True)
 
 
