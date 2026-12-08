@@ -353,6 +353,13 @@ class ScheduleTests(unittest.TestCase):
 
 
 class OverlayTests(unittest.TestCase):
+    def test_combo_export_scope_is_shared_with_upstream(self):
+        relative = Path("download-meituan-combo-sales/SKILL.md")
+        def scope(root):
+            text = (root / relative).read_text(encoding="utf-8")
+            return text.split("## 确定本次范围\n", 1)[1].split("\n## ", 1)[0].strip()
+        self.assertEqual(scope(ROOT / "skills"), scope(ROOT / "workbuddy/bsk/generated"))
+
     def test_generated_overlays_match_sources(self) -> None:
         generated = committed_overlays()
         expected = {(name, rel): text
@@ -431,6 +438,8 @@ class InstallerTests(unittest.TestCase):
     def test_installs_then_checks_all_shipped_files(self) -> None:
         self.assertEqual(self.command("install"), 0, self.output.getvalue())
         self.assertEqual(self.command("verify"), 0, self.output.getvalue())
+        verifier = Path("download-meituan-combo-sales/scripts/verify_combo_sales.py")
+        self.assertEqual((self.root / verifier).read_bytes(), (ROOT / "skills" / verifier).read_bytes())
         skill = self.root / "smedc-workflows"
         state = skill / "workbuddy/scripts/wb_state.py"
         state.unlink()

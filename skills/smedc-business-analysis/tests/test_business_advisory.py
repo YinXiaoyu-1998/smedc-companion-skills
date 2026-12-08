@@ -8,6 +8,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 from datetime import date, timedelta
 from pathlib import Path
 
@@ -231,6 +232,21 @@ assert.doesNotMatch(output, /核实午餐|安排试点|判断0|行动2/);
                 writer.writeheader(); writer.writerows(rows)
             draft = prepare(facts, "weekly")
             self.assertEqual([x["store_name"] for x in draft["store_reviews"]], [rows[0]["门店名称"]])
+
+    def test_attach_rejects_an_unverifiable_candidate_before_replacing_the_report(self):
+        from attach_business_advisory import render_feedback
+        for mode in ("diagnosis", "weekly", "monthly"):
+            with self.subTest(mode=mode):
+                facts, report, draft = self.draft(mode)
+                original = report.read_bytes()
+                calls = []
+                def inconsistent_render(*args, **kwargs):
+                    calls.append(None)
+                    return render_feedback(*args, **kwargs) + f"<!-- render {len(calls)} -->"
+                with patch("attach_business_advisory.render_feedback", side_effect=inconsistent_render):
+                    with self.assertRaisesRegex(ValueError, "does not match verified facts"):
+                        attach(facts, mode, report, draft)
+                self.assertEqual(report.read_bytes(), original)
 
     def test_invalid_evidence_leaves_report_unchanged(self):
         facts, report, draft = self.draft()

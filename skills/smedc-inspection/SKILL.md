@@ -15,11 +15,7 @@ version mismatch instead of guessing a target. Live use requires the matching se
 access to the target. If any prerequisite fails, identify the missing tool, unavailable service,
 or denied scope. Use the inspection tools for inspection data and photos.
 
-| Tool | Actions |
-| --- | --- |
-| `query_inspections` | `context`, `day`, `sheet`, `photo` |
-| `write_inspections` | `create`, `patch`, `void`, `preview_replacement`, `replace`, `stage_photo` |
-| `manage_inspection_templates` | `list`, `preview`, `create_active`, `create_draft`, `save`, `activate`, `deactivate` |
+Use the connected schemas for `query_inspections`, `write_inspections` and `manage_inspection_templates` to discover the available actions.
 
 Put `action` and its fields inside `command`. See
 [synthetic examples](references/examples.md) when choosing a target, building a draft, uploading

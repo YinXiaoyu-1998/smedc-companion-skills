@@ -122,10 +122,15 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("file", type=Path)
     parser.add_argument("--date", type=date.fromisoformat, required=True)
-    parser.add_argument("--store", action="append", default=[])
+    scope = parser.add_mutually_exclusive_group(required=True)
+    scope.add_argument("--all-stores", action="store_true", help="the requested export covers all stores")
+    scope.add_argument("--store", action="append", metavar="NAME", help="exact requested store (repeatable)")
     args = parser.parse_args()
+    stores = {name.strip() for name in args.store or []}
+    if "" in stores:
+        parser.error("--store requires a nonblank store name")
     try:
-        result = verify(args.file, args.date, set(args.store))
+        result = verify(args.file, args.date, stores)
     except (ValueError, OSError, BadZipFile, InvalidFileException) as error:
         parser.exit(1, f"校验未通过。{error}\n")
     print(json.dumps(result, ensure_ascii=False))
