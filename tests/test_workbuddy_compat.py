@@ -431,6 +431,8 @@ class InstallerTests(unittest.TestCase):
     def test_installs_then_checks_all_shipped_files(self) -> None:
         self.assertEqual(self.command("install"), 0, self.output.getvalue())
         self.assertEqual(self.command("verify"), 0, self.output.getvalue())
+        verifier = Path("download-meituan-combo-sales/scripts/verify_combo_sales.py")
+        self.assertEqual((self.root / verifier).read_bytes(), (ROOT / "skills" / verifier).read_bytes())
         skill = self.root / "smedc-workflows"
         state = skill / "workbuddy/scripts/wb_state.py"
         state.unlink()

@@ -411,6 +411,9 @@ def attach(facts_dir: Path, report_type: str, report_path: Path, advisory: dict,
                 temporary.unlink(missing_ok=True)
                 raise
         try:
+            if has_dashboard:
+                # Check the bytes that will be delivered before replacing the last good report.
+                attach(facts_dir, report_type, temporary, advisory, review_data, verify=True)
             os.replace(temporary, report_path)
         finally:
             temporary.unlink(missing_ok=True)

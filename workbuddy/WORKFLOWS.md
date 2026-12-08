@@ -48,6 +48,7 @@ Window: previous complete business day. Only the datasets enabled in
   `combo_sales` / `delivery_ledger` map to the same source skills as upstream. Use `settled_only` for in-store orders. For takeaway, select valid orders across all platforms and statuses. Preserve the
   `全量数据` / `全量菜品` selections, full result
   exports, async export IDs, bounded waits and per-page reconciliation.
+- For `combo_sales`, run the installed download skill’s workbook verifier with the frozen day and store scope. Report requested stores without rows separately.
 - Verify exact columns, row counts, filter evidence, SHA-256 and original
   source store before upload. Never rewrite store names from a mapping.
 - Upload only through the core skill's contract; only `published`/`applied`

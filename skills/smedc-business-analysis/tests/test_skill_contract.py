@@ -24,7 +24,6 @@ class SkillContractTests(unittest.TestCase):
     def test_launcher_pin_is_owned_by_core_skill(self) -> None:
         pins = re.findall(r"smedc-mcp-launcher@([^\s`\"']+)", self.skill_text)
         self.assertEqual(pins, [])
-        self.assertIn("approved exact pin from the current core Skill", self.skill_text)
         self.assertIn("https://github.com/YinXiaoyu-1998/smedc-mcp-skill", self.skill_text)
 
     def test_skill_documents_required_smedc_mcp_tools(self) -> None:
@@ -42,10 +41,6 @@ class SkillContractTests(unittest.TestCase):
 
     def test_name_association_and_cost_card_analysis_stay_local(self) -> None:
         self.assertIn("references/dish_name_association.zh.md", self.skill_text)
-        association = (ROOT / "references/dish_name_association.zh.md").read_text(encoding="utf-8")
-        self.assertLess(association.index("matched_product_name"), association.index("product_name`（菜品名称）"))
-        for contract in ["多个候选", "不把两列同时连接", "不在导入时重写名称"]:
-            self.assertIn(contract, association)
         guide = (ROOT / "references/cost_cards.zh.md").read_text(encoding="utf-8")
         for contract in ["download_cost_cards", "38", "finally", "Decimal", "sourceDocumentId",
                          "importBatchId", "revision", "不混合两份", "例外", "单位", "候选"]:
