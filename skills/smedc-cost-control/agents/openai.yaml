@@ -1,0 +1,4 @@
+interface:
+  display_name: "门店原料成本管控"
+  short_description: "核对实际与理论用料并输出成本差额"
+  default_prompt: "使用 $smedc-cost-control 计算指定门店和期间的原料用量与金额差额。"
