@@ -353,6 +353,13 @@ class ScheduleTests(unittest.TestCase):
 
 
 class OverlayTests(unittest.TestCase):
+    def test_combo_export_scope_is_shared_with_upstream(self):
+        relative = Path("download-meituan-combo-sales/SKILL.md")
+        def scope(root):
+            text = (root / relative).read_text(encoding="utf-8")
+            return text.split("## 确定本次范围\n", 1)[1].split("\n## ", 1)[0].strip()
+        self.assertEqual(scope(ROOT / "skills"), scope(ROOT / "workbuddy/bsk/generated"))
+
     def test_generated_overlays_match_sources(self) -> None:
         generated = committed_overlays()
         expected = {(name, rel): text

@@ -174,7 +174,7 @@ verified service rollout and tenant configuration, in addition to the core-appro
    python3 scripts/attach_business_advisory.py attach --report-type "$REPORT_TYPE" --facts-dir runs/RUN_ID/facts --advisory runs/RUN_ID/advisory.json --report runs/RUN_ID/report.html
    ```
 
-   Weekly and monthly attachment verifies the staged HTML against the same facts and advisory before replacing the report. Correct failures using the reported evidence or scope discrepancy. Use `verify` to recheck an existing delivery.
+   Attachment verifies the staged HTML against the same facts and advisory before replacing the report. Correct failures using the reported evidence or scope discrepancy. Use `verify` to recheck an existing delivery.
 
 15. Read the report as the owner. Does the cited evidence support each interpretation? Identify a plausible alternative and the observation that would change the recommended action when that distinction matters. Rerendered reports need fresh attachment.
 
