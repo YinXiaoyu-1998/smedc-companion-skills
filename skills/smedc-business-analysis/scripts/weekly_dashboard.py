@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import argparse
-from base64 import b64encode
 import hashlib
 import json
 import re
@@ -14,9 +13,10 @@ from zoneinfo import ZoneInfo
 
 from assemble_query_bundle import is_error_envelope, unwrap_success_envelope
 from meeting_report_weekly import read_optional_csv, serialized_payload_for_html
+from report_common import REPORT_ASSETS, brand_mark, brand_styles
 from review_words import clean_review, legacy_review_text, review_identity, review_source, review_word_groups
 
-ASSETS = Path(__file__).resolve().parents[1] / "assets" / "weekly"
+ASSETS = REPORT_ASSETS / "weekly"
 PANEL_SOURCE = '<div id="weekly-panel-source" hidden>'
 CONTENT = re.compile(r'<script id="weekly-dashboard-content" type="application/json">(.*?)</script>', re.DOTALL)
 PAYLOAD = re.compile(r'<script type="application/json" id="report-data">(.*?)</script>', re.DOTALL)
@@ -160,11 +160,11 @@ def render_dashboard(
     if extra is not None:
         details.update(supplemental_details(extra, payload, names))
     kpis = saved_cockpit_kpis(facts_dir, outputs, report_type)
-    mark = b64encode((ASSETS / "smedc-seahorse.png").read_bytes()).decode("ascii")
+    mark = brand_mark()
     content = {"headline": "", "advisory": None, "customer_voice": None, "details": details,
                "cockpitKpis": kpis, "brandImage": f"data:image/png;base64,{mark}",
                "reviewEnterprise": report_review_enterprise(facts_dir, report_type)}
-    style = (ASSETS / "dashboard.css").read_text(encoding="utf-8")
+    style = brand_styles() + (ASSETS / "dashboard.css").read_text(encoding="utf-8")
     script = (ASSETS / "dashboard.js").read_text(encoding="utf-8")
     structure = json.loads((ASSETS / "structure.json").read_text(encoding="utf-8"))
     embedded_structure = '<script id="report-structure" type="application/json">' + serialized_payload_for_html(structure) + '</script>'

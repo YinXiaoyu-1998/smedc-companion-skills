@@ -31,7 +31,7 @@ sheet.getRange(`A1:I${last}`).values = [header,...rows.map(row => row.map(litera
 sheet.showGridLines = false;
 sheet.getRange(`A1:I${last}`).format = {font:{name:'Arial',size:11},verticalAlignment:'top',wrapText:true};
 [22,66,82,12,32,25,15,14,29].forEach((w,i) => { sheet.getRange(`${String.fromCharCode(65+i)}1:${String.fromCharCode(65+i)}${last}`).format.columnWidth = w; });
-sheet.getRange('A1:I1').format = {fill:'#293B4B',font:{name:'Arial',size:11,bold:true,color:'#FFFFFF'},rowHeight:30,horizontalAlignment:'center',verticalAlignment:'center'};
+sheet.getRange('A1:I1').format = {fill:'#BE3E06',font:{name:'Arial',size:11,bold:true,color:'#FFFFFF'},rowHeight:30,horizontalAlignment:'center',verticalAlignment:'center'};
 if (rows.length) {
   sheet.getRange(`D2:D${last}`).setNumberFormat('General');
   sheet.getRange(`E2:E${last}`).setNumberFormat('yyyy-mm-dd"T"hh:mm:ss"+08:00"');
@@ -39,7 +39,13 @@ if (rows.length) {
 const lines = (t,w) => String(t ?? '').split('\n').reduce((sum,l) => sum + Math.max(1,Math.ceil([...l].reduce((n,c) => n + (/[\u2E80-\uFFFF]/.test(c)?2:1),0)/(w-3))),0);
 records.forEach((r,i) => { sheet.getRange(`A${i+2}:I${i+2}`).format.rowHeight = Math.max(90,15*Math.max(lines(r.content,66),lines(reply(r),82))+18); });
 sheet.freezePanes.freezeRows(1); sheet.freezePanes.freezeColumns(1);
-if (rows.length) sheet.tables.add(`A1:I${last}`,true,'ReviewTable').showFilterButton = true;
+if (rows.length) {
+  const table = sheet.tables.add(`A1:I${last}`,true,'ReviewTable');
+  table.style = 'TableStyleLight1';
+  table.showBandedRows = false;
+  table.showFilterButton = true;
+  for (let i=2; i<=last; i+=2) sheet.getRange(`A${i}:I${i}`).format.fill = '#FFF6ED';
+}
 wb.recalculate();
 await fs.mkdir(previewDir,{recursive:true});
 const check = await wb.inspect({kind:'table',range:`评价审阅表!A1:I${last}`,include:'values,formulas',tableMaxRows:3,tableMaxCols:9,maxChars:1800});
