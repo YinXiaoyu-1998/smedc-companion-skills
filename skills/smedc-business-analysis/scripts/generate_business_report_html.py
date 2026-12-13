@@ -11,6 +11,7 @@ from html import escape
 from pathlib import Path
 from typing import Any
 
+from report_common import brand_mark, brand_styles
 from business_report import HTML_TEMPLATE, build_payload
 
 
@@ -40,7 +41,7 @@ def render(input_dir: Path, report_path: Path) -> dict[str, Any]:
     for field in ("gross_sales", "net_revenue", "discount_amount", "discount_rate", "positive_orders", "post_discount_aov"):
         value = payload["overall"].get(field)
         replacements[f"__{field.upper()}__"] = str(value) if value is not None else ""
-    html = HTML_TEMPLATE
+    html = HTML_TEMPLATE.replace("__BRAND_MARK__", brand_mark()).replace("</head>", f"<style>{brand_styles()}</style></head>", 1)
     for key, value in replacements.items():
         html = html.replace(key, value)
     # Suppress unsupported sections before JavaScript runs, including empty reports.

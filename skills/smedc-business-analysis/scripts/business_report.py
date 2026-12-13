@@ -227,8 +227,8 @@ HTML_TEMPLATE = r'''<!doctype html>
       width: 32px;
       height: 32px;
       border-radius: 8px;
-      background: conic-gradient(from 140deg, var(--teal), var(--blue), var(--amber), var(--teal));
-      box-shadow: 0 8px 20px rgba(0, 109, 119, 0.18);
+      background: url("data:image/png;base64,__BRAND_MARK__") center / contain no-repeat;
+      box-shadow: none;
     }
     .nav {
       display: flex;
@@ -399,7 +399,7 @@ HTML_TEMPLATE = r'''<!doctype html>
     }
     table { width: 100%; border-collapse: collapse; min-width: 780px; }
     th, td { padding: 11px 12px; border-bottom: 1px solid var(--line); text-align: left; white-space: nowrap; }
-    th { position: sticky; top: 0; background: #f1f5f8; color: var(--muted); font-size: 12px; cursor: pointer; }
+    th { position: sticky; top: 0; background: #fff6ed; color: var(--muted); font-size: 12px; cursor: pointer; }
     td { font-size: 13px; }
     tr:last-child td { border-bottom: 0; }
     .tag {

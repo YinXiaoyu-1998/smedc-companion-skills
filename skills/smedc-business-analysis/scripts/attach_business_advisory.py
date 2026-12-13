@@ -374,11 +374,11 @@ def attach(facts_dir: Path, report_type: str, report_path: Path, advisory: dict,
             position = html.index('</section>', html.index('<main')) + len('</section>')
         html = html[:position] + block + html[position:]
         marker = MARKERS[1]
-        style = ('#business-advisory details{border:1px solid #d9e1e7;border-radius:12px;padding:16px;margin:12px 0;}'
+        style = ('#business-advisory details{border:1px solid var(--brand-line,#e5e4df);border-radius:12px;padding:16px;margin:12px 0;}'
                  '#business-advisory summary{cursor:pointer;font-weight:700;}'
                  '#business-advisory p,#business-advisory li{line-height:1.7;}'
                  '#business-advisory .store-review-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;align-items:start;margin:16px 0 28px;}'
-                 '#business-advisory .store-review-card{margin:0;padding:0;overflow-wrap:anywhere;background:#f5f8fb;}'
+                 '#business-advisory .store-review-card{margin:0;padding:0;overflow-wrap:anywhere;background:var(--brand-bg,#f8f8f6);}'
                  '#business-advisory .store-review-card[open]{grid-column:1/-1;min-width:0;}'
                  '#business-advisory .store-review-card>summary{padding:24px 16px;min-height:76px;box-sizing:border-box;}'
                  '#business-advisory .store-review-body{padding:0 16px 16px;font-size:14px;}'

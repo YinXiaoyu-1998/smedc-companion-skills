@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+from base64 import b64encode
 import csv
 import json
 import re
@@ -11,6 +12,17 @@ from collections import defaultdict
 from decimal import Decimal, InvalidOperation, ROUND_HALF_EVEN
 from pathlib import Path
 from typing import Any, Iterable, NamedTuple
+
+
+REPORT_ASSETS = Path(__file__).resolve().parents[1] / "assets"
+
+
+def brand_mark() -> str:
+    return b64encode((REPORT_ASSETS / "weekly" / "smedc-seahorse.png").read_bytes()).decode("ascii")
+
+
+def brand_styles() -> str:
+    return (REPORT_ASSETS / "brand.css").read_text(encoding="utf-8")
 
 
 ALL_STORES_LABEL = "全体门店"

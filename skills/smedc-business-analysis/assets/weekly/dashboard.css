@@ -3,9 +3,9 @@
   --px-green: #286653;
   --px-muted: #64736c;
   --px-line: #dce4dc;
-  --px-paper: #f6f7f2;
+  --px-paper: var(--brand-bg);
   --px-red: #ac493e;
-  --px-soft: #e7eee5;
+  --px-soft: var(--brand-soft);
   --px-neutral-soft: #f0f1e9;
   --px-chart-current: #087f86;
   --px-chart-prior: #735d24;
@@ -45,7 +45,7 @@ body {
   touch-action: manipulation;
 }
 #px-app :focus-visible {
-  outline: 3px solid #be8734;
+  outline: 3px solid var(--brand-focus);
   outline-offset: 4px;
 }
 #px-app h1,
@@ -107,7 +107,7 @@ body {
   background: #e6ece4;
 }
 .px-chip {
-  background: #e7eee5;
+  background: var(--brand-soft);
   color: #426149;
   white-space: nowrap;
 }
@@ -231,7 +231,7 @@ body {
   box-shadow: 0 4px 18px #203c3609;
 }
 .px-arrow {
-  color: var(--px-green);
+  color: var(--brand-action);
   font-size: 21px;
 }
 .px-tools {
@@ -405,7 +405,7 @@ body {
 .px-detail > summary:after {
   content: '＋';
   font-weight: 400;
-  color: var(--px-green);
+  color: var(--brand-action);
 }
 .px-detail[open] > summary:after {
   content: '−';
@@ -810,7 +810,7 @@ body {
 }
 .px-review-result mark {
   border-radius: 2px;
-  background: #e7eee5;
+  background: var(--brand-soft);
   color: var(--px-ink);
 }
 .px-review-result mark[data-review-match='direct'] {
@@ -1016,7 +1016,7 @@ body {
   color: var(--px-ink);
 }
 .dash-plot text {
-  fill: var(--px-ink);
+  fill: #203c36;
 }
 .dash-plot .dash-small {
   font-size: 10px;
@@ -1166,7 +1166,7 @@ body {
 }
 .dash-section-heading > a {
   margin-left: auto;
-  color: var(--px-green) !important;
+  color: var(--brand-action) !important;
   font-size: 12px;
 }
 .dash-store-links {
@@ -1307,7 +1307,7 @@ body {
 /* Collapsible navigation. */
 body.px-has-sidebar {
   --px-sidebar-width: 148px;
-  --px-sidebar-bg: #18312d;
+  --px-sidebar-bg: var(--brand-ink);
   padding-left: var(--px-sidebar-width);
 }
 body.px-sidebar-collapsed {
@@ -1319,7 +1319,7 @@ body.px-sidebar-collapsed {
   inset: 0 auto 0 0;
   width: var(--px-sidebar-width);
   background: var(--px-sidebar-bg);
-  color: #e7f0ec;
+  color: #fff6ed;
   display: flex;
   flex-direction: column;
   gap: 18px;
@@ -1365,7 +1365,7 @@ body.px-sidebar-collapsed {
   cursor: pointer;
 }
 #px-app #px-sidebar-toggle:hover {
-  background: #33524b;
+  background: #64412d;
 }
 #px-sidebar-links {
   display: grid;
@@ -1382,10 +1382,10 @@ body.px-sidebar-collapsed {
   white-space: nowrap;
 }
 #px-app #px-sidebar-links a:hover {
-  background: #294a41;
+  background: #64412d;
 }
 #px-app #px-sidebar-links a[aria-current='page'] {
-  background: #346557;
+  background: var(--brand-action);
   color: #fff;
   font-weight: 650;
 }
@@ -1595,6 +1595,9 @@ body.px-sidebar-collapsed {
   margin: 12px 0 16px;
 }
 #px-app .px-kpis.px-kpis-six {
+  background: white;
+  border-color: var(--brand-line);
+  gap: 0;
   grid-template-columns: repeat(3, minmax(0, 1fr));
 }
 @media (min-width: 1040px) {
@@ -1616,17 +1619,17 @@ body.px-sidebar-collapsed {
   cursor: pointer;
 }
 #px-app .px-kpi-action:hover {
-  background: #eef5ed;
+  background: var(--brand-soft);
 }
 #px-app .px-kpi-action:focus-visible {
-  outline: 2px solid var(--px-green);
+  outline: 2px solid var(--brand-action);
   outline-offset: -3px;
 }
 .px-kpi-detail-label {
   display: inline-block;
   margin-inline-start: 0.5em;
   font-size: 0.75em;
-  color: var(--px-green);
+  color: var(--brand-action);
   text-decoration: underline;
   white-space: nowrap;
 }
@@ -1708,6 +1711,7 @@ body.px-sidebar-collapsed {
   text-decoration: underline;
 }
 #px-app .px-cockpit-kpis .px-kpi {
+  border-radius: 0;
   min-width: 0;
 }
 #px-app .px-cockpit-kpis .px-kpi:hover,
@@ -1726,7 +1730,7 @@ body.px-sidebar-collapsed {
   opacity: 1;
 }
 #px-app .px-cockpit-kpis .px-kpi-label > span {
-  color: var(--px-green);
+  color: var(--brand-action);
 }
 #px-app .px-cockpit-kpis small {
   color: var(--px-muted);
@@ -1767,7 +1771,7 @@ body.px-sidebar-collapsed {
   border: 1px solid var(--px-line);
   border-radius: 6px;
   background: var(--px-soft);
-  color: var(--px-green);
+  color: var(--brand-action);
   cursor: pointer;
 }
 
@@ -1784,7 +1788,7 @@ body.px-sidebar-collapsed {
   background: #fff;
 }
 #px-app .px-store-chart:hover {
-  border-color: var(--px-green);
+  border-color: var(--brand-action);
 }
 #px-app .px-store-chart h2 {
   display: flex;
@@ -1794,7 +1798,7 @@ body.px-sidebar-collapsed {
   font-size: 17px;
 }
 #px-app .px-store-chart h2 span {
-  color: var(--px-green);
+  color: var(--brand-action);
   font-size: 13px;
 }
 #px-app .px-store-chart p {
@@ -1844,7 +1848,7 @@ body.px-sidebar-collapsed {
   inset: 0 auto 0 var(--bar-left);
   width: var(--bar-width);
   border-radius: 2px;
-  background: var(--px-green);
+  background: #286653;
 }
 .px-module-bars li > i::before {
   content: '';
@@ -1872,7 +1876,7 @@ body.px-sidebar-collapsed {
 .px-wordcloud text {
   font-weight: 600;
 }
-.px-cloud-color-0 { fill: var(--px-green); }
+.px-cloud-color-0 { fill: #286653; }
 .px-cloud-color-1 { fill: #365d98; }
 .px-cloud-color-2 { fill: #245a55; }
 .px-cloud-color-3 { fill: #8d582f; }
@@ -1929,8 +1933,8 @@ body.px-sidebar-collapsed {
 }
 #px-app .px-advice-summary:hover,
 #px-app .px-advice-summary:focus-visible {
-  border-color: var(--px-green);
-  background: #eef5ed;
+  border-color: var(--brand-action);
+  background: var(--brand-soft);
 }
 #px-app .px-advice-summary h2 {
   font-size: 16px;
@@ -1944,7 +1948,7 @@ body.px-sidebar-collapsed {
   font-size: 13px;
 }
 .px-advice-summary > span {
-  color: var(--px-green);
+  color: var(--brand-action);
 }
 .px-finding {
   margin: 20px 0;
@@ -1989,7 +1993,7 @@ body.px-sidebar-collapsed {
 #px-app .px-advice-flow a {
   display: inline-block;
   margin-top: 8px;
-  color: var(--px-green);
+  color: var(--brand-action);
   font-size: 12px;
   text-decoration: underline;
   text-underline-offset: 3px;
@@ -1997,7 +2001,7 @@ body.px-sidebar-collapsed {
 .px-flow-arrow {
   width: 24px;
   margin-top: 30px;
-  color: var(--px-green);
+  color: var(--brand-action);
 }
 .px-evidence-values {
   display: grid;
@@ -2069,3 +2073,8 @@ body.px-sidebar-collapsed {
     -webkit-print-color-adjust: exact;
   }
 }
+
+#px-app .dash-title h1, #px-app .px-mobile-header { color: var(--brand-ink); }
+#px-app .px-mobile-header, #px-app .px-sidebar-logo { background: #fff6ed; }
+#px-app .dash-panel { border-color: var(--brand-line); border-radius: 12px; }
+#px-app .dash-verdict { background: #fff6ed; border-left-color: #fc5e16; }
