@@ -83,6 +83,20 @@ cp -R /tmp/smedc-companion-skills/skills/reply-meituan-reviews ~/.agents/skills/
 再移除恢复副本并报告完成；需要宿主重载时明确报告待完成。不得静默安装未请求的配套技能或依赖。
 核心 Skill 遵循独立的[替换流程](https://github.com/YinXiaoyu-1998/smedc-mcp-skill/blob/main/skills/smedc-mcp/references/update-skill.md)。
 
+## 交付物维护
+
+先查最终文件由谁生成。只负责下载或转交的技能保留原件，台账 PDF 沿用现有格式。真正生成文档的技能修改源模板，用同一份合成输入比较改动前后的产物。
+
+| 想改的内容 | 优先复用 | 打开成品后核对 |
+| --- | --- | --- |
+| 报告标识、焦点与操作 | [报告样式约定](skills/smedc-business-analysis/references/report_style.zh.md)、[通用样式](skills/smedc-business-analysis/assets/brand.css)、[品牌读取函数](skills/smedc-business-analysis/scripts/report_common.py) | 拔掉网络仍能读取海马和正文。诊断卡可用键盘展开，打印时能看到内容。 |
+| 周报、月报和经营建议 | [驾驶舱生成器](skills/smedc-business-analysis/scripts/weekly_dashboard.py)、[布局](skills/smedc-business-analysis/assets/weekly/dashboard.css)、[交互](skills/smedc-business-analysis/assets/weekly/dashboard.js)、[建议嵌入](skills/smedc-business-analysis/scripts/attach_business_advisory.py) | 周月各出一份。从总览到门店，六项指标共用白底且分别可点。切换周期、选区和门店，核对零值、缺失、极值、单位、图例与顾客声音。 |
+| 评价审阅表 | [工作簿与预览生成器](skills/reply-meituan-reviews/scripts/review_workbook.mjs)、[导出测试](skills/reply-meituan-reviews/tests/test_review_workbook.py) | 对照 Excel 和 PNG，检查九列顺序、长文换行、时间精度、已有回复、待审核新稿和无正文空值。预览不发布回复或触发通知。 |
+
+区分界面色和数据色。例如侧栏可以更新品牌色，词云即使引用了相同变量也要保留原来的映射。先分开变量，再对照同一门店、日期与交互状态下的柱线、点、图例、词云、阈值和表格条件色。遇到差异先确认业务含义，不要用整页滤镜或批量替色。
+
+主题资源随技能本地分发，避免从相邻仓或在线地址临时取样式。品牌升级时按[资源说明](https://github.com/YinXiaoyu-1998/SMEDC_FRONTEND/blob/main/design/README.md)核对版本与文件摘要。检查受影响的宿主副本，公开样例交给官网仓用模拟输入打包。更新代码不等于更新用户安装或定时任务。
+
 ## 开发
 
 ```bash
