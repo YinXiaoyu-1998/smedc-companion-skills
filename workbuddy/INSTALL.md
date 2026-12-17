@@ -27,8 +27,11 @@ flowchart LR
 ```
 
 每个安装副本自带说明、运行脚本、iframe 导出脚本和文件清单。可直接从任一已安装的 Skill
-目录运行 `python3 workbuddy/scripts/preflight.py`，检查可用文件、CLI、daemon、扩展连接等本机依赖。
-源码仓库中的同一命令会额外验证生成文件。SMEDC 身份和实际浏览器会话按上手指南验证。
+目录运行 `python3 workbuddy/scripts/preflight.py`，只读检查可用文件、核心 Skill 本地引导、
+CLI、daemon、扩展连接等本机依赖。该检查不安装、不联网、不读取凭据；基础接入使用核心 Skill
+管理的专属 Node 运行时与批准配置，不需要全局 Node/npm。需要工作簿的任务仍使用宿主提供的
+Node.js 和库，不得调用专属 Node 代替。源码仓库中的同一命令会额外验证生成文件。SMEDC 身份、
+WorkBuddy 首次信任和实际工具调用按上手指南核实。
 
 升级后，开一个新 WorkBuddy 会话重新加载 Skills。在 Windows PowerShell 中使用本机的
 `python` 命令和 WorkBuddy 发现目录绝对路径。

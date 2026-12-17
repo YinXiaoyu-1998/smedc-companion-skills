@@ -183,6 +183,9 @@ HOST_NOTE = f"""## WorkBuddy 宿主适配 · browser-skill profile（最高优�
 - 邮件：宿主邮件身份与中央冻结的 `allowedSender` 不一致，且缺原生读回能力，按官方降级
   记为 blocked + 本地交付，见 `workbuddy/scripts/wb_mail.py`；不换发件人、不发信。
 - 中央动作仍只通过原生 `mcp__smedc__*` 工具完成；不另写 HTTP、JSON-RPC 或私有客户端。
+- 运行时：SMEDC 基础接入使用核心 Skill 管理的专属 Node 运行时、批准 Launcher 配置与登录，
+  不要求系统 Node/npm；工作簿或文档任务仍用宿主提供的 Node.js 和库，不得调用专属 Node
+  代替或加入 PATH。配套不复制批准版本号，也不管理钥匙串。
 - **全新用户**：先读 `workbuddy/GETTING_STARTED.md`（含 `bsk` CLI、Chrome 扩展、
   配对与美团登录的完整步骤），并运行 `python3 workbuddy/scripts/preflight.py`
   探测当前环境还缺哪些依赖与配置；它只读、不安装，会给出逐项修复命令。
@@ -210,6 +213,9 @@ description: >-
 # 企业智脑工作流（WorkBuddy · browser-skill profile）
 
 1. 按 `workbuddy/GETTING_STARTED.md` 完成上手，并运行 `python3 workbuddy/scripts/preflight.py`。
+   基础接入使用核心 Skill 管理的专属 Node 运行时与批准配置，不要求系统 Node/npm；工作簿或
+   文档任务仍用宿主提供的 Node.js 和库，不能用专属 Node 代替或加入 PATH。预检只读本地，
+   核验用户级核心 Skill 来源后才运行其本地引导，不安装、不联网、不读取凭据。
 2. 读取 `workbuddy/HOST_MAP.md`、`workbuddy/WORKFLOWS.md` 与
    `workbuddy/references/browser-skill.md`，确认所选工作流与浏览器步骤。
 3. 中央配置、身份、指定安装、claim/check/record 全部通过原生 `mcp__smedc__*` 工具读取和提交；
@@ -378,6 +384,14 @@ FULL_FILE_REPLACEMENTS = {
 此适配依赖已验证的 Codex 原生定时运行入口。WorkBuddy 继续支持驾驶舱生成和本机留存；配置打开企微时，请在企业智脑的「自动任务」页将工作流指定给已验证的 Codex 安装。
 """,
     "smedc-workflows/installation.md": """# WorkBuddy 安装与升级
+
+## 运行组件归属
+
+SMEDC 基础接入的专属 Node 运行时、批准的 Launcher 和启动配置只由官方核心 Skill 安装与管理；
+WorkBuddy 配套不复制批准版本号，不管理钥匙串。需要工作簿或文档的任务仍使用 WorkBuddy 宿主
+提供的 Node.js 和库，不得调用 SMEDC 专属 Node 代替或加入 PATH；缺少宿主依赖只阻塞对应任务。
+预检只读本地，核验当前用户 WorkBuddy 用户级发现目录中的核心 Skill 来源后才调用其本地
+`preflight`/`config`；无法核验时报告需由核心 Skill 核验，不从项目级、仓库或未核验目录执行程序。
 
 ## 升级本机定时任务
 
