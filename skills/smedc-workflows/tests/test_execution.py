@@ -8,6 +8,7 @@ import unittest
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 from execution import plan
+from review_policy import task
 
 
 class ExecutionTests(unittest.TestCase):
@@ -88,7 +89,7 @@ class ExecutionTests(unittest.TestCase):
             self.assertEqual(remaining["next"]["stage"], "deliver_optional")
             self.assertFalse(remaining["readyToSummarize"])
 
-    def test_review_drafts_cover_collection_on_any_publication_selection(self):
+    def test_only_reply_stores_get_drafts_mail_and_publication(self):
         run = self.run_fixture("meituan-review-operations")
         snapshot = run["snapshot"]
         config = snapshot["configuration"]
@@ -115,12 +116,23 @@ class ExecutionTests(unittest.TestCase):
             with self.subTest(enabled=enabled, selected=selected):
                 config["publication"] = {"enabled": enabled, "storeNames": selected}
                 tasks = {t["id"]: t for t in plan({"run": run})["tasks"]}
-                self.assertEqual(tasks["draft"]["scope"]["storeNames"], stores)
-                self.assertEqual(tasks["notify_new_drafts"]["scope"]["storeNames"], stores)
-                self.assertTrue(tasks["notify_new_drafts"]["applicable"])
-                publish = tasks["publish_authorized"]
-                self.assertEqual(publish["scope"]["storeNames"], selected if enabled else [])
-                self.assertEqual(publish["applicable"], enabled and bool(selected))
+                reply_stores = selected if enabled else []
+                review_task = task({"snapshot": snapshot, "enterpriseName": "Demo"})
+                self.assertEqual(review_task["draftStoreNames"], reply_stores)
+                self.assertEqual(review_task["replyWhitelist"], reply_stores)
+                for stage in ("verify_identity", "workbook", "sync_and_readback"):
+                    self.assertEqual(tasks[stage]["scope"]["storeNames"], stores)
+                    self.assertTrue(tasks[stage]["applicable"])
+                for stage in ("draft", "notify_new_drafts", "publish_authorized"):
+                    self.assertEqual(tasks[stage]["scope"]["storeNames"], reply_stores)
+                    self.assertEqual(tasks[stage]["applicable"], bool(reply_stores))
+
+        config["publication"] = {"enabled": True, "storeNames": stores[:2]}
+        config["draftNotification"]["enabled"] = False
+        tasks = {t["id"]: t for t in plan({"run": run})["tasks"]}
+        self.assertFalse(tasks["notify_new_drafts"]["applicable"])
+        self.assertTrue(tasks["draft"]["applicable"])
+        self.assertTrue(tasks["publish_authorized"]["applicable"])
 
     def test_disabled_publication_does_not_allow_sync_before_collection(self):
         run = self.run_fixture("meituan-review-operations")

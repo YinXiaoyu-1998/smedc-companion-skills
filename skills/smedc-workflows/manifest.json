@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "packageVersion": "1.0.19",
+  "packageVersion": "1.0.20",
   "minimumServiceCapability": "enterprise-workflows-v1",
   "minimumLauncherVersion": "0.29.0",
   "launcherInstallationOwner": "smedc-mcp",
@@ -43,7 +43,7 @@
       ],
       "dependencyCompatibility": {
         "strategy": "same-immutable-source-revision-and-complete-subtree-hash",
-        "workflowPackageVersion": "1.0.19"
+        "workflowPackageVersion": "1.0.20"
       },
       "window": "previous-complete-business-day",
       "capabilities": [
@@ -72,7 +72,7 @@
       "dependencies": ["reply-meituan-reviews", "review-responder"],
       "dependencyCompatibility": {
         "strategy": "same-immutable-source-revision-and-complete-subtree-hash",
-        "workflowPackageVersion": "1.0.19"
+        "workflowPackageVersion": "1.0.20"
       },
       "window": "previous-day-and-today",
       "capabilities": [
@@ -109,7 +109,7 @@
       "dependencies": ["smedc-business-analysis"],
       "dependencyCompatibility": {
         "strategy": "same-immutable-source-revision-and-complete-subtree-hash",
-        "workflowPackageVersion": "1.0.19"
+        "workflowPackageVersion": "1.0.20"
       },
       "window": "previous-natural-week",
       "capabilities": [

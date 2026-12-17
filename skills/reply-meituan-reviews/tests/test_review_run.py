@@ -160,6 +160,21 @@ class ReviewRunCliTests(unittest.TestCase):
             self.assertFalse(records[2]["whiteListed"])
             self.assertEqual(sum(bool(r["issues"]) for r in records), 0)
 
+            enterprise = json.loads(task.read_text())
+            enterprise["executionPolicy"] = {"id": "verified-review-operations", "version": 1}
+            task.write_text(json.dumps(enterprise))
+            subprocess.run(result.args, check=True, capture_output=True)
+            collected = json.loads((run / "records.json").read_text())
+            self.assertEqual(len(collected), 3)
+            self.assertEqual(collected[1]["merchantReply"], "谢谢光临")
+            self.assertFalse(collected[2]["needsDraft"])
+            self.assertEqual(collected[2]["sheetStatus"], "未回复有正文（仅采集）")
+            enterprise["replyWhitelist"] = ["标准门店"]
+            task.write_text(json.dumps(enterprise))
+            subprocess.run(result.args, check=True, capture_output=True)
+            eligible = json.loads((run / "records.json").read_text())
+            self.assertEqual([r["needsDraft"] for r in eligible], [False, False, True])
+
             exports = json.loads((run / "exports.json").read_text())
             exports[0]["sourceIdentity"]["accountRef"] = "another-account"
             (run / "exports.json").write_text(json.dumps(exports))
