@@ -12,7 +12,7 @@
   };
   const now = () => new Date().toISOString();
   const pythonExecutable = options.pythonExecutable ?? "python3";
-  const configurationBasedPackageVersion = "1.0.19";
+  const configurationBasedPackageVersion = "1.0.20";
   function unwrap(result) {
     if (!result) throw new Error("TOOL_UNAVAILABLE");
     if (result.isError) {

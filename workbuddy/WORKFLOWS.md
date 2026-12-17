@@ -69,11 +69,12 @@ scheduled-run reference before collecting.
 - Generate the round `task.json` from the frozen snapshot; iterate the exact
   `sourceIdentityMappings` (account, POI, channel). Do not cross-expand by
   channel. Preserve existing replies, skip rating-only rows, keep the nine
-  columns, exact time/score, source reply and feedbackId. Draft for eligible
-  rows across all collection stores and channels.
+  columns, exact time/score, source reply and feedbackId. Sync all collection stores and channels.
+  Draft only for eligible rows when automatic replies are enabled and the
+  store is on the reply whitelist. Never request approval for collection-only rows.
 - `review_sync`: freeze the complete identity, payload and existingId; claim,
   then read back every page and compare full fields before recording.
-- If new-draft notification is enabled, record it as **blocked** on this host.
+- If notification is enabled and eligible drafts exist, record it as **blocked** on this host.
   `wb_mail.py plan` writes a
   hash-bound local delivery record; no mail is sent and no `email` intent is
   claimed. The frozen workbook and the new-draft list are retained.

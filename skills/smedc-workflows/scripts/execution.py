@@ -9,6 +9,9 @@ import re
 from workflow import digest, manifest, regular
 
 
+REPLY_STAGES = {"draft", "notify_new_drafts", "publish_authorized"}
+
+
 def plan(value):
     run = value["run"]
     snapshot = run["snapshot"]
@@ -54,14 +57,14 @@ def plan(value):
             dependencies = previous
             applicable = True
             scope = base
-            if stage == "notify_new_drafts":
-                applicable = config.get("draftNotification", {}).get("enabled", False)
-            elif stage == "publish_authorized":
-                # An unavailable mail provider does not block configured publication.
-                dependencies = ["workbook"]
-                publication_stores = source_task["replyWhitelist"]
-                applicable = bool(publication_stores)
-                scope = {**base, "storeNames": publication_stores}
+            if stage in REPLY_STAGES:
+                scope = {**base, "storeNames": source_task["replyWhitelist"]}
+                applicable = bool(scope["storeNames"])
+                if stage == "notify_new_drafts":
+                    applicable = applicable and config.get("draftNotification", {}).get("enabled", False)
+                elif stage == "publish_authorized":
+                    # Mail failure must not block publication or synchronization.
+                    dependencies = ["workbook"]
             elif stage == "archive_complete_run":
                 dependencies = ["sync_and_readback", "notify_new_drafts"]
             add(stage, stage, scope, dependencies, applicable)
@@ -93,7 +96,7 @@ def plan(value):
         elif key in completed:
             record = completed[key]
             scope_matches = record.get("scopeHash") == item["scopeHash"]
-            if key == "publish_authorized" and re.fullmatch(
+            if key in REPLY_STAGES and re.fullmatch(
                 r"1\.0\.(?:[0-9]|1[0-8])", snapshot.get("workflowPackageVersion", "")
             ):
                 # Earlier planners recorded all collection stores on this work item.

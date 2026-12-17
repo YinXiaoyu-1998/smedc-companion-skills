@@ -1416,10 +1416,10 @@ test("cold recovery discovers an unfinished run on a later page instead of start
     enterpriseKey: "demo",
     workflowType: snapshot.workflowType,
     installationId: "mac",
-    packageVersion: "1.0.19",
+    packageVersion: "1.0.20",
   });
   assert.equal(upgraded.runId, "original");
-  assert.equal(upgraded.installedPackageVersion, "1.0.19");
+  assert.equal(upgraded.installedPackageVersion, "1.0.20");
   assert.equal(operations[1].kind, "resume");
   await assert.rejects(
     native.recoverRun({
@@ -1810,7 +1810,7 @@ function weeklyDeliveryFixture({ email = false } = {}) {
     workflowId: "weekly", enterpriseKey: "demo", installationId: "device", runId: "run",
     assignmentEpoch: 1, controlVersion: 1,
     snapshot: {
-      workflowPackageVersion: "1.0.19",
+      workflowPackageVersion: "1.0.20",
       workflowType: "weekly-business-report",
       configurationVersion: 4,
       window: { startDate: "2026-10-26", endDate: "2026-11-01" },
