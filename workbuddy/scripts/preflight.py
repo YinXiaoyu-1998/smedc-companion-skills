@@ -12,7 +12,7 @@ import shlex
 import shutil
 import subprocess
 import sys
-from pathlib import Path
+from pathlib import Path, PurePosixPath, PureWindowsPath
 
 SCRIPT = Path(__file__).resolve()
 PACKAGE = SCRIPT.parents[2]
@@ -21,6 +21,10 @@ DEFAULT_ROOT = Path.home() / ".workbuddy" / "skills" if CHECKOUT else PACKAGE.pa
 MANIFEST = "workbuddy/install-manifest.json"
 INSTALL_GUIDE = "https://github.com/Tencent/BrowserSkill/blob/main/AGENT_INSTALL.md"
 CORE_GUIDE = "https://github.com/YinXiaoyu-1998/smedc-mcp-skill/blob/main/skills/smedc-mcp/SKILL.md"
+CORE_SKILL = "smedc-mcp"
+CORE_SOURCE_REPOSITORY = "https://github.com/YinXiaoyu-1998/smedc-mcp-skill"
+CORE_SOURCE_PATH = "skills/smedc-mcp"
+BOOTSTRAP_OPERATIONS = ("preflight", "config")
 
 
 def run(command: list[str]) -> subprocess.CompletedProcess[str]:
@@ -36,6 +40,131 @@ def json_output(process: subprocess.CompletedProcess[str]):
         return json.loads(process.stdout)
     except ValueError:
         return None
+
+
+def platform_name() -> str:
+    return "nt" if os.name == "nt" else "posix"
+
+
+def is_absolute_path(value: str, platform: str) -> bool:
+    if not value or any(ord(character) < 32 for character in value):
+        return False
+    path = PureWindowsPath(value) if platform == "nt" else PurePosixPath(value)
+    return path.is_absolute() and ".." not in path.parts
+
+
+def frontmatter_fields(skill_md: Path) -> tuple[dict[str, str], dict[str, str]]:
+    lines = skill_md.read_text(encoding="utf-8").splitlines()
+    if not lines or lines[0].strip() != "---":
+        raise ValueError("缺少 YAML frontmatter")
+    try:
+        end = next(index for index in range(1, len(lines)) if lines[index].strip() == "---")
+    except StopIteration:
+        raise ValueError("YAML frontmatter 未闭合") from None
+    top: dict[str, str] = {}
+    metadata: dict[str, str] = {}
+    in_metadata = False
+    for raw in lines[1:end]:
+        if not raw.strip():
+            continue
+        if not raw[0].isspace():
+            in_metadata = False
+            key, separator, value = raw.partition(":")
+            if not separator:
+                continue
+            key = key.strip()
+            value = value.strip()
+            if key == "metadata" and not value:
+                in_metadata = True
+            elif key == "name":
+                top[key] = value.strip("'\"")
+            continue
+        if in_metadata and raw.startswith("  ") and (len(raw) == 2 or raw[2] != " "):
+            key, separator, value = raw.strip().partition(":")
+            if separator:
+                metadata[key.strip()] = value.strip().strip("'\"")
+    return top, metadata
+
+
+def core_source_problem(root: Path, platform: str, reference: Path | None) -> str | None:
+    trusted_root = (Path.home() / ".workbuddy" / "skills").resolve()
+    if root.resolve() != trusted_root:
+        return "仅核验当前用户的 WorkBuddy 用户级发现目录；项目级、仓库或自定义目录不执行核心引导脚本"
+    skill = root / CORE_SKILL
+    scripts = skill / "scripts"
+    bootstrap = scripts / ("bootstrap.ps1" if platform == "nt" else "bootstrap.sh")
+    entries = ((skill, "目录"), (scripts, "目录"), (bootstrap, "文件"), (skill / "SKILL.md", "文件"))
+    for path, kind in entries:
+        expected = path.is_dir() if kind == "目录" else path.is_file()
+        if path.is_symlink() or not expected or not path.resolve().is_relative_to(root.resolve()):
+            return f"核心 Skill 的 {path.name} 不是受信任的普通{kind}（缺失、为链接或越出发现目录）"
+    try:
+        top, metadata = frontmatter_fields(skill / "SKILL.md")
+    except (OSError, ValueError) as exc:
+        return f"核心 Skill 标识无效（{exc}）"
+    if top.get("name") != CORE_SKILL:
+        return "核心 Skill 的 name 不是 smedc-mcp"
+    if metadata.get("source-repository", "").rstrip("/") != CORE_SOURCE_REPOSITORY:
+        return "核心 Skill 未声明官方 source-repository"
+    if metadata.get("source-path") != CORE_SOURCE_PATH:
+        return "核心 Skill 未声明官方 source-path"
+    if not re.fullmatch(r"smedc-mcp-launcher@\S+", metadata.get("launcher-package", "")):
+        return "核心 Skill 的 launcher-package 元数据无效"
+    # Frontmatter is a claim, not proof. Only the invoking agent can supply a
+    # separately verified checkout. Never run code based on discovery alone.
+    if not reference or reference.resolve() == skill.resolve():
+        return "需要独立核验的官方核心 Skill 目录（--verified-core）"
+    try:
+        for rel in ("SKILL.md", "scripts/" + bootstrap.name, "scripts/launcher-config.mjs",
+                    "scripts/node-runtime.tsv", "scripts/launcher-install/package.json",
+                    "scripts/launcher-install/package-lock.json"):
+            installed = skill / rel
+            source = reference / rel
+            if (not installed.is_file() or installed.resolve() != installed
+                    or not source.is_file() or source.resolve() != reference.resolve() / rel
+                    or installed.read_bytes() != source.read_bytes()):
+                return "核心引导文件与已核验的官方目录不符"
+    except OSError:
+        return "无法核对核心引导文件"
+    return None
+
+
+def bootstrap_script(root: Path, platform: str) -> Path:
+    name = "bootstrap.ps1" if platform == "nt" else "bootstrap.sh"
+    return root / CORE_SKILL / "scripts" / name
+
+
+def bootstrap_command(script: Path, operation: str, platform: str) -> list[str]:
+    if operation not in BOOTSTRAP_OPERATIONS:
+        raise ValueError("Unsupported core bootstrap operation")
+    if platform == "nt":
+        return [
+            "powershell.exe", "-NoProfile", "-NonInteractive",
+            "-File", str(script), operation,
+        ]
+    return ["/bin/sh", str(script), operation]
+
+
+def valid_config(value, platform: str) -> str | None:
+    if not isinstance(value, dict) or set(value) != {"command", "args", "env"}:
+        return "配置必须只含 command、args、env 三项"
+    command = value["command"]
+    if not isinstance(command, str) or not is_absolute_path(command, platform):
+        return "command 必须是专属 Node 的绝对路径"
+    arguments = value["args"]
+    if (not isinstance(arguments, list) or len(arguments) != 2
+            or not all(isinstance(argument, str) for argument in arguments)):
+        return "args 必须是两个字符串：Launcher JS 绝对路径和 serve"
+    if not is_absolute_path(arguments[0], platform):
+        return "Launcher JS 必须是绝对路径"
+    if arguments[1] != "serve":
+        return "args 只允许以 serve 作为唯一参数"
+    env = value["env"]
+    if not isinstance(env, dict) or set(env) != {"SMEDC_BASE_URL"}:
+        return "env 只允许设置 SMEDC_BASE_URL"
+    if env["SMEDC_BASE_URL"] != "https://api.smedatacenter.xyz":
+        return "SMEDC_BASE_URL 必须为官方服务地址"
+    return None
 
 
 def read_manifest(skill: Path) -> dict:
@@ -78,9 +207,11 @@ def installed_problems(root: Path, names: list[str]) -> list[str]:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--root", default=str(DEFAULT_ROOT), help="WorkBuddy skill discovery root")
+    parser.add_argument("--verified-core", type=Path, help="Independently verified official skills/smedc-mcp directory")
     parser.add_argument("--json", action="store_true")
     args = parser.parse_args(argv)
     root = Path(args.root).expanduser().resolve()
+    platform = platform_name()
     results = []
 
     def add(item: str, status: str, detail: str, fix: str = "") -> None:
@@ -112,20 +243,58 @@ def main(argv: list[str] | None = None) -> int:
     add("WorkBuddy 配套 Skills", "OK" if installed else "MISSING", detail,
         f"从源码仓库重新运行 {install}")
 
-    for name, title, fix in (
-        ("smedc-mcp", "SMEDC 核心 Skill", f"按上手指南安装核心 Skill，配置 MCP 并登录。{CORE_GUIDE}"),
-        ("browser-skill", "WorkBuddy BrowserSkill", f"按官方指引安装或启用 WorkBuddy 的 Skill。{INSTALL_GUIDE}"),
-    ):
-        path = root / name / "SKILL.md"
-        add(title, "OK" if path.is_file() else "MISSING", str(path), fix)
+    core_problem = core_source_problem(root, platform, args.verified_core)
+    core_verified = core_problem is None
+    pending_core = "WARN" if not args.verified_core and (root / CORE_SKILL / "SKILL.md").is_file() else "MISSING"
+    core_fix = ("按核心 Skill 的官方安装、更新或修复流程核验当前用户的 WorkBuddy 用户级安装；"
+                f"配套不运行未核验目录中的程序，也不安装核心组件。{CORE_GUIDE}")
+    add("SMEDC 核心 Skill 来源", "OK" if core_verified else pending_core,
+        "用户级核心 Skill 官方标识与引导文件已核验；版本和批准配置由核心 Skill 负责"
+        if core_verified else f"需由核心 Skill 核验：{core_problem}", core_fix)
+    if core_verified:
+        script = bootstrap_script(root, platform)
+        preflight = run(bootstrap_command(script, "preflight", platform))
+        preflight_json = json_output(preflight)
+        preflight_ok = (preflight.returncode == 0 and isinstance(preflight_json, dict)
+                        and preflight_json.get("ok") is True)
+        add("SMEDC 核心 Skill 本地预检", "OK" if preflight_ok else "MISSING",
+            "核心引导 preflight 返回 ok:true（纯本地预检；未检查登录或读取凭据）"
+            if preflight_ok else "核心引导 preflight 未通过、非零退出或未返回 ok:true",
+            f"按核心 Skill 的官方安装、修复或核验流程处理；配套不调用 install、联网、登录或凭据检查。{CORE_GUIDE}")
+        config = run(bootstrap_command(script, "config", platform))
+        config_json = json_output(config)
+        if config.returncode != 0:
+            config_problem = "核心引导 config 未成功执行"
+        elif config_json is None:
+            config_problem = "核心引导 config 未返回有效 JSON"
+        else:
+            config_problem = valid_config(config_json, platform)
+        add("SMEDC MCP 启动配置", "OK" if config_problem is None else "MISSING",
+            "核心引导 config 返回专属 Node 绝对路径、Launcher JS 绝对路径加 serve，仅设置 SMEDC_BASE_URL"
+            if config_problem is None else config_problem,
+            f"按核心 Skill 的官方安装或更新流程生成完整配置；不要用系统 node、裸命令或单项 command 替代。{CORE_GUIDE}")
+    else:
+        add("SMEDC 核心 Skill 本地预检", pending_core,
+            "未运行：核心 Skill 来源未核验，需由核心 Skill 核验", core_fix)
+        add("SMEDC MCP 启动配置", pending_core,
+            "未读取：核心 Skill 来源未核验，需由核心 Skill 核验", core_fix)
 
-    node = run(["node", "--version"])
+    browser = root / "browser-skill" / "SKILL.md"
+    add("WorkBuddy BrowserSkill", "OK" if browser.is_file() else "MISSING", str(browser),
+        f"按官方指引安装或启用 WorkBuddy 的 Skill。{INSTALL_GUIDE}")
+
+    # Never resolve a workbook interpreter from SMEDC's private runtime.
+    host = shutil.which("node")
+    node = (run([host, "--version"]) if host and "/smedc/runtime/" not in Path(host).resolve().as_posix().lower()
+            else subprocess.CompletedProcess([], 1, "", ""))
     version = re.fullmatch(r"v(\d+)\.\d+\.\d+(?:[-+].*)?", node.stdout.strip())
-    node_ready = node.returncode == 0 and version is not None and int(version[1]) >= 22
-    npm = shutil.which("npm")
-    add("SMEDC launcher 所需的 Node.js 22+ 和 npm", "OK" if node_ready and npm else "MISSING",
-        f"{node.stdout.strip() or 'Node.js 未检测到'}，npm {'已找到' if npm else '未找到'}",
-        "按核心 Skill 的安装指引准备 Node.js 和 npm，再从 WorkBuddy 的终端验证")
+    host_node_ready = node.returncode == 0 and version is not None and int(version[1]) >= 22
+    add("工作簿等工作流依赖的宿主 Node.js 22+",
+        "OK" if host_node_ready else "WARN",
+        f"宿主命令环境 {node.stdout.strip()}（仅工作簿/文档等所选任务使用；基础接入使用核心管理的专属运行时）"
+        if host_node_ready else
+        "未在宿主命令环境确认 Node.js 22+；仅影响需要工作簿或文档的任务，不影响 SMEDC 基础接入",
+        "仅在所选工作簿/文档任务需要时启用或更新宿主提供的 Node.js 与库；不得调用 SMEDC 专属 Node 代替或加入 PATH")
 
     bsk = shutil.which("bsk")
     if not bsk:
@@ -161,12 +330,14 @@ def main(argv: list[str] | None = None) -> int:
     add("bsk doctor", "WARN", "由员工按上手指南运行诊断并检查退出码和 FAIL 项",
         "BSK_AUTO_START=0 bsk doctor。该命令可能同步宿主 Skill，因此由上手步骤单独执行。")
 
-    add("WorkBuddy 会话验证", "WARN", "需在新会话验证 Skill 可发现、SMEDC 已登录且美团报表可见",
+    add("WorkBuddy 会话验证", "WARN",
+        "需在新会话确认实际生效的 MCP 入口、WorkBuddy 首次信任及真实 mcp__smedc__* 工具调用；本地预检不代表已登录或已连接",
         "执行上手指南的 WorkBuddy 会话验证和首次下载")
 
     pending = [item for item in results if item["status"] == "MISSING"]
     if args.json:
-        print(json.dumps({"mode": mode, "root": str(root), "results": results, "missing": len(pending)},
+        print(json.dumps({"mode": mode, "root": str(root), "ok": not pending,
+                          "results": results, "missing": len(pending)},
                          ensure_ascii=False, indent=2))
     else:
         print(f"=== SMEDC · WorkBuddy 本地环境自检（{mode}）===")

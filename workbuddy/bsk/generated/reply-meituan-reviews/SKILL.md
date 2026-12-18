@@ -25,6 +25,9 @@ description: 采集美团经营宝的美团与点评顾客评价到九列 XLSX �
 - 邮件：宿主邮件身份与中央冻结的 `allowedSender` 不一致，且缺原生读回能力，按官方降级
   记为 blocked + 本地交付，见 `workbuddy/scripts/wb_mail.py`；不换发件人、不发信。
 - 中央动作仍只通过原生 `mcp__smedc__*` 工具完成；不另写 HTTP、JSON-RPC 或私有客户端。
+- 运行时：SMEDC 基础接入使用核心 Skill 管理的专属 Node 运行时、批准 Launcher 配置与登录，
+  不要求系统 Node/npm；工作簿或文档任务仍用宿主提供的 Node.js 和库，不得调用专属 Node
+  代替或加入 PATH。配套不复制批准版本号，也不管理钥匙串。
 - **全新用户**：先读 `workbuddy/GETTING_STARTED.md`（含 `bsk` CLI、Chrome 扩展、
   配对与美团登录的完整步骤），并运行 `python3 workbuddy/scripts/preflight.py`
   探测当前环境还缺哪些依赖与配置；它只读、不安装，会给出逐项修复命令。

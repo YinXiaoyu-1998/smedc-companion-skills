@@ -150,6 +150,19 @@ official SMEDC launcher and connect BrowserSkill. Run
 installed files. The [browser guide](workbuddy/references/browser-skill.md)
 covers the Meituan report iframe export and local download verification.
 
+The official core Skill owns the dedicated SMEDC Node runtime, approved launcher
+configuration and login flow, so WorkBuddy base access does not require a system
+Node.js or npm. Workbooks and documents in selected workflows still use the
+host-provided Node.js and libraries; never substitute the SMEDC dedicated Node or
+add it to PATH. The companion preflight is read-only and local: it verifies the
+user-level installed core Skill source before running that Skill's local
+`preflight` and `config` bootstrap operations, never installs, uses the network
+or reads credentials, and reports that core verification is required otherwise.
+It does not copy launcher versions or manage the OS keychain. WorkBuddy
+user-level vs project-level effective configuration, the host's first-use trust
+prompt, macOS keychain authorization and actual `mcp__smedc__*` tool calls are
+separate checks.
+
 WorkBuddy uses native MCP calls for central workflow operations and a local
 state file for continuation. Mail stages are blocked with local handoff.
 Schedule specifications are generated as PAUSED for employee confirmation.

@@ -4,6 +4,12 @@
 
 先使用核心技能完成官方安装／安全升级／登录。工作流包最低兼容 launcher 为 manifest 声明的版本；这不是安装批准 pin。核心仍批准较旧版本时，显示“工作流暂不可用，等待官方已验证发布”，不自行装候选版本、npm latest 或改现有 MCP 项。普通 SMEDC 功能继续可用。
 
+## 运行组件归属与预检
+
+SMEDC 基础接入的专属 Node 运行时、批准的 Launcher 版本和启动配置只由官方核心 Skill 安装、核验与管理。配套工作流不复制、固定或自行安装这些版本，也不管理钥匙串。核对基础接入时使用核心 Skill 的只读本地引导预检与配置结果；配套预检不调用安装、联网、登录或凭据检查，也不从项目级、仓库或未核验来源的技能目录执行程序。无法核验已安装核心来源时，报告需由核心 Skill 核验，不自行修复或切换运行程序。
+
+需要工作簿、文档或表格生成的任务仍使用宿主提供的 Node.js（例如宿主依赖发现工具返回的路径）和库构建；禁止调用 SMEDC 专属 Node 代替宿主 Node，也不得把专属 Node 加入 PATH 供任意工作流复用。缺少宿主 Node、工作簿库或其他所选依赖只影响对应任务，其他已获得授权且可独立验证的阶段继续；不得因此重装、升级或回退 SMEDC Launcher。企微 CLI、Python 和浏览器能力同样按所选任务单独核对。
+
 从当前宿主发现七个官方工作流工具。用 `query_enterprise_workflows` 读取配置。首次发现传 `{"query":{"mode":"list"}}`，可在 `query` 内加 `enterpriseKey` 筛选企业、用 `limit` 控制页长。有 `nextCursor` 时，以相同筛选条件将其作为下一页的 `cursor`。读取单个工作流配置传 `{"query":{"mode":"detail","enterpriseKey":"demo","workflowType":"weekly-business-report"}}`，其中标识取自实时目录。查看安装、运行和迁移状态用 `get_workflow_status`。
 
 安装前确认当前批准 launcher 满足 manifest 要求，列表返回与 manifest 匹配的实时服务 `capability` 及官方 `setupUrl`。若报 `WORKFLOW_VERSION_INCOMPATIBLE`，按核心 Skill 更新 launcher 和工作流，并核对服务能力版本后重新检查。管理员在官方“自动任务”页为所选业务企业复用或一次保存任务设置。不要拼组织 URL。普通账号不能登记、运行或借 admin 代理读取数据；每项业务读取仍需对应类别、门店及密级权限。
@@ -25,7 +31,7 @@
 - meituan_erp / meituan_reviews：先按 [浏览器选择与恢复](browser.md) 选择实际可用的 IAB 或本机 Chrome，再分别检查正确来源账号和真实会话；不搬 Cookie。IAB 不可用时必须检查 Chrome，不能提前停止整轮准备检查。
 - download / file_format：每日入库按原技能对已选采集范围作小样本导出，核对筛选、原件完整列、行数及来源身份；驾驶舱检查官方范围下载，并按[驾驶舱取数范围](execution.md#企业全景驾驶舱自然周)核对定时任务的营业、菜品和店内订单读取范围。评价导出是可选采集路径，不支持当天导出或零样本时保留真实 download 状态，另验证 meituan_reviews 的逐页读取；file_format 验证审阅表生成和独立重开。页面打开不是导出验证。sampleStatus 只用 verified、no_sample、not_checked；具体方法（如合成审阅表回读）放 nextStep，无样本不伪称导出成功。准备检查与首次实际运行分开。
 - workspace：实际可写的专属本地工作目录、文件权限和精确清理归属；不把家目录或共享 Downloads 当 run 根。
-- dependencies：所选技能完整子树、版本／哈希及运行依赖。表格和文档依赖通过宿主 `load_workspace_dependencies` 获取，不硬编码库路径。菜单下载校验和评价解析需 openpyxl；工作簿复用 artifact-tool 构建器。
+- dependencies：所选技能完整子树、版本／哈希及运行依赖。表格和文档依赖通过宿主提供的 Node.js 与库构建（Codex 经 `load_workspace_dependencies` 获取），不硬编码库路径。菜单下载校验和评价解析需 openpyxl；工作簿复用 artifact-tool 构建器。SMEDC 专属 Node 仅服务核心 Launcher，不得用于工作簿替代宿主 Node。
 - host_schedule / host_timezone / host_model：原生独立本地 cron、系统 Asia/Shanghai、实际支持的模型与推理选项；缺失就暂停。迁移保留旧任务模型和推理设置，不擅自降级。
 - assignment：中央指定 installationId、epoch 与本机登记一致。到期租约不自动授权另一台机器。
 - email_identity / sent_mail_lookup：仅影响启用的邮件阶段，分别检查 Gmail 当前身份和可用的已发送查询／读回。Gmail 缺失仍允许本地报告和独立采集。收件人可为任何邮箱，不增加抄送、密送或隐式收件人。
@@ -62,7 +68,7 @@
 
 ## 非技术用户的运行组件准备
 
-以上命令／JSON 都由安装代理准备和执行，用户只选择任务、在官方页面登录及审阅准确业务差异，不要求用户写文件、找隐藏目录或手工改命令。代理先调用真实 load_workspace_dependencies，检查返回的 Python >=3.11、Node >=22、openpyxl 导入及 artifact 模块；用返回的解释器路径传给 native 的 pythonExecutable，Node 引擎基础安装仍由核心负责。
+以上命令／JSON 都由安装代理准备和执行，用户只选择任务、在官方页面登录及审阅准确业务差异，不要求用户写文件、找隐藏目录或手工改命令。基础接入的专属 Node 运行时、批准 Launcher 与配置由核心 Skill 负责，不要求系统全局 Node/npm，也不复制批准版本号。需要工作簿或文档的任务，代理调用真实 load_workspace_dependencies，检查返回的 Python >=3.11、openpyxl 导入、宿主 Node >=22 及 artifact 模块；用返回的解释器路径传给 native 的 pythonExecutable。宿主 Node 与 SMEDC 专属 Node 不混用：工作簿构建只用宿主提供的 Node 和库，禁用专属 Node 代替或加入 PATH；缺少宿主依赖仅阻塞该任务，基础接入和可独立验证的其他阶段继续。
 
 有可用 Python 但缺 openpyxl 时，用户已选择该工作流的安装授权内，可在专属工作目录创建当前用户 venv，再安装所选下载或评价 skill 的 requirements.txt；不做全局 pip、不修改系统 Python 或其他任务环境。优先复用已验证的 bundled 库。复制原版工作簿 MJS 到专属 builder，核对 SHA，node_modules 只链接当前宿主实际返回的只读库目录。缺 Python、artifact 模块或导出／预览能力且没有宿主支持的安装方式时，精确记录 dependencies=unavailable，向用户说明“当前运行组件不可用，任务保持暂停；请启用或更新相应 Codex 组件后继续”，不能假完成，也不让用户手工编辑 JSON。基础 SMEDC 继续可用。
 
