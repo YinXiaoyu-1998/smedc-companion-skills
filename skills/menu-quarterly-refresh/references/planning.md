@@ -28,6 +28,7 @@
 - `threshold` 为目标毛利率，增长指标 `growthMetric` 可用结构营业额、毛利额、桌均道数或人均消费。`growth` 用小数，未确认时省略。观测基数与计划季度须在相同时间长度和口径下复核，不能把单月绝对额当作完整季度预测。`priceCuts` 是本店确认的正数上界，递增且右闭，最后一档无上界。
 - `champion` 为当前帅的产品 ID。明确没有才给 null。省略表示未知。`protected` 为本次保护产品 ID 数组，`exemptions` 可用产品 ID 到特殊用途说明的映射，覆盖情感资产、场合用菜、引流或其他暂不可动项。以上产品不进入候选筛查、模拟退出和压力测试。
 - `newCount` 为拟上新数。`exits` 仅用本次事实中的产品 ID。每项 `releases` 用该 ID 作键，值可含 `station` 档口、`minutes` 释放分钟数、`operator` 经营者与 `kitchen` 厨政确认记录、`successor` 承接菜。上述记录须有本次实际依据。跨档口时间不能互相抵扣。测试假设不得当作真实记录。
+- 可按档口在 `stationLimits` 提供 `count` 当前道数、`maxCount` 道数上限、`peakMinutes` 原高峰出品分钟、`projectedMinutes` 试验后高峰分钟和 `growthLimit` 可接受增幅。只扣减该档口有释放记录的菜品，新增菜按实际拟分配档口计入。数值满足上限仍须厨政核实。
 - `insights` 可按「商圈客群」「竞品同渠道价格」「季节与供货」「消费场景」「餐段变化」填写本轮材料。没有材料时在附件 B 待补录。
 - `candidates` 每项必须有区分规格的 `name`。来源 `source` 依次考虑升位、改版、回归、全新。可填 `section`、`station`、`minutes`、`ingredient`、`season` 供应月份和持续时间、`seasonEnd` 到期处置。采购填写 `lock` 锁量情况、`minimumOrder` 起订量、`forecastQty` 同单位预计销量、`substitute` 断供替代及影响、`reuse` 供应链复用度。
 - 候选的 `price` 为拟售价，`cost` 是同规格单位成本，`valuePrice` 表示价值取位，`market` 是样本数组，每项含 `shop`、`date`、`channel` 和 `price`。可附 `priceEnding` 尾数惯例、`pitch` 话术、`pitchType` 卖点类型。`tasting` 每名盲评者按口味、卖相、分量、记忆点、独特性提供五项 1–5 分。
