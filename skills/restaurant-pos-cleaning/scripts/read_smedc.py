@@ -448,7 +448,10 @@ def _heads(records, file):
     heads, numbers = {}, set()
     for group in records["order"]:
         number = group["number"]
-        _require(isinstance(number, str) and number not in numbers and group["candidates"], "订单身份冲突")
+        _require(
+            isinstance(number, str) and number and number not in numbers and group["candidates"],
+            "订单身份冲突",
+        )
         numbers.add(number)
         _require((len(group["candidates"]) > 1) == (group["status"] == "ambiguous"), "订单候选状态冲突")
         for candidate in group["candidates"]:
@@ -480,6 +483,8 @@ def _items(base, part, records, coverage, heads):
     hq = {m["facts"]["sku_id"]: m["facts"] for m in records["dish_catalog"]}
     groups = {m["version"]: m["facts"] for m in records["cost_cards"]}
     by_number = {g["number"]: len(g["candidates"]) for g in records["order"]}
+    card_identities = {}
+    order_incomes = defaultdict(Decimal)
     for row in _csv(base, part, ITEM_FIELDS):
         _require(_count(row["原始行号"]) >= 4 and row["订单号"] and row["品项名称"], "品项定位字段缺失")
         ref = part["checksumSha256"] + "#" + row["原始行号"]
@@ -493,6 +498,8 @@ def _items(base, part, records, coverage, heads):
             "品项来源行或规格、店日不符",
         )
         number = row["订单号"]
+        if row["订单分类"] == "店内销售":
+            order_incomes[number] += _number(row["品项收入(元)"])
         matches = by_number.get(number, 0)
         expected_status = (
             "outside_scope"
@@ -537,6 +544,11 @@ def _items(base, part, records, coverage, heads):
                 and type(card["configured"]) is bool
                 and type(card["uncertain"]) is bool,
                 "门店卡版本或身份不符",
+            )
+            identity = (obj["spu"], sku)
+            signature = (card["sourceRow"], card["unitCost"], card["configured"], card["uncertain"])
+            _require(
+                card_identities.setdefault(identity, signature) == signature, "同一 SKU 成本版本内容冲突"
             )
             if obj["exclusion"] is None:
                 _require(
@@ -599,6 +611,13 @@ def _items(base, part, records, coverage, heads):
             },
         }
     _require(not links, "关联文件存在多余的品项行")
+    for order in records["order"]:
+        reported = order["itemIncome"]
+        calculated = order_incomes.get(order["number"])
+        _require(
+            calculated == (_number(reported) if reported is not None else None),
+            "关联订单品项收入与原始品项不符",
+        )
 
 
 def _events(events, heads, days, source_hashes, cutoff, collected):
@@ -609,6 +628,14 @@ def _events(events, heads, days, source_hashes, cutoff, collected):
             (sha, instant.date().isoformat()) in source_hashes and _count(line) > 0 and instant < cutoff,
             "团购事件引用或日期不符",
         )
+        _require(
+            event["operation"] in {"消费", "撤销"}
+            and event["status"] in {"matched", "ambiguous", "unresolved", "review"}
+            and (event["effective"] is None or type(event["effective"]) is bool),
+            "核销事件状态不兼容",
+        )
+        if event["status"] == "matched":
+            _require(event["order"] and event["orderDate"], "核销缺少已匹配的订单引用")
         if event["order"]:
             _require((event["orderDate"], event["order"]) in heads, "团购事件指向其他订单")
         if event["reversed"]:
@@ -657,6 +684,7 @@ def _load(directories, enterprise, store, start, end):
         "asOf": None,
     }
     days, snapshots_seen, events, versions = set(), set(), {}, {}
+    window_states = {}
     for directory in directories:
         base, doc, digest = _manifest(directory)
         _require(
@@ -701,6 +729,11 @@ def _load(directories, enterprise, store, start, end):
             records = _read_day(relation_path, groups.pop(day), store, day)
             coverage, orders = _check_day(day, records, deps, part)
             event_days[day] = coverage["eventCoverage"]
+            for d in event_days[day]:
+                _require(
+                    window_states.setdefault(d["day"], d["status"]) == d["status"],
+                    "相邻批次核销窗口覆盖不同，请统一重新领取",
+                )
             out["coverage"].append(coverage)
             local = _heads(records, orders)
             for ref, head in local.items():
@@ -734,6 +767,9 @@ def _load(directories, enterprise, store, start, end):
     if any(d["status"] != "complete" for c in out["coverage"] for d in c["eventCoverage"]):
         out["warnings"].append("部分团购核销窗口未完整覆盖，不能确认全部团购套餐已识别。")
     out["coupons"] = list(events.values())
+    unresolved = sum(e["status"] != "matched" for e in events.values())
+    if unresolved:
+        out["warnings"].append(f"有 {unresolved} 条核销或撤销记录未能确认归属，未用于判定整单套餐。")
     return out
 
 

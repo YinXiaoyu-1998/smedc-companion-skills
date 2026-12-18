@@ -78,6 +78,11 @@ ALIASES = {
     "start": "开始日期",
     "end": "结束日期",
     "costMode": "成本口径",
+    "menuDate": "菜单观测日",
+    "costDate": "成本观测日",
+    "rawQty": "原始数量",
+    "rawSales": "原始销售金额",
+    "rawIncome": "原始品项收入",
     "asOf": "读取截止",
     "dataType": "资料类型",
     "orderRef": "订单引用",
@@ -99,6 +104,9 @@ NUMERIC = {
     "giftQty",
     "abcPrice",
     "abcCost",
+    "rawQty",
+    "rawSales",
+    "rawIncome",
 }
 HEAD = ("people", "mode", "state", "refund", "amount", "dishIncome", "area", "package")
 ITEM = (
@@ -280,6 +288,10 @@ def _rows(path, result, config, scope, counts):
                 if not role:
                     continue
                 labels = fields
+                if role == "orders" and "income" in indices and "dishIncome" not in indices:
+                    indices["dishIncome"] = indices.pop("income")
+                if role in {"abc", "ordering"}:
+                    _check({"price", "name", "qty"} <= indices.keys(), "标准表缺少菜名、售价或销量列")
                 _check(
                     role in {"abc", "ordering", "orders", "items", "coupons", "trace", "scope", "identity"},
                     f"不支持的表格角色 {role}",
@@ -360,7 +372,10 @@ def _item(line, standard):
     value["kind"] = value["kind"] or "单品"
     if value["kind"] in {"套餐子项", "套餐子菜", "combo_component"}:
         value["kind"] = "套餐明细"
-    value["event"] = value["event"] or "销售"
+    if value["event"] in {"是", "已退菜", "退菜", "退品"}:
+        value["event"] = "退菜"
+    elif value["event"] in {"否", "正常", "未退菜", None}:
+        value["event"] = "销售"
     if standard:
         _check(
             value["qty"] >= 0
@@ -392,6 +407,7 @@ def _load(paths, enterprise, store, start, end, config):
     heads, inline, products, identity, trace = {}, {}, {}, {}, {}
     own = False
     roles = set()
+    _check(len({Path(path).resolve() for path in paths}) == len(paths), "同一附件不能重复计入")
     for path in paths:
         for role, row in _rows(Path(path), result, config, (enterprise, store, start, end), counts):
             roles.add(role)
@@ -399,9 +415,17 @@ def _load(paths, enterprise, store, start, end, config):
                 _check(not own, "重复的标准表范围")
                 own = True
                 result["asOf"] = row.get("asOf")
-                result["costMode"] = row.get("costMode")
+                for field in ("costMode", "menuDate", "costDate"):
+                    result[field] = row.get(field)
+                if row.get("costMode") == "simulation":
+                    result["warnings"].append("标准表成本取自模拟口径，不代表历史实际成本。")
                 result["summaryOnly"] = row.get("dataType") == "菜品汇总"
             elif role in {"abc", "identity"}:
+                if role == "abc":
+                    _check(
+                        row["qty"] >= 0 and all(row.get(k) is None or row[k] >= 0 for k in ("cost", "price")),
+                        "ABC 产品结构数据不允许负数",
+                    )
                 target = identity if role == "identity" else products
                 label = row["label"] if role == "identity" else row["name"]
                 _check(label and label not in target, "同名标准菜品重复，请按规格分开")
@@ -458,7 +482,6 @@ def _load(paths, enterprise, store, start, end, config):
             "标准工作簿缺少明细或追溯表",
         )
         _check(products.keys() == identity.keys(), "标准表与规格映射菜品不一致")
-    if own:
         _check(not (result["summaryOnly"] and result["items"]), "汇总表含逐单资料")
     if not result["items"] and (not own or result["summaryOnly"]):
         _check(not heads, "标准表缺少对应点菜明细")
@@ -493,6 +516,7 @@ def _load(paths, enterprise, store, start, end, config):
                 number=key[1],
                 ref=candidate["ref"],
                 status="ambiguous" if len(candidates) > 1 else candidate.get("status") or "not_comparable",
+                difference=candidate.get("difference"),
             )
             if standard:
                 _check(
@@ -541,7 +565,8 @@ def _load(paths, enterprise, store, start, end, config):
                 "标准明细与品项追溯不符",
             )
             _check(
-                mapping["sku"] == line["sku"] and mapping["product"] == line["product"], "规格映射身份不符"
+                all(mapping.get(k) == line.get(k) for k in ("sku", "spu", "spec", "product")),
+                "规格映射身份不符",
             )
             _check(not line.get("orderRef") or line["orderRef"] == item.get("orderRef"), "订单引用不一致")
             item.update(
@@ -566,13 +591,20 @@ def _load(paths, enterprise, store, start, end, config):
                         "channel",
                         "returnQty",
                         "giftQty",
+                        "returnAmount",
+                        "rawQty",
+                        "rawSales",
+                        "rawIncome",
+                        "department",
+                        "area",
                     )
                 }
             )
-            item.update(name=mapping["rawName"], label=label)
+            item.update(name=line.get("rawName") or mapping["rawName"], label=label)
     _check(not trace, "存在未关联的品项追溯记录")
     if products:
         _check(all(quantities[name] == row["qty"] for name, row in products.items()), "标准双表销量不一致")
+        result["standardProducts"] = list(products.values())
     for key, value in counts.items():
         result["warnings"].append(f"已按指定{key}范围隔离 {value} 行。")
     return result

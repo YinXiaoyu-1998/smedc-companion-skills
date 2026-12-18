@@ -17,10 +17,10 @@ from read_pos import ABC, ORDERING
 
 
 def _decimal(value):
-    if value is None or value == "":
+    if value in (None, "", "--"):
         return None
     number = Decimal(str(value))
-    if not number.is_finite():
+    if not number.is_finite() or abs(number.adjusted()) > 1000:
         raise ValueError("工作簿含非有限数值")
     return number
 
@@ -47,7 +47,7 @@ def _cell(sheet, value, header, numeric):
         cell.font = Font(name="Microsoft YaHei", size=11, color="FFFFFF", bold=True)
         cell.fill = PatternFill("solid", fgColor="BE3E06")
         cell.alignment = Alignment(vertical="center", horizontal="center")
-    elif numeric and cell.data_type == "n":
+    elif numeric and cell.data_type == "n" and value is not None and value != int(value):
         cell.number_format = "#,##0.00####;[Red]-#,##0.00####;0"
     return cell
 
@@ -243,7 +243,7 @@ def _write(book, data, facts):
         {2, 3, 4, 10},
         [30, 17, 14, 17, 17, 15, 15, 15, 21, 75],
     )
-    _table(
+    trace_count = _table(
         book,
         "品项追溯",
         [
@@ -273,6 +273,12 @@ def _write(book, data, facts):
             "订单分类",
             "菜品类型",
             "订单引用",
+            "原始数量",
+            "原始销售金额",
+            "原始品项收入",
+            "退菜金额",
+            "桌台区域",
+            "出品部门",
         ],
         (
             [
@@ -302,10 +308,16 @@ def _write(book, data, facts):
                 r.get("channel"),
                 r.get("kind"),
                 r.get("orderRef"),
+                r.get("rawQty", r.get("qty")),
+                r.get("rawSales", r.get("sales")),
+                r.get("rawIncome", r.get("income")),
+                r.get("returnAmount"),
+                r.get("area"),
+                r.get("department"),
             ]
             for i, r in enumerate(included(), 2)
         ),
-        {9, 10, 11, 12, 13, 20, 21},
+        {9, 10, 11, 12, 13, 20, 21, 26, 27, 28, 29},
         [15, 17, 30, 38, 38, 22, 22, 18, 14, 15, 15, 15, 18, 18, 75, 25, 75],
     )
     _table(
@@ -329,7 +341,7 @@ def _write(book, data, facts):
         {5},
         [17, 30, 34, 18, 38, 17, 72, 75],
     )
-    _table(
+    rejected_orders = _table(
         book,
         "整单剔除",
         ["日期", "结账单号", "原因", "用餐人数", "订单金额", "来源引用"],
@@ -341,10 +353,28 @@ def _write(book, data, facts):
         {3, 4},
         [17, 30, 38, 15, 17, 75],
     )
-    _table(
+    rejected_items = _table(
         book,
         "行级剔除",
-        ["日期", "结账单号", "菜名", "规格", "原因", "销量", "品项收入(元)", "来源引用", "涉及整单"],
+        [
+            "日期",
+            "结账单号",
+            "菜名",
+            "规格",
+            "原因",
+            "销量",
+            "品项收入(元)",
+            "来源引用",
+            "涉及整单",
+            "菜品编码",
+            "菜品SKU编码",
+            "销售金额",
+            "退菜数量",
+            "赠送数量",
+            "菜品类型",
+            "销售方式",
+            "订单分类",
+        ],
         (
             [
                 r.get("day"),
@@ -356,11 +386,19 @@ def _write(book, data, facts):
                 r.get("income"),
                 r["ref"],
                 "否" if (r.get("day"), r.get("number")) in active else "是",
+                r.get("spu"),
+                r.get("sku"),
+                r.get("sales"),
+                r.get("returnQty"),
+                r.get("giftQty"),
+                r.get("kind"),
+                r.get("event"),
+                r.get("channel"),
             ]
             for r in items
             if not _model(r)
         ),
-        {5, 6},
+        {5, 6, 11, 12, 13},
         [17, 30, 35, 20, 38, 15, 17, 75, 16],
     )
     _table(
@@ -401,22 +439,38 @@ def _write(book, data, facts):
         ),
         widths=[23, 38, 19, 16, 20, 16, 74, 74],
     )
+    kept = sum(1 for r in items if _model(r)) if summary_only else count
+
+    def balance(label, raw, accepted, removed):
+        return [label, raw, accepted, removed, raw - accepted - removed]
+
+    checks = [
+        balance("订单记录", len(orders), len(active), rejected_orders),
+        balance("菜品汇总" if summary_only else "品项明细", len(items), kept, rejected_items),
+    ]
+    for field, title in (("qty", "销量"), ("income", "品项收入（元）")):
+        total = accepted = removed = Decimal(0)
+        for item in items:
+            n = _decimal(item.get(field))
+            if n is None:
+                checks.append([title + "（有缺失）", None, None, None, None])
+                break
+            total += n
+            if _model(item):
+                accepted += n
+            else:
+                removed += n
+        else:
+            checks.append(balance(title, total, accepted, removed))
+    if trace_count != count or any(row[-1] for row in checks):
+        raise ValueError("品项或订单记录不守恒")
     _table(
         book,
         "守恒检查",
         ["核对项目", "原始记录", "保留记录", "排除记录", "差额"],
-        [
-            ["订单记录", len(orders), len(active), len(orders) - len(active), 0],
-            [
-                "菜品汇总" if summary_only else "品项明细",
-                len(items),
-                len(items) if summary_only else count,
-                0 if summary_only else len(items) - count,
-                0,
-            ],
-        ],
+        checks,
         {1, 2, 3, 4},
-        [25, 15, 15, 15, 15],
+        [34, 18, 18, 18, 18],
     )
     return count, len(active)
 

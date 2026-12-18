@@ -331,6 +331,54 @@ class InputTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             read_smedc.snapshots(menu, cost, ENTERPRISE, "另一店")
 
+    def test_order_sheet_wins_over_repeated_lines_and_retains_missing_items(self):
+        book = Workbook()
+        sheet = book.active
+        sheet.title = "账单"
+        sheet.append(["营业日期", "订单号", "用餐人数", "订单状态", "用餐方式", "订单金额", "菜品收入（元）"])
+        for number in ("000001", "000002"):
+            sheet.append([DAY, number, 3, "已结账", "堂食", 54, 50])
+        items = book.create_sheet("销售")
+        items.append(["营业日期", "订单号", "菜品名称", "销量", "单价", "品项收入"])
+        items.append([DAY, 1, "甲", 2, 12, 23])
+        items["B2"].number_format = "000000"
+        file = self.root / "关联.xlsx"
+        book.save(file)
+        result = read_pos.load(file, *SCOPE)
+        self.assertEqual([o["dishIncome"] for o in result["orders"]], [50, 50])
+        self.assertEqual(result["items"][0]["orderRef"], result["orders"][0]["ref"])
+        self.assertEqual(result["items"][0]["income"], 23)
+        self.assertEqual(result["items"][0]["number"], "000001")
+
+    def test_conflicting_people_never_chosen_by_row_position(self):
+        path = csv_file(
+            self.root / "冲突.csv",
+            [
+                ["日期", "单号", "人数", "菜名", "销量", "单价"],
+                [DAY, "001", 3, "甲", 1, 10],
+                [DAY, "001", 4, "乙", 1, 20],
+            ],
+        )
+        data = read_pos.load(path, *SCOPE)
+        self.assertEqual([r["status"] for r in data["orders"]], ["ambiguous", "ambiguous"])
+        self.assertTrue(all(i["orderStatus"] == "ambiguous" for i in data["items"]))
+        with self.assertRaises(ValueError):
+            read_pos.load([path, path], *SCOPE)
+
+    def test_standard_zeroes_and_missing_costs_are_not_filtered(self):
+        abc = csv_file(
+            self.root / "结构.csv", [read_pos.ABC, ["甲", 0, "", 1, "类", ""], ["乙", 12, 2, 2, "类", ""]]
+        )
+        orders = csv_file(
+            self.root / "点菜.csv",
+            [read_pos.ORDERING, ["001", DAY, "甲", 1, 0, "类", 2], ["001", DAY, "乙", 2, 11, "类", 2]],
+        )
+        result = read_pos.load([orders, abc], *SCOPE)
+        self.assertTrue(result["standard"])
+        self.assertEqual([r["cost"] for r in result["items"]], [None, 2])
+        self.assertEqual([r["price"] for r in result["items"]], [0, 11])
+        self.assertEqual([r["abcPrice"] for r in result["items"]], [0, 12])
+
     def test_pos_mapping_decimal_and_grain(self):
         path = csv_file(
             self.root / "销售.csv",
