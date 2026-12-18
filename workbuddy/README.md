@@ -3,7 +3,7 @@
 WorkBuddy 使用 BrowserSkill 的 `bsk` CLI 和本机 Chrome 扩展，在独立的 Agent Window 采集美团来源。
 配套 Skills 从同一份 `skills/` 源码生成，安装到 WorkBuddy 的发现目录。
 
-- [上手指南](GETTING_STARTED.md)涵盖核心 Skill、SMEDC launcher、BrowserSkill 和首次下载。
+- [上手指南](GETTING_STARTED.md)涵盖核心 Skill（管理专属 Node 运行时与批准 Launcher 配置）、BrowserSkill、WorkBuddy 信任与实际调用核实及首次下载。
 - [安装与验证](INSTALL.md)涵盖配套 Skills 的安装、升级和文件校验。
 - [网页操作手册](references/browser-skill.md)给出命令与美团 iframe 的下载路径。
 - [能力映射](HOST_MAP.md)与[工作流手册](WORKFLOWS.md)说明中央动作、续轮和阶段阻塞。

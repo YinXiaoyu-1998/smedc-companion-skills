@@ -123,6 +123,14 @@ WorkBuddy 通过 BrowserSkill（`bsk` CLI 和 Chrome 扩展）采集网页来源
 登录并连接 BrowserSkill。安装前后都可以运行 `python3 workbuddy/scripts/preflight.py`
 检查本机依赖和已安装文件。美团报表 iframe 的下载步骤见[网页操作手册](workbuddy/references/browser-skill.md)。
 
+官方核心 Skill 负责管理 SMEDC 专属 Node 运行时、批准 Launcher 配置和登录流程，WorkBuddy
+基础接入不需要系统全局 Node.js 或 npm。需要工作簿或文档的所选工作流仍使用宿主提供的
+Node.js 和库，不得调用 SMEDC 专属 Node 代替或加入 PATH。配套预检只读且仅本地：先核验
+当前用户 WorkBuddy 用户级安装的核心 Skill 来源，再运行核心自带的本地 `preflight` 和
+`config` 引导；不安装、不联网、不读取凭据，无法核验时报告需由核心 Skill 核验。配套不复制
+Launcher 版本号，也不管理系统钥匙串。WorkBuddy 用户级与项目级实际生效的配置、宿主首次信任
+确认、macOS 钥匙串授权和真实 `mcp__smedc__*` 工具调用分别核实。
+
 WorkBuddy 支持中央 MCP 动作、本地文件验证和工作流续轮。邮件阶段记录为 blocked，审阅表和
 驾驶舱保留在本地。定时规格为 PAUSED，时间表由员工确认。已验收一份营业报表原件的手动采集，
 真实定时触发待验收。详见[能力映射](workbuddy/HOST_MAP.md)。

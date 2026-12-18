@@ -10,6 +10,9 @@ description: >-
 # 企业智脑工作流（WorkBuddy · browser-skill profile）
 
 1. 按 `workbuddy/GETTING_STARTED.md` 完成上手，并运行 `python3 workbuddy/scripts/preflight.py`。
+   基础接入使用核心 Skill 管理的专属 Node 运行时与批准配置，不要求系统 Node/npm；工作簿或
+   文档任务仍用宿主提供的 Node.js 和库，不能用专属 Node 代替或加入 PATH。预检只读本地，
+   核验用户级核心 Skill 来源后才运行其本地引导，不安装、不联网、不读取凭据。
 2. 读取 `workbuddy/HOST_MAP.md`、`workbuddy/WORKFLOWS.md` 与
    `workbuddy/references/browser-skill.md`，确认所选工作流与浏览器步骤。
 3. 中央配置、身份、指定安装、claim/check/record 全部通过原生 `mcp__smedc__*` 工具读取和提交；

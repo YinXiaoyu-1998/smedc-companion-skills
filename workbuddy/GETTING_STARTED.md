@@ -1,8 +1,10 @@
 # 在 WorkBuddy 安装企业智脑（SMEDC）配套 Skills
 
 以下是同一台电脑上的 WorkBuddy、Chrome 和 BrowserSkill 本地连接流程。需要 Git、Python 3.11+
-以及核心 Skill 要求的 Node.js 22+ 和 npm。命令示例使用 macOS/Linux shell，Windows 的 CLI
-安装命令和终端设置见各官方指南。
+运行配套安装和只读预检。企业智脑（SMEDC）基础接入不需要预装全局 Node.js 或 npm：官方核心
+Skill 负责安装并管理 SMEDC 专属 Node 运行时、批准的 Launcher 和启动配置。需要工作簿或文档
+生成的 WorkBuddy 工作流仍使用宿主提供的 Node.js 和库构建，不得调用 SMEDC 专属 Node 代替，
+也不要把它加入 PATH。配套 Skill 不复制 Launcher 批准版本号，也不要求管理钥匙串。
 
 ## 1. 克隆配套仓库并检查缺项
 
@@ -12,9 +14,13 @@ cd smedc-companion-skills
 python3 workbuddy/scripts/preflight.py
 ```
 
-只读自检列出本机缺失的组件和修复方法。安装后也可以在任一已安装的配套 Skill 目录中运行同一条
-`preflight.py` 命令。SMEDC 身份、WorkBuddy 能否发现 Skill 和美团登录态需要在 WorkBuddy
-会话里核实。
+只读自检不安装、不联网、不读取凭据，也不运行登录或 `self-check`。它先核对当前用户的
+WorkBuddy 用户级核心 Skill 与独立核验的官方副本。未提供副本时仅报告待核实。核验通过才运行核心 Skill 自带的本地引导
+`preflight` 与 `config`，展示专属运行时与批准启动配置是否就绪。无法核验核心来源时不执行
+其脚本，并报告需由核心 Skill 核验；项目级、仓库或自定义目录中的脚本不会执行。SMEDC 身份、
+WorkBuddy 能否发现 Skill 和美团登录态需要在 WorkBuddy 会话里核实；本地预检通过不代表已登录、
+已连接或已完成宿主首次信任。安装后也可以在任一已安装的配套 Skill 目录中运行同一条
+`preflight.py` 命令。
 
 ## 2. 安装核心 Skill，连接 SMEDC 并登录
 
@@ -28,13 +34,29 @@ cp -R "$core_checkout/skills/smedc-mcp/." ~/.workbuddy/skills/smedc-mcp/
 ```
 
 1. 按[核心 Skill 的官方安装指引](https://github.com/YinXiaoyu-1998/smedc-mcp-skill/blob/main/skills/smedc-mcp/SKILL.md#official-install-or-update)
-   安装其中指定的 launcher 版本并运行 `self-check`。版本和平台路径都以核心 Skill 为准。
+   完成专属 Node 运行时和经批准 Launcher 的安装。不要改用系统 `node`、npm `latest`、
+   独立版本号或单项 `command`；`self-check` 等可能读写凭据的深度检查只在核心 Skill 要求
+   排障时使用，不作为配套预检或每轮运行步骤。版本和平台路径都以核心 Skill 为准。
 2. 按 [WorkBuddy 的 MCP 指南](https://www.codebuddy.ai/docs/zh/workbuddy/From-Beginner-to-Expert-Guide/Function-Description/MCP-Guide)
-   在 WorkBuddy 添加或确认名为 `smedc` 的本地 stdio MCP。使用核心 Skill 给出的 launcher
-   绝对路径、唯一参数 `serve` 和同一份 URL 环境变量。保留其他 MCP 连接器。
-3. 开一个 WorkBuddy 新会话，请它加载 `smedc-mcp` 并调用 `smedc_auth_status`。
-   如果需要认证，通过核心 Skill 的 `smedc_login` 打开官方页面，由本人完成登录，回到会话再确认状态。
-   后续工作流还需要员工账号拥有对应的中央配置与权限。
+   在 WorkBuddy 添加或确认名为 `smedc` 的本地 stdio MCP。使用核心 Skill 生成的完整配置：
+   `command` 是专属 Node 绝对路径，`args` 是 Launcher JS 绝对路径加 `serve`，`env` 按
+   核心配置仅设置 `SMEDC_BASE_URL`。WorkBuddy 的用户级与项目级入口按当前模式实际生效者为
+   准，部分模式会忽略项目级入口。不要只看配置文件是否存在。保留其他 MCP
+   连接器。保存后新建对话，实际调用原生 `mcp__smedc__*` 只读工具核对工具发现和返回，不能
+   只凭配置、静态工具列表或核心自检判定已连接。
+3. WorkBuddy 首次使用/连接时的信任确认由员工在 WorkBuddy 中完成，它与 macOS 钥匙串授权、
+   企业智脑官方网页登录分别记录。不要修改 WorkBuddy 的审批数据库或记录代替用户确认；若再次出现
+   macOS 钥匙串授权请求，停止该路径并记录时间、宿主、程序身份和阶段，不要求员工提供系统密码
+   或手工管理钥匙串。
+4. 开一个 WorkBuddy 新会话，请它加载 `smedc-mcp` 并调用 `smedc_auth_status`。
+   如果需要认证，通过核心 Skill 的 `smedc_login` 打开官方页面，由本人完成登录，回到会话
+   再确认状态。后续工作流还需要员工账号拥有对应的中央配置与权限。
+
+由安装代理核对官方来源与修订后，用独立检出的同版目录复核。不要将安装目录自身作为依据。
+
+```bash
+python3 workbuddy/scripts/preflight.py --verified-core "$core_checkout/skills/smedc-mcp"
+```
 
 ## 3. 安装和连接 BrowserSkill
 
