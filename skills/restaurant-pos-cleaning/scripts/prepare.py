@@ -421,8 +421,9 @@ def prepare(data, scope, *, snapshot=None, hq=(), rules=None):
     section_keys = [(row.get("name"), row.get("segment")) for row in data["sectionAvailability"]]
     if (len(section_keys) != len(set(section_keys)) or any(not name for name, _ in section_keys)):
         raise ValueError("板块可售依据缺少名称或出现重复餐段")
-    for row in data["sectionAvailability"]:
-        policy.require_period(row, scope, "板块可售依据")
+    if not standard:
+        for row in data["sectionAvailability"]:
+            policy.require_period(row, scope, "板块可售依据")
     if conflicts:
         alerts.append(f"{conflicts} 行本店卡与其他成本口径不同。使用适用的门店配方，未将其他来源混入。")
     results = metrics.aggregate(data, days)

@@ -367,6 +367,43 @@ class InputTests(unittest.TestCase):
         self.assertEqual({p["id"] for p in f["products"]}, {p["id"] for p in projection["products"]})
         self.assertEqual(f["summary"]["orders"], projection["summary"]["orders"])
 
+    def test_coupon_cross_batch_prefers_linked_reversal_and_preserves_partial_balance(self):
+        # The first part owns the original order and reads a subsequent day's
+        # reversal dependency. The subsequent part cannot own that order.
+        at = "2026-04-16T05:00:00+08:00"
+        order = "3" * 64 + "#1"
+        sale_ref, return_ref = "4" * 64 + "#4", "5" * 64 + "#4"
+        sale = dict(eventId="6" * 64, operation="消费", at=DAY + " 12:00:00",
+                    project="套餐项目", projectId="09", couponType="团购券",
+                    quantity="2", deduction="100", remainingUnits="1",
+                    order=order, orderDate=DAY, status="matched", effective=True, reversed=None)
+        revoke = dict(eventId="7" * 64, operation="撤销", at="2026-04-15 12:00:00",
+                      project="套餐项目", projectId="09", couponType="团购券",
+                      quantity="1", deduction="50", order=order, orderDate=DAY, status="matched",
+                      effective=False, reversed=sale_ref)
+        files = {("4" * 64, DAY), ("5" * 64, "2026-04-15")}
+        scope_coverage = {DAY: [{"status": "complete"}]}
+
+        def merge(parts):
+            events, references = {}, {}
+            for part in parts:
+                read_smedc._events(part, files, read_smedc._time(at), events, references)
+            heads = [dict(day=DAY, ref=order)]
+            read_smedc._attach_events(events, references, heads, scope_coverage)
+            return heads[0], events
+
+        unresolved = dict(revoke, status="unresolved", order=None, orderDate=None, effective=None, reversed=None)
+        whole = merge([{sale_ref: sale, return_ref: revoke}])
+        divided = merge([{return_ref: unresolved}, {sale_ref: sale, return_ref: revoke}])
+        self.assertEqual(whole, divided)
+        self.assertEqual(whole[0]["activeCoupons"][0]["remainingUnits"], "1")
+        fully_revoked = dict(sale, effective=False, remainingUnits="0")
+        closed, _ = merge([{sale_ref: fully_revoked, return_ref: revoke}])
+        self.assertFalse(closed["package"])
+        self.assertNotIn("activeCoupons", closed)
+        with self.assertRaisesRegex(ValueError, "撤销依赖"):
+            merge([{return_ref: revoke}])
+
     def test_corrupt_file_and_forged_metadata(self):
         path = bundle(self.root / "base")
         csv_path = next(path.glob("*.csv"))

@@ -173,7 +173,7 @@ def _write(book, data, facts):
                 facts.get("menuDate"),
                 facts.get("costDate"),
                 "菜品汇总" if summary_only else "逐单明细",
-                {key: data[key] for key in ("missingDays", "closedDays", "zeroDays") if key in data},
+                {key: facts.get(key, []) for key in ("missingDays", "closedDays", "zeroDays")},
 
             ]
         ],

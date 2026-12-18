@@ -3,10 +3,13 @@ import unittest
 from decimal import Decimal as D
 from pathlib import Path
 from copy import deepcopy
+from tempfile import TemporaryDirectory
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 from metrics import classify, thresholds
 from prepare import prepare
+import read_pos
+import workbook
 
 SCOPE = dict(source="pos", enterprise="模拟企业", store="测试门店", start="2026-11-01", end="2026-11-30")
 
@@ -240,6 +243,45 @@ class MenuFacts(unittest.TestCase):
         self.assertEqual(dinner["status"], "unstable")
         self.assertEqual((dinner["minimum"], dinner["maximum"]), (5, 15))
         self.assertIsNone(dinner["recommendation"])
+
+    def test_sku_unit_conflict_freezes_only_cost_until_conversion(self):
+        data = menu()
+        data["items"] = data["items"][:2]
+        first, second = data["items"]
+        for row, unit, qty in ((first, "斤", 1), (second, "两", 20)):
+            row.update(unit=unit, qty=qty, nativeV2=True,
+                       storeCard={"configured": True, "unitCost": "4", "outputUnit": "斤"})
+        scope = dict(SCOPE, source="smedc")
+        f = prepare(deepcopy(data), scope)
+        self.assertEqual((f["summary"]["orders"], f["summary"]["revenue"], f["summary"]["cost"]),
+                         (2, 30, 4))
+        g = prepare(data, scope, rules={"unitConversions": [
+            {"sku": "甲", "from": "两", "to": "斤", "factor": "0.1", "evidence": "已核销售与出品单位"}
+        ]})
+        self.assertEqual((g["summary"]["revenue"], g["summary"]["cost"]), (30, 12))
+        self.assertEqual({p["unit"] for p in g["products"]}, {"斤", "两"})
+        self.assertEqual(len(g["recognitionProducts"]), 2)
+
+    def test_standard_projection_retains_meal_roster_and_people_slice(self):
+        d = menu()
+        d["orders"][0].update(people=8, segment="晚餐")
+        d["orders"][1].update(people=1111, dishIncome=10, segment="晚餐")
+        rules = {"inStock": [
+            dict(SCOPE, section="热菜", segment="晚餐", confirmedFullPeriod=True,
+                 evidence="同期可点清单", sku=sku, spu=sku, name=sku, unit="份")
+            for sku in ("甲", "乙", "丙", "丁")
+        ], "sectionAvailability": [
+            dict(SCOPE, name="热菜", segment="晚餐", complete=True, evidence="完整板块名单")
+        ]}
+        f = prepare(d, SCOPE, rules=rules)
+        with TemporaryDirectory() as folder:
+            path = Path(folder) / "projection.xlsx"
+            workbook.write(path, d, f)
+            projected = read_pos.load(path, *(SCOPE[k] for k in ("enterprise", "store", "start", "end")))
+            g = prepare(projected, SCOPE)
+        self.assertEqual(f["sectionSamples"], g["sectionSamples"])
+        self.assertEqual(f["peopleAudit"], g["peopleAudit"])
+        self.assertEqual(f["summary"]["perPerson"], g["summary"]["perPerson"])
 
     def test_separate_super_products_and_boundary(self):
         values = [9] * 4 + [7] * 4 + [5] * 4 + [4] * 4

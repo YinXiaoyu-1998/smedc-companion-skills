@@ -704,7 +704,7 @@ def _items(base, part, records, coverage, heads):
         )
 
 
-def _events(events, source_hashes, cutoff, collected):
+def _events(events, source_hashes, cutoff, collected, references):
     for ref, event in events.items():
         sha, _, line = ref.partition("#")
         instant = _time(event["at"]) if "T" in event["at"] and re.search(r"(?:Z|[+-][0-9:]+)$", event["at"]) else (
@@ -724,21 +724,25 @@ def _events(events, source_hashes, cutoff, collected):
                      and original["order"] == event["order"]
                      and original["orderDate"] == event["orderDate"], "撤销与消费不对应")
         event_id = _hash(event["eventId"]) if "eventId" in event else ref
+        _require(references.setdefault(ref, event_id) == event_id, "同一核销引用对应多个事件")
         prev = collected.get(event_id)
         if prev is not None:
-            _require(all(prev.get(k) == event.get(k) for k in ("operation", "project", "couponType", "at")),
+            _require(all(prev.get(k) == event.get(k) for k in ("operation", "project", "projectId", "couponType", "at", "quantity", "deduction")),
                      "重复核销事件的原始信息不一致")
             if prev["status"] == event["status"] == "matched" and any(
                 prev.get(k) != event.get(k) for k in ("order", "orderDate", "effective")
             ):
-                collected[event_id] = dict(prev, status="review", effective=None, order=None, orderDate=None)
+                collected[event_id] = dict(
+                    prev, status="review", effective=None, order=None, orderDate=None,
+                    crossBatchConflict=True,
+                )
                 continue
-            if prev["status"] == "matched" or prev == event:
+            if prev.get("crossBatchConflict") or prev["status"] == "matched" or prev == event:
                 continue
         collected[event_id] = event
 
 
-def _attach_events(events, heads, coverage):
+def _attach_events(events, references, heads, coverage):
     indexed = {(head["day"], head["ref"]): head for head in heads}
     for key, head in indexed.items():
         window = coverage.get(key[0], [])
@@ -746,13 +750,22 @@ def _attach_events(events, heads, coverage):
             head["package"] = False
     for event in events.values():
         key = event.get("orderDate"), event.get("order")
+        if event["status"] == "matched" and key[0] in coverage:
+            _require(key in indexed, "核销事件已匹配但缺该店日独立订单")
+        if event.get("reversed"):
+            original = events.get(references.get(event["reversed"]))
+            _require(original is not None and original["operation"] == "消费"
+                     and event["operation"] == "撤销", "缺少核销撤销依赖")
+            if original["status"] == event["status"] == "matched":
+                _require((original["orderDate"], original["order"]) == key, "跨批核销撤销关联冲突")
         if event["operation"] != "消费" or key not in indexed or event["effective"] is False:
             continue
         head = indexed[key]
         if event.get("couponType") not in {"代金券", "单品券"}:
             head["package"] = None
             head.setdefault("activeCoupons", []).append({
-                k: event.get(k) for k in ("project", "projectId", "couponType", "status", "effective", "eventId")
+                k: event.get(k) for k in ("project", "projectId", "couponType", "status", "effective", "eventId",
+                                          "remainingUnits", "remainingDeduction")
             })
 
 
@@ -772,7 +785,7 @@ def _load(directories, enterprise, store, start, end, context, allow_legacy):
         "storeScope": context["storeScope"] if context else None,
     }
     days, snapshots_seen, events, versions = set(), set(), {}, {}
-    window_states, zero_days, event_coverage = {}, {}, {}
+    window_states, zero_days, event_coverage, event_references = {}, {}, {}, {}
     for directory in directories:
         base, doc, digest = _manifest(directory)
         _require(
@@ -850,8 +863,8 @@ def _load(directories, enterprise, store, start, end, context, allow_legacy):
             for kind in ("quality", "dish_catalog", "cost_cards"):
                 out["evidence"].extend(records[kind])
         _verify(relation_path, spec)
-        _events(coupons, event_files, _time(out["asOf"]), events)
-    _attach_events(events, out["orders"], event_coverage)
+        _events(coupons, event_files, _time(out["asOf"]), events, event_references)
+    _attach_events(events, event_references, out["orders"], event_coverage)
     zeros = {day for day, row in zero_days.items() if row["status"] == "active"}
     conflicts = set(zero_days) - zeros
     _require(not (zeros & days), "跨批完整零日与品项分区冲突")

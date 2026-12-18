@@ -29,6 +29,7 @@ SHEETS = {
     "规格映射": "identity",
     "品项追溯": "trace",
     "读取范围": "scope",
+    "数据口径与排除范围": "audit",
 }
 ALIASES = {
     "store": "门店 门店名称 店名称 收银门店名称 店名 store store_name",
@@ -107,6 +108,7 @@ ALIASES = {
     "peopleReason": "人数待核原因",
     "quantityStatus": "销量调整状态",
     "periodEvidence": "期间覆盖证据",
+    "proofData": "记录",
 }
 NUMERIC = {
     "people",
@@ -255,6 +257,8 @@ def _role(name, labels, keys, config):
         _check(explicit in necessary, "未识别的工作表角色")
         return explicit if necessary[explicit] <= keys else None
     if name in SHEETS:
+        if name == "数据口径与排除范围" and {"kind", "proofData"} <= keys:
+            return "audit"
         if name == "读取范围" and "start" in keys:
             return "scope"
         if len(keys) >= 3 and ("number" in keys or "name" in keys or "label" in keys):
@@ -330,7 +334,7 @@ def _rows(path, result, config, scope, counts):
                 if role in {"abc", "ordering"}:
                     _check({"price", "name", "qty"} <= indices.keys(), "标准表缺少菜名、售价或销量列")
                 _check(
-                    role in {"abc", "ordering", "orders", "items", "coupons", "trace", "scope", "identity"},
+                    role in {"abc", "ordering", "orders", "items", "coupons", "trace", "scope", "identity", "audit"},
                     f"不支持的表格角色 {role}",
                 )
                 result["sources"].append(
@@ -509,6 +513,7 @@ def _load(paths, enterprise, store, start, end, config):
     counts = Counter()
     heads, inline, products, identity, trace = {}, {}, {}, {}, {}
     own = False
+    projection_evidence = []
     roles = set()
     content_seen = {}
     event_seen = {}
@@ -533,6 +538,11 @@ def _load(paths, enterprise, store, start, end, config):
                 _check(set(evidence) <= {"coverage", "missingDays", "closedDays", "zeroDays", "roster",
                                          "sectionAvailability"}, "标准表范围证据字段无效")
                 result.update(evidence)
+            elif role == "audit":
+                if row.get("kind") in {"营业日覆盖", "可售规格", "板块可售依据"}:
+                    proof = json.loads(row["proofData"])
+                    _check(isinstance(proof, dict), "标准表核验证据格式不符")
+                    projection_evidence.append((row["kind"], proof))
             elif role in {"abc", "identity"}:
                 if role == "abc":
                     _check(
@@ -590,12 +600,14 @@ def _load(paths, enterprise, store, start, end, config):
     if set(config.get("sheets", {})) - {s["sheet"] for s in result["sources"]}:
         raise ValueError("指定工作表不存在或不可见")
     if own:
+        restore_evidence(result, projection_evidence, (enterprise, store, start, end))
         _check(
             {"abc", "ordering", "trace", "identity", "orders"} <= {s["kind"] for s in result["sources"]},
             "标准工作簿缺少明细或追溯表",
         )
         _check(products.keys() == identity.keys(), "标准表与规格映射菜品不一致")
         _check(not (result["summaryOnly"] and result["items"]), "汇总表含逐单资料")
+    _check(not projection_evidence or own, "核验证据需对应完整标准工作簿")
     if not result["items"] and (not own or result["summaryOnly"]):
         _check(not heads, "标准表缺少对应点菜明细")
         result["summaryOnly"] = True
@@ -733,6 +745,24 @@ def _load(paths, enterprise, store, start, end, config):
     for key, value in counts.items():
         result["warnings"].append(f"已按指定{key}范围隔离 {value} 行。")
     return result
+
+
+
+def restore_evidence(result, evidence, scope):
+    enterprise, store, start, end = scope
+    for kind, row in evidence:
+        if kind == "营业日覆盖":
+            result.setdefault("coverage", []).append(row)
+            continue
+        _check(all(row.get(k) == v for k, v in (("store", store), ("start", start), ("end", end)))
+               and row.get("enterprise", enterprise) == enterprise and row.get("evidence"),
+               "工作簿可售证据与门店或期间不符")
+        if kind == "可售规格":
+            roster = result.setdefault("roster", {})
+            _check(isinstance(row.get("sku"), str) and row["sku"] not in roster, "工作簿可售规格缺失或重复")
+            roster[row["sku"]] = row
+        else:
+            result.setdefault("sectionAvailability", []).append(row)
 
 
 def load(path, enterprise, store, start, end, *, mapping=None):
