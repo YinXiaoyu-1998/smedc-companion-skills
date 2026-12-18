@@ -97,6 +97,46 @@ class MenuFacts(unittest.TestCase):
         d["items"].append(dict(d["items"][0], channel="其他", kind="套餐明细"))
         self.assertEqual(prepare(d, SCOPE)["summary"]["revenue"], 100)
 
+    def test_roles_and_unreliable_people_preserve_order_denominator(self):
+        data = menu()
+        data["orders"][0]["people"] = 1111
+        data["items"][0].update(menuName="小号餐盒")
+        data["items"][1].update(name="陌生特色酒饮", sku="drink")
+        f = prepare(data, SCOPE, rules={"productRoles": [
+            {"sku": "drink", "role": "core", "basis": "agent"},
+            {"sku": "丙", "role": "accompaniment", "basis": "agent"},
+        ]})
+        self.assertEqual(f["summary"]["orders"], 2)
+        self.assertEqual(f["summary"]["peopleOrders"], 1)
+        self.assertEqual(f["summary"]["peopleIncome"], 50)
+        self.assertEqual(f["summary"]["perPerson"], D("12.5"))
+        self.assertEqual({p["sku"] for p in f["products"]}, {"乙", "drink"})
+        self.assertEqual({e["sales"] for e in f["exclusions"]}, {10, 30})
+
+    def test_recognition_merges_only_pure_size_and_unions_clicks(self):
+        data = menu()
+        for i, spec in enumerate(("小份", "大份")):
+            data["items"][i].update(sku=f"size{i}", spec=spec, unit="份")
+        f = prepare(data, SCOPE)
+        product, = [p for p in f["recognitionProducts"] if len(p["members"]) == 2]
+        self.assertEqual(product["orders"], 1)
+        self.assertEqual(product["revenue"], 30)
+        self.assertEqual(len(f["products"]), 4)
+        self.assertEqual(f["summary"]["revenue"], 100)
+        self.assertEqual({len(b) for b in f["recognitionBaskets"]}, {2})
+
+    def test_people_correction_needs_authorized_count_rule(self):
+        data = menu()
+        data["items"][2].update(name="茶位", sku="tea", qty=8)
+        f = prepare(deepcopy(data), SCOPE, rules={"perHead": ["茶位"]})
+        self.assertEqual(f["summary"]["people"], 6)
+        g = prepare(data, SCOPE, rules={"people": {"perHead": [
+            {"sku": "tea", "requiredPerGuest": True, "adjustmentsConfirmed": True}
+        ]}})
+        self.assertEqual(g["summary"]["people"], 12)
+        self.assertEqual(g["peopleAudit"][0]["originalPeople"], 2)
+        self.assertEqual(g["summary"]["orders"], 2)
+
     def test_cost_snapshot_is_opt_in_and_same_price_specs_stay_separate(self):
         d = menu()
         r = d["items"][0]
@@ -151,8 +191,55 @@ class MenuFacts(unittest.TestCase):
         self.assertEqual([p["saleState"] for p in f["products"] if p["name"] == "丁"], ["全期在售"])
         self.assertEqual(f["products"][0]["penetration"], 0.5)
         d["missingDays"] = ["2026-11-10"]
-        with self.assertRaises(ValueError):
-            prepare(d, SCOPE, rules={"inStock": [evidence]})
+        g = prepare(d, SCOPE, rules={"inStock": [evidence]})
+        self.assertEqual(next(p for p in g["products"] if p["name"] == "丁")["saleState"], "销售覆盖不足")
+
+    def test_gross_and_net_adjustments_do_not_double_deduct(self):
+        d = menu()
+        d["items"] = [d["items"][0]]
+        row = d["items"][0]
+        row.update(qty=3, sales=30, income=10, returnQty=1, giftQty=1)
+        gross = prepare(deepcopy(d), SCOPE, rules={"quantitySemantics": "gross_disjoint"})
+        row.update(qty=1, sales=10)
+        net = prepare(deepcopy(d), SCOPE, rules={"quantitySemantics": "net"})
+        unknown = prepare(d, SCOPE)
+        self.assertEqual((gross["summary"]["units"], gross["summary"]["revenue"]), (1, 10))
+        self.assertEqual(gross["summary"]["profit"], net["summary"]["profit"])
+        self.assertEqual(unknown["summary"]["orders"], 2)
+        self.assertIsNone(unknown["products"][0]["daily"])
+        self.assertIsNone(unknown["summary"]["profit"])
+
+    def test_section_opportunity_and_leave_one_out(self):
+        d = menu()
+        for order in d["orders"]:
+            order.update(people=8, segment="晚餐")
+        rows = [
+            dict(SCOPE, section="热菜", segment="晚餐", confirmedFullPeriod=True,
+                 evidence="同期可点清单", sku=sku, spu=sku, name=sku, unit="份")
+            for sku in ("甲", "乙", "丙", "丁", "戊", "己", "庚", "辛")
+        ]
+        rules = {"inStock": rows, "sectionAvailability": [
+            dict(SCOPE, name="热菜", segment="晚餐", complete=True, evidence="完整板块名单"),
+            dict(SCOPE, name="热菜", segment="早餐", complete=True, evidence="完整板块名单"),
+        ]}
+        f = prepare(d, SCOPE, rules=rules)
+        samples = {s["segment"]: s for s in f["sectionSamples"]}
+        self.assertEqual(samples["早餐"]["eightOrders"], 0)
+        self.assertIsNone(samples["早餐"]["recommendation"])
+        self.assertEqual(samples["晚餐"]["eightOrders"], 2)
+        self.assertEqual(samples["晚餐"]["status"], "confirmed")
+        self.assertEqual(samples["晚餐"]["recommendation"], 10)
+
+        d = menu()
+        for order in d["orders"]:
+            order.update(people=8, segment="晚餐")
+        d["items"] = [d["items"][0], *[dict(d["items"][-1], name=sku, sku=sku, spu=sku)
+                                       for sku in ("乙", "丙", "丁")]]
+        f = prepare(d, SCOPE, rules=rules)
+        dinner = next(v for v in f["sectionSamples"] if v["segment"] == "晚餐")
+        self.assertEqual(dinner["status"], "unstable")
+        self.assertEqual((dinner["minimum"], dinner["maximum"]), (5, 15))
+        self.assertIsNone(dinner["recommendation"])
 
     def test_separate_super_products_and_boundary(self):
         values = [9] * 4 + [7] * 4 + [5] * 4 + [4] * 4

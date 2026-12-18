@@ -1,5 +1,6 @@
 """One deterministic ledger for products, structural margin, checks and baskets."""
 
+import hashlib
 from collections import Counter, defaultdict
 from decimal import ROUND_CEILING
 from decimal import Decimal as D
@@ -98,6 +99,7 @@ def one(rows, key):
 
 def aggregate(data, days):
     lines = [r for r in data["items"] if r["model"]]
+    daily_days = days - len(data.get("closedDays", [])) if not data.get("missingDays") else None
     heads = [r for r in data["orders"] if r["model"]]
     groups = defaultdict(list)
     baskets = {order_key(r): set() for r in heads}
@@ -136,19 +138,32 @@ def aggregate(data, days):
             id=pid,
             spu=item.get("spu") or "",
             sku=item["sku"],
-            name=item["name"],
+            name=item.get("menuName") or item["name"],
+            rawName=item["name"],
             label=item["label"],
             spec=item.get("spec") or "",
             unit=item.get("unit"),
             section=one(rows, "section") or "未分类",
             ingredient=one(rows, "ingredient"),
+            menuUnit=one(rows, "menuUnit"),
+            outputUnit=one(rows, "outputUnit"),
+            preparationTime=one(rows, "preparationTime"),
+            role=one(rows, "role") or "core",
+            roleBasis=one(rows, "roleBasis"),
+            roleEvidence=one(rows, "roleEvidence"),
+            production=one(rows, "production"),
+            orderDays=len({day for day, _ in refs}) if count is not None else None,
+            revenuePerOrder=ratio(v["revenue"], len(refs)),
+            unitConversion=next((r["unitConversion"] for r in rows if r.get("unitConversion")), None),
+            quantityStatus="unknown" if any(r.get("quantityStatus") == "unknown" for r in rows) else "confirmed",
             flavor=one(rows, "flavor"),
             price=ratio(v["revenue"], v["qty"]) if v["qty"] else item["price"],
             cost=ratio(v["expense"], v["qty"]) if v["qty"] == v["coveredQty"] else None,
             orders=len(refs) if count else None,
             penetration=ratio(len(refs), count),
-            daily=ratio(v["qty"], days) if not data.get("missingDays") else None,
-            saleState="有销售" if v["qty"] > 0 else "在售依据待核",
+            daily=ratio(v["qty"], daily_days)
+            if not any(r.get("quantityStatus") == "unknown" for r in rows) else None,
+            saleState=item.get("saleState") or ("有销售" if v["qty"] > 0 else "在售依据待核"),
             revenueShare=ratio(v["revenue"], volume["revenue"]),
             **v,
         )
@@ -163,22 +178,10 @@ def aggregate(data, days):
             indexed[p["id"]] = p
     products.sort(key=lambda p: (-p["revenue"], p["id"]))
     abc = classify(products)
-    pairs = Counter()
-    for b in baskets.values():
-        if len(b) > 500:
-            raise ValueError("单桌产品种类异常，请检查订单号映射")
-        pairs.update(combinations(sorted(b), 2))
-    pairlist = [
-        dict(
-            a=a,
-            b=b,
-            orders=n,
-            rate=ratio(n, count),
-            aToB=ratio(n, indexed[a]["orders"]),
-            bToA=ratio(n, indexed[b]["orders"]),
-        )
-        for (a, b), n in sorted(pairs.items(), key=lambda x: (-x[1], x[0]))
-    ]
+    pairlist = pairs_for(baskets, indexed, count)
+    recognition, recognition_baskets, recognition_pairs = recognition_for(products, baskets, count)
+    if recognition_pairs is None:
+        recognition_pairs = pairlist
 
     def groupings(key):
         piles = defaultdict(list)
@@ -221,18 +224,26 @@ def aggregate(data, days):
             if keys and all(head_income[k] is not None for k in keys)
             else None
         )
-        people = [head_counts[k] for k in keys]
-        persons = int(sum(people)) if keys and all(people) else None
+        person_keys = [k for k in keys if head_counts[k] is not None]
+        people = sum(head_counts[k] for k in person_keys) if person_keys else None
+        income_keys = [k for k in person_keys if head_income[k] is not None]
+        person_income = sum((head_income[k] for k in income_keys), D(0)) if income_keys else None
         return dict(
             orders=len(keys) if count is not None else None,
-            people=persons,
+            people=int(people) if people else None,
+            peopleOrders=len(person_keys) if count is not None else None,
+            peopleIncomeOrders=len(income_keys) if count is not None else None,
+            peopleIncome=person_income,
             orderIncome=income,
             avgTicket=ratio(income, len(keys)),
-            perPerson=ratio(income, persons),
+            perPerson=ratio(person_income, sum(head_counts[k] for k in income_keys)),
             avgDishes=ratio(sum(len(baskets[k]) for k in keys), len(keys)),
         )
 
-    head_counts = {order_key(o): number(o.get("people")) for o in heads}
+    head_counts = {
+        order_key(o): number(o.get("people")) if o.get("peopleStatus") == "confirmed" else None
+        for o in heads
+    }
     tables = []
     for name, lo, hi in [
         ("1–2 人", 1, 2),
@@ -273,12 +284,28 @@ def aggregate(data, days):
                 )
             )
         tables.append(dict(name=name, products=pr, sections=sec, **order_totals(keys)))
+    unverified = [o for o in heads if o.get("peopleStatus") != "confirmed"]
+    unverified_income = [head_income[order_key(o)] for o in unverified]
     summary = dict(
         **order_totals(baskets),
         **volume,
         rawRows=len(data["items"]),
         rows=len(lines),
         skuCount=len(products),
+        activeSkuCount=sum(p["qty"] > 0 for p in products),
+        unverifiedPeopleOrders=len(unverified) if count is not None else None,
+        unverifiedPeopleIncome=sum(unverified_income, D(0)) if all(
+            v is not None for v in unverified_income
+        ) else None,
+        unverifiedPeopleOriginal=sum((number(o.get("originalPeople")) or 0 for o in unverified), D(0)),
+        quantityUncertainRows=sum(r.get("quantityStatus") == "unknown" for r in lines),
+        recognitionCount=len(recognition),
+        emptyOrders=sum(not b for b in baskets.values()) if count is not None else None,
+        observedDays=daily_days,
+        unitTotals=[
+            dict(unit=k, qty=total(v, "qty"), revenue=total(v, "revenue"))
+            for k, v in group_units(lines).items()
+        ],
         units=volume["qty"],
         cost=volume["expense"],
         coverage=ratio(volume["coveredRevenue"], volume["revenue"]),
@@ -297,6 +324,17 @@ def aggregate(data, days):
     return dict(
         summary=summary,
         products=products,
+        recognitionProducts=recognition,
+        recognitionBaskets=[sorted(v) for _, v in sorted(recognition_baskets.items())],
+        recognitionPairs=recognition_pairs,
+        sectionSamples=section_samples(data, heads, head_counts, recognition, recognition_baskets),
+        peopleAudit=[
+            {k: o.get(k) for k in ("day", "number", "originalPeople", "people", "peopleStatus",
+                                    "peopleSource", "peopleReason", "dishIncome")}
+            for o in heads
+            if o.get("peopleStatus") != "confirmed" or o.get("peopleReason")
+        ],
+        emptyBaskets=[dict(day=k[0], number=k[1]) for k, b in sorted(baskets.items()) if not b],
         sections=groupings("section"),
         bands=groupings("band"),
         tables=tables,
@@ -305,3 +343,149 @@ def aggregate(data, days):
         abc=abc,
         days=days,
     )
+
+
+
+def group_units(lines):
+    groups = defaultdict(list)
+    for row in lines:
+        groups[row.get("unit") or "单位待核"].append(row)
+    return dict(sorted(groups.items()))
+
+
+def pairs_for(baskets, indexed, count):
+    pairs = Counter()
+    for b in baskets.values():
+        if len(b) > 500:
+            raise ValueError("单桌产品种类异常，请检查订单号映射")
+        pairs.update(combinations(sorted(b), 2))
+    return [
+        dict(a=a, b=b, orders=n, rate=ratio(n, count),
+             aToB=ratio(n, indexed[a]["orders"]), bToA=ratio(n, indexed[b]["orders"]))
+        for (a, b), n in sorted(pairs.items(), key=lambda x: (-x[1], x[0]))
+    ]
+
+
+def recognition_for(products, baskets, count):
+    sizes = defaultdict(list)
+    for product in products:
+        if product["spu"] and product["unit"] and product["section"] != "未分类":
+            key = tuple(product.get(k) for k in ("spu", "name", "unit", "section", "ingredient", "flavor", "role"))
+            sizes[key].append(product)
+    groups = {p["id"]: [p] for p in products}
+    for candidates in sizes.values():
+        if len(candidates) == 2 and {p["spec"] for p in candidates} == {"大份", "小份"}:
+            members = sorted(p["id"] for p in candidates)
+            identity = hashlib.sha256(("size:" + ":".join(members)).encode()).hexdigest()[:16]
+            for member in members:
+                del groups[member]
+            groups[identity] = candidates
+    lookup = {}
+    indexed = {}
+    for identity, members in groups.items():
+        p = dict(members[0], id=identity, members=sorted(m["id"] for m in members),
+                 memberSkus=sorted({m["sku"] for m in members}))
+        if len(members) > 1:
+            for key in ("revenue", "qty", "coveredRevenue", "coveredQty"):
+                p[key] = total(members, key)
+            for key in ("profit", "expense"):
+                values = [m[key] for m in members if m.get(key) is not None]
+                p[key] = sum(values, D(0)) if values else None
+            p.update(label=p["name"], sku=None, spec="", margin=ratio(p["profit"], p["coveredRevenue"]),
+                     price=ratio(p["revenue"], p["qty"]),
+                     cost=ratio(p["expense"], p["qty"]) if p["qty"] == p["coveredQty"] else None,
+                     abc=None, abcRevenueShare=None, profitShare=None,
+                     daily=sum(m["daily"] for m in members) if all(m["daily"] is not None for m in members) else None,
+                     revenueShare=sum(m["revenueShare"] or 0 for m in members))
+        indexed[identity] = p
+        for member in members:
+            member["recognitionId"] = identity
+            lookup[member["id"]] = identity
+    unions = {k: {lookup[p] for p in v} for k, v in baskets.items()}
+    hits = Counter(p for b in unions.values() for p in b)
+    days = defaultdict(set)
+    for (day, _), b in unions.items():
+        for p in b:
+            days[p].add(day)
+    for identity, p in indexed.items():
+        n = hits[identity]
+        p.update(orders=n if count is not None else None, penetration=ratio(n, count),
+                 orderDays=len(days[identity]) if count is not None else None,
+                 revenuePerOrder=ratio(p["revenue"], n))
+    pairs = pairs_for(unions, indexed, count) if any(len(v) > 1 for v in groups.values()) else None
+    return sorted(indexed.values(), key=lambda p: (-p["revenue"], p["id"])), unions, pairs
+
+
+def section_samples(data, heads, people, products, baskets):
+    scope_by_name = defaultdict(set)
+    roster_by_section = defaultdict(list)
+    for p in products:
+        scope_by_name[p["section"]]
+    for evidence in data.get("sectionAvailability", []):
+        scope_by_name[evidence["name"]].add(evidence.get("segment") or None)
+    for row in data.get("roster", {}).values():
+        if row.get("state") == "available":
+            roster_by_section[row.get("section") or "未分类"].append(row)
+    product_section = {p["id"]: p["section"] for p in products}
+    product_members = {sku: p["id"] for p in products for sku in p.get("memberSkus", [p["sku"]])}
+    segments = defaultdict(set)
+    known_segments = {o.get("segment") for o in heads if o.get("segment")}
+    for o in heads:
+        if o.get("segment"):
+            segments[o["segment"]].add(order_key(o))
+    hit_counts = defaultdict(dict)
+    for key, hits in baskets.items():
+        for section, n in Counter(product_section[p] for p in hits).items():
+            hit_counts[section][key] = n
+    evidence_by_scope = {(r["name"], r.get("segment") or None): r for r in data.get("sectionAvailability", [])}
+    result = []
+    eligible_by_segment = {None: set(baskets), **segments}
+    eight_by_segment = {seg: {k for k in keys if people[k] == 8} for seg, keys in eligible_by_segment.items()}
+    for section, chosen in sorted(scope_by_name.items()):
+        # Show independently observed demand opportunities for each known segment.
+        for segment in sorted(chosen | known_segments, key=lambda x: x or "") or [None]:
+            eligible = eligible_by_segment.get(segment, set())
+            eight = eight_by_segment.get(segment, set())
+            hits = hit_counts[section]
+            observed = [hits.get(k, 0) for k in eight]
+            demand = len(eligible.intersection(hits))
+            evidence = evidence_by_scope.get((section, segment), {})
+            roster_rows = [
+                r for r in roster_by_section[section]
+                if (r.get("segment") or None) == segment
+            ]
+            roster = {product_members.get(r["sku"], r["sku"]) for r in roster_rows}
+            all_observed_present = bool(roster) and all(
+                p in roster for k in eligible.intersection(hits)
+                for p in baskets[k] if product_section[p] == section
+            )
+            available = bool(evidence.get("complete") is True and roster and all_observed_present
+                             and not data.get("missingDays") and not data.get("summaryOnly")
+                             and segment and all(o.get("segment") for o in heads))
+            average = ratio(sum(observed), len(observed))
+            recommendation = minimum = maximum = None
+            status = "unknown"
+            if available and observed and segment not in {"早餐", "早市", "breakfast"}:
+                rounded = int((average * 5).to_integral_value(rounding=ROUND_CEILING))
+                observed_total = sum(observed)
+                loo = [
+                    int((D(observed_total - n) * 5 / (len(observed) - 1)).to_integral_value(
+                        rounding=ROUND_CEILING
+                    )) for n in set(observed)
+                ] if len(observed) > 1 else []
+                if loo:
+                    minimum, maximum = min(loo), max(loo)
+                    signs = {(len(roster) > n, len(roster) < n) for n in (rounded, *loo)}
+                    if len(signs) == 1:
+                        status, recommendation = "confirmed", rounded
+                    else:
+                        status = "unstable"
+                else:
+                    status = "unstable"
+            result.append(dict(
+                name=section, segment=segment, orders=len(eligible), eightOrders=len(eight),
+                demandOrders=demand, penetration=ratio(demand, len(eligible)),
+                rosterCount=len(roster) if available else None, available=available, average=average,
+                recommendation=recommendation, status=status, minimum=minimum, maximum=maximum,
+            ))
+    return result

@@ -12,12 +12,13 @@ import hashlib
 import json
 import re
 from collections import Counter
-from datetime import date, datetime, time, timedelta
+from datetime import date, datetime, time, timedelta, timezone
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from zipfile import BadZipFile, ZipFile
 
 from openpyxl import load_workbook
+from openpyxl.styles.numbers import is_datetime
 
 ABC = ("菜名", "售价（元）", "成本（元）", "销量", "菜品版块", "主食材")
 ORDERING = ("结账单号", "日期", "菜品名称", "销量", "单价", "菜品板块", "用餐人数")
@@ -89,9 +90,27 @@ ALIASES = {
     "difference": "差额",
     "tag": "标记",
     "itemType": "品项类型",
+    "eventId": "明细事件标识 来源事件ID 源单行ID eventId line_id",
+    "segment": "下单时间所属餐段 用餐餐段 营业餐段 餐段 segment",
+    "menuName": "菜单名称",
+    "menuUnit": "菜单单位",
+    "outputUnit": "配方产出单位",
+    "preparationTime": "制作时间",
+    "saleState": "在售状态",
+    "role": "经营角色",
+    "roleBasis": "角色来源",
+    "roleEvidence": "角色依据",
+    "production": "生产方式",
+    "originalPeople": "原始人数",
+    "peopleStatus": "人数状态",
+    "peopleSource": "人数依据",
+    "peopleReason": "人数待核原因",
+    "quantityStatus": "销量调整状态",
+    "periodEvidence": "期间覆盖证据",
 }
 NUMERIC = {
     "people",
+    "originalPeople",
     "amount",
     "dishIncome",
     "qty",
@@ -109,6 +128,10 @@ NUMERIC = {
     "rawIncome",
 }
 HEAD = ("people", "mode", "state", "refund", "amount", "dishIncome", "area", "package")
+HEAD_METADATA = ("segment", "originalPeople", "peopleStatus", "peopleSource", "peopleReason")
+IDENTITY_METADATA = ("menuName", "unit", "menuUnit", "outputUnit", "preparationTime", "role", "roleBasis",
+                     "roleEvidence", "production", "saleState", "quantityStatus", "ingredient", "flavor")
+
 ITEM = (
     "name",
     "spu",
@@ -133,6 +156,11 @@ ITEM = (
     "department",
     "tag",
     "itemType",
+    "segment",
+    "menuName",
+    "menuUnit",
+    "outputUnit",
+    "preparationTime",
 )
 
 
@@ -164,6 +192,8 @@ def _cell(cell):
     if value is None:
         return ""
     _check(cell.data_type not in {"f", "e"}, "附件含公式或错误值，请先导出仅值副本")
+    if isinstance(value, datetime) and is_datetime(cell.number_format) == "date":
+        return value.date().isoformat()
     if isinstance(value, (datetime, date)):
         return value.isoformat()
     if isinstance(value, (float, int)) and not isinstance(value, bool) and value == int(value):
@@ -257,8 +287,12 @@ def _date(value, label, config):
     if re.fullmatch(r"\d{8}", raw):
         return datetime.strptime(raw, "%Y%m%d").date().isoformat()
     parsed = datetime.fromisoformat(raw)
-    if len(raw) > 10 and not label.startswith("营业日") and parsed.time() != time.min:
+    if len(raw) > 10 and not (
+        label.startswith("营业日") or label == "business_date"
+    ):
         _check("cutoff" in config, "仅有时间戳，请确认营业日切分点 cutoff，例如 05:00")
+        if parsed.tzinfo:
+            parsed = parsed.astimezone(timezone(timedelta(hours=8)))
         if parsed.time() < time.fromisoformat(config["cutoff"]):
             parsed -= timedelta(days=1)
     return parsed.date().isoformat()
@@ -268,6 +302,8 @@ def _rows(path, result, config, scope, counts):
     with path.open("rb") as stream:
         digest = hashlib.file_digest(stream, "sha256").hexdigest()
     for sheet, values in _sheets(path):
+        if path.suffix.lower() == ".csv" and path.name.startswith("item_sales_") and (path.parent / "manifest.json").is_file():
+            raise ValueError("官方品项分区须验证关联清单和当前授权")
         if config.get("sheets") and sheet not in config["sheets"]:
             continue
         if sheet in {"处理日志", "成本异常", "整单剔除", "行级剔除", "守恒检查", "来源版本", "核销事件"}:
@@ -276,6 +312,7 @@ def _rows(path, result, config, scope, counts):
         emitted = 0
         foot = False
         quantity = Decimal(0)
+        content = hashlib.sha256()
         for line, fields in enumerate(values, 1):
             loc = f"{sheet} 第 {line} 行"
             if not any(str(v).strip() for v in fields):
@@ -337,6 +374,8 @@ def _rows(path, result, config, scope, counts):
             data = {k: _number(v, k, loc) if k in NUMERIC else v or None for k, v in raw.items()}
             data["ref"] = data.get("ref") or source
             data["source"] = source
+            content.update(json.dumps(raw, ensure_ascii=False, sort_keys=True).encode())
+            content.update(b"\n")
             if "package" in data:
                 data["package"] = {"是": True, "否": False, "1": True, "0": False}.get(raw["package"])
             if role in {"items", "ordering", "orders", "coupons", "trace"}:
@@ -346,9 +385,66 @@ def _rows(path, result, config, scope, counts):
             emitted += 1
             yield role, data
         if role:
-            result["sources"][-1]["rows"] = emitted
+            result["sources"][-1].update(rows=emitted, contentHash=content.hexdigest())
         elif sheet in config.get("sheets", {}) or sheet in SHEETS:
             raise ValueError(f"{sheet} 缺少必需表头")
+
+
+
+def distinct_rows(path, result, config, scope, counts, content_seen, event_seen, item_signatures):
+    offset = len(result["sources"])
+    parsed = list(_rows(path, result, config, scope, counts))
+    sources = result["sources"][offset:]
+    by_sheet = {}
+    for source in sources:
+        key = source["kind"], source["contentHash"]
+        duplicate = source["rows"] > 0 and key in content_seen
+        by_sheet[source["sheet"]] = duplicate
+        if duplicate:
+            source["duplicateOf"] = content_seen[key]
+            result["warnings"].append("重复附件记录已按内容去重。")
+        elif source["rows"] > 0:
+            content_seen[key] = source["hash"]
+    for role, row in parsed:
+        _, _, location = row["source"].partition("#")
+        if by_sheet[location.rpartition(":")[0]]:
+            continue
+        if role in {"items", "orders"}:
+            content = {k: v for k, v in row.items() if k not in {"ref", "source", "eventId"}}
+            sig = hashlib.sha256(json.dumps(content, sort_keys=True, ensure_ascii=False, default=str).encode()).digest()
+            event = row.get("eventId")
+            key = role, event
+            if event and key in event_seen:
+                _check(event_seen[key] == sig, "相同事件标识存在不一致内容")
+                continue
+            if event:
+                event_seen[key] = sig
+            elif role == "items":
+                first = item_signatures.setdefault(sig, path)
+                if first != path:
+                    raise ValueError("多个附件的品项记录有交集，请以唯一事件标识确认重复与真实加菜")
+        yield role, row
+
+
+def apply_coverage(result, config, start, end):
+    observed = {r["day"] for r in result["items"] if r.get("day")}
+    facts = {}
+    for row in config.get("coverage", []):
+        day, status = row.get("day"), row.get("status")
+        _check(
+            isinstance(day, str) and date.fromisoformat(day).isoformat() == day and start <= day <= end
+            and day not in facts and row.get("evidence") and status in {"complete", "zero", "closed"},
+            "营业日覆盖须有同期间的依据、状态和唯一日期",
+        )
+        _check(day not in observed or status == "complete", "零日或闭店证据与品项记录冲突")
+        facts[day] = row
+    first, last = date.fromisoformat(start), date.fromisoformat(end)
+    period = [(first + timedelta(days=i)).isoformat() for i in range((last - first).days + 1)]
+    result["coverage"] = [facts.get(day, {"day": day, "status": "observed" if day in observed else "missing"})
+                          for day in period]
+    result["missingDays"] = [r["day"] for r in result["coverage"] if r["status"] == "missing"]
+    result["closedDays"] = [r["day"] for r in result["coverage"] if r["status"] == "closed"]
+    result["zeroDays"] = [r["day"] for r in result["coverage"] if r["status"] == "zero"]
 
 
 def _item(line, standard):
@@ -393,7 +489,12 @@ def _load(paths, enterprise, store, start, end, config):
         enterprise and store and date.fromisoformat(start) <= date.fromisoformat(end),
         "请确认企业、门店和期间",
     )
+    _check(not set(config) - {"fields", "sheets", "cutoff", "coverage", "quantitySemantics"},
+           "不支持的附件映射")
     _check(not set(config.get("fields", {})) - ALIASES.keys(), "不支持的字段映射")
+    _check(config.get("quantitySemantics") in (None, "net", "gross_disjoint"), "未知退赠数量口径")
+    if "cutoff" in config:
+        _check(re.fullmatch(r"(?:[01][0-9]|2[0-3]):[0-5][0-9]", config["cutoff"]), "营业日切分须为 HH:MM")
     result = {
         "orders": [],
         "items": [],
@@ -402,14 +503,22 @@ def _load(paths, enterprise, store, start, end, config):
         "menu": [],
         "coupons": [],
         "standard": False,
+        "sourceMapping": config,
+        "quantitySemantics": config.get("quantitySemantics"),
     }
     counts = Counter()
     heads, inline, products, identity, trace = {}, {}, {}, {}, {}
     own = False
     roles = set()
+    content_seen = {}
+    event_seen = {}
+    item_signatures = {}
     _check(len({Path(path).resolve() for path in paths}) == len(paths), "同一附件不能重复计入")
     for path in paths:
-        for role, row in _rows(Path(path), result, config, (enterprise, store, start, end), counts):
+        for role, row in distinct_rows(
+            Path(path), result, config, (enterprise, store, start, end), counts,
+            content_seen, event_seen, item_signatures,
+        ):
             roles.add(role)
             if role == "scope":
                 _check(not own, "重复的标准表范围")
@@ -420,6 +529,10 @@ def _load(paths, enterprise, store, start, end, config):
                 if row.get("costMode") == "simulation":
                     result["warnings"].append("标准表成本取自模拟口径，不代表历史实际成本。")
                 result["summaryOnly"] = row.get("dataType") == "菜品汇总"
+                evidence = json.loads(row["periodEvidence"]) if row.get("periodEvidence") else {}
+                _check(set(evidence) <= {"coverage", "missingDays", "closedDays", "zeroDays", "roster",
+                                         "sectionAvailability"}, "标准表范围证据字段无效")
+                result.update(evidence)
             elif role in {"abc", "identity"}:
                 if role == "abc":
                     _check(
@@ -453,7 +566,7 @@ def _load(paths, enterprise, store, start, end, config):
                 item = _item(row, role == "ordering")
                 if role == "ordering":
                     _check(
-                        row.get("people") and row["people"] > 0 and row["people"] % 1 == 0,
+                        row.get("people") is None or row["people"] % 1 == 0 or own,
                         "点菜模型人数缺失或不是正整数",
                     )
                     item["line"] = str(len(result["items"]) + 2)
@@ -498,6 +611,7 @@ def _load(paths, enterprise, store, start, end, config):
                     spu=mapping["spu"],
                     spec=mapping.get("spec"),
                     product=mapping["product"],
+                    **{k: mapping[k] for k in IDENTITY_METADATA if mapping.get(k) is not None},
                 )
             item["orderStatus"] = "summary"
             result["items"].append(item)
@@ -510,7 +624,7 @@ def _load(paths, enterprise, store, start, end, config):
         if standard:
             _check(len(candidates) == 1, "标准表订单重复或人数冲突")
         for candidate in candidates:
-            head = {k: candidate.get(k) for k in HEAD}
+            head = {k: candidate.get(k) for k in (*HEAD, *HEAD_METADATA) if candidate.get(k) is not None}
             head.update(
                 day=key[0],
                 number=key[1],
@@ -520,7 +634,7 @@ def _load(paths, enterprise, store, start, end, config):
             )
             if standard:
                 _check(
-                    head["people"] and head["people"] > 0 and head["people"] % 1 == 0,
+                    head.get("people") is None or head["people"] % 1 == 0 or own,
                     "独立订单人数必须为正整数",
                 )
                 head.update(model=True, reason="")
@@ -600,11 +714,22 @@ def _load(paths, enterprise, store, start, end, config):
                     )
                 }
             )
+            item.update({k: line.get(k) or mapping.get(k) for k in IDENTITY_METADATA})
             item.update(name=line.get("rawName") or mapping["rawName"], label=label)
     _check(not trace, "存在未关联的品项追溯记录")
     if products:
         _check(all(quantities[name] == row["qty"] for name, row in products.items()), "标准双表销量不一致")
         result["standardProducts"] = list(products.values())
+        for label, row in products.items():
+            if label not in quantities:
+                item = _item(row, True)
+                item.update(**{k: v for k, v in identity.get(label, {}).items()
+                               if k in (*IDENTITY_METADATA, "product", "sku", "spu", "spec") and v is not None},
+                            label=label, standardZero=True)
+                item["name"] = identity.get(label, {}).get("rawName") or row["name"]
+                result.setdefault("standardZero", []).append(item)
+    if not own or "missingDays" not in result:
+        apply_coverage(result, config, start, end)
     for key, value in counts.items():
         result["warnings"].append(f"已按指定{key}范围隔离 {value} 行。")
     return result

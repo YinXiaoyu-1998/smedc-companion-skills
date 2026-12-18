@@ -134,6 +134,18 @@ def _write(book, data, facts):
         ["待核对", warning, None]
         for warning in dict.fromkeys(data.get("warnings", []) + facts.get("warnings", []))
     ]
+    _table(
+        book,
+        "ABC产品结构数据",
+        ABC,
+        (
+            [p["label"], p.get("price"), p.get("cost"), p["qty"], p.get("section"), p.get("ingredient")]
+            for p in products
+        ),
+        {1, 2, 3},
+        [40, 17, 17, 15, 23, 23],
+    )
+    count = _table(book, "点菜模型数据", ORDERING, detail(), {3, 4, 6}, [30, 17, 40, 14, 15, 23, 15])
     _table(book, "处理日志", ["项目", "结果", "说明"], log, widths=[21, 65, 58])
     _table(
         book,
@@ -148,6 +160,7 @@ def _write(book, data, facts):
             "菜单观测日",
             "成本观测日",
             "资料类型",
+            "期间覆盖证据",
         ],
         [
             [
@@ -160,22 +173,12 @@ def _write(book, data, facts):
                 facts.get("menuDate"),
                 facts.get("costDate"),
                 "菜品汇总" if summary_only else "逐单明细",
+                {key: data[key] for key in ("missingDays", "closedDays", "zeroDays") if key in data},
+
             ]
         ],
         widths=[32, 36, 18, 18, 32],
     )
-    _table(
-        book,
-        "ABC产品结构数据",
-        ABC,
-        (
-            [p["label"], p.get("price"), p.get("cost"), p["qty"], p.get("section"), p.get("ingredient")]
-            for p in products
-        ),
-        {1, 2, 3},
-        [40, 17, 17, 15, 23, 23],
-    )
-    count = _table(book, "点菜模型数据", ORDERING, detail(), {3, 4, 6}, [30, 17, 40, 14, 15, 23, 15])
     _table(
         book,
         "规格映射",
@@ -189,11 +192,13 @@ def _write(book, data, facts):
             "菜品板块",
             "味型",
             "主食材",
+            "菜单名称", "单位", "菜单单位", "配方产出单位", "制作时间", "在售状态",
+            "经营角色", "角色来源", "角色依据", "生产方式", "销量调整状态",
         ],
         (
             [
                 p["label"],
-                p["name"],
+                p.get("rawName") or p["name"],
                 p["id"],
                 p.get("spu"),
                 p.get("sku"),
@@ -201,6 +206,9 @@ def _write(book, data, facts):
                 p.get("section"),
                 p.get("flavor"),
                 p.get("ingredient"),
+                p["name"],
+                *(p.get(key) for key in ("unit", "menuUnit", "outputUnit", "preparationTime", "saleState",
+                    "role", "roleBasis", "roleEvidence", "production", "quantityStatus")),
             ]
             for p in products
         ),
@@ -222,6 +230,7 @@ def _write(book, data, facts):
             "来源引用",
             "差额",
             "是否套餐",
+            "餐段", "原始人数", "人数状态", "人数依据", "人数待核原因",
         ],
         (
             [
@@ -237,10 +246,11 @@ def _write(book, data, facts):
                 o["ref"],
                 o.get("difference"),
                 {True: "是", False: "否", None: None}.get(o.get("package")),
+                *(o.get(key) for key in ("segment", "originalPeople", "peopleStatus", "peopleSource", "peopleReason")),
             ]
             for o in active.values()
         ),
-        {2, 3, 4, 10},
+        {2, 3, 4, 10, 13},
         [30, 17, 14, 17, 17, 15, 15, 15, 21, 75],
     )
     trace_count = _table(
@@ -471,6 +481,21 @@ def _write(book, data, facts):
         checks,
         {1, 2, 3, 4},
         [34, 18, 18, 18, 18],
+    )
+    _table(
+        book, "数据口径与排除范围", ["类型", "记录"],
+        (
+            (kind, row)
+            for kind, rows in (
+                ("营业日覆盖", data.get("coverage", [])),
+                ("可售规格", data.get("roster", {}).values()),
+                ("板块可售依据", data.get("sectionAvailability", [])),
+                ("排除原因", facts.get("exclusions", [])),
+                ("未核人数", facts.get("peopleAudit", [])),
+                ("无入选菜订单", facts.get("emptyBaskets", [])),
+            )
+            for row in rows
+        ), widths=[22, 114],
     )
     return count, len(active)
 

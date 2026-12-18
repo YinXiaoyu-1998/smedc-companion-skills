@@ -15,12 +15,15 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import read_pos
 import read_smedc
 import workbook
+from prepare import prepare, run
 
 ENTERPRISE = "Synthetic Food"
 STORE = "演示一店"
 DAY = "2026-04-13"
 AT = "2026-04-14T05:00:00+08:00"
 SCOPE = (ENTERPRISE, STORE, DAY, DAY)
+CONTEXT = {"authorizationScope": "e" * 64, "storeScope": "d" * 64}
+POS = dict(source="pos", enterprise=ENTERPRISE, store=STORE, start=DAY, end=DAY)
 
 
 def dump(value):
@@ -70,9 +73,9 @@ def export(base, dataset, fields, values, day=DAY):
     return doc
 
 
-def bundle(base, edit=None):
+def bundle(base, edit=None, *, v2=False, source=STORE):
     raw = {
-        "门店名称": STORE,
+        "门店名称": source,
         "营业日期": DAY,
         "订单号": "001",
         "品项名称": "甲",
@@ -209,13 +212,26 @@ def bundle(base, edit=None):
             "reversed": None,
         },
     ]
+    if v2:
+        basis = {"storeScope": CONTEXT["storeScope"], "sourceStoreName": source,
+                 "mapping": "formal" if source == STORE else "recorded"}
+        spec.update(basis, authorizationScope=CONTEXT["authorizationScope"])
+        header.update(schemaVersion=2, rules="menu-relations.v2", authorizationScope=CONTEXT["authorizationScope"],
+                      zeroCoverage=[])
+        for file in header["files"]:
+            file.update(basis)
+        records[3]["row"]["门店名称"] = source
+        records[5].update(saleUnit="份", menuUnit="份", uncertainFields=["price"])
+        records[5]["storeCard"].update(portions="2", outputUnit="份",
+                                      ingredients=[{"sourceRow": "4", "name": "面粉", "main": True}])
+        records[-1].update(eventId="2" * 64)
     if edit:
         edit({row["kind"]: row for row in records})
     rel = base / "menu-relations.jsonl"
     rel.write_text("".join(dump(line) + "\n" for line in records), encoding="utf-8")
     doc["menuAnalysis"] = {
-        "schemaVersion": 1,
-        "rules": "menu-relations.v1",
+        "schemaVersion": 2 if v2 else 1,
+        "rules": "menu-relations.v2" if v2 else "menu-relations.v1",
         "fingerprint": "f" * 64,
         "asOf": AT,
         "rowCount": len(records),
@@ -235,10 +251,10 @@ class InputTests(unittest.TestCase):
 
     def test_identity_scope_and_gaps(self):
         path = bundle(self.root / "核对")
-        data = read_smedc.load([path], ENTERPRISE, STORE, DAY, "2026-04-14")
+        data = read_smedc.load([path], ENTERPRISE, STORE, DAY, "2026-04-14", allow_legacy=True)
         self.assertEqual(data["missingDays"], ["2026-04-14"])
         self.assertEqual(data["orders"][0]["number"], "001")
-        self.assertIs(data["orders"][0]["package"], True)
+        self.assertIsNone(data["orders"][0]["package"])
         self.assertEqual(data["items"][0]["orderRef"], data["orders"][0]["ref"])
         self.assertEqual(data["items"][0]["storeCard"]["unitCost"], "4")
         self.assertEqual(data["items"][0]["income"], "19")
@@ -249,12 +265,12 @@ class InputTests(unittest.TestCase):
             ([path], ENTERPRISE, "其他店"),
         ]:
             with self.assertRaises(ValueError):
-                read_smedc.load(directories, enterprise, store, DAY, DAY)
+                read_smedc.load(directories, enterprise, store, DAY, DAY, allow_legacy=True)
 
     def test_coupon_rules(self):
         for i, (project, kind, effective, wanted) in enumerate(
             [
-                ("单人餐", "团购券", True, True),
+                ("套餐升级抵扣", "团购券", True, None),
                 ("套餐", "代金券", True, None),
                 ("工作餐储值", "团购券", True, None),
                 ("甲", "套餐券", True, None),
@@ -268,14 +284,95 @@ class InputTests(unittest.TestCase):
                     project=p, couponType=k, effective=e
                 ),
             )
-            self.assertIs(read_smedc.load([path], *SCOPE)["orders"][0]["package"], wanted)
+            self.assertIs(read_smedc.load([path], *SCOPE, allow_legacy=True)["orders"][0]["package"], wanted)
+
+    def test_v2_stable_store_alias_and_current_authorization(self):
+        path = bundle(self.root / "v2", v2=True, source="旧源店名")
+        data = read_smedc.load([path], *SCOPE, context=CONTEXT)
+        f = prepare(data, {**POS, "source": "smedc", **CONTEXT})
+        self.assertEqual(f["summary"]["cost"], 8)
+        self.assertEqual(f["summary"]["revenue"], 20)
+        self.assertEqual(f["products"][0]["ingredient"], "面粉")
+        self.assertEqual(f["authorizationScope"], CONTEXT["authorizationScope"])
+        with self.assertRaisesRegex(ValueError, "授权范围"):
+            read_smedc.load([path], *SCOPE, context=dict(CONTEXT, authorizationScope="1" * 64))
+        with self.assertRaises(ValueError):
+            read_smedc.load([path], *SCOPE, context=dict(CONTEXT, storeScope="1" * 64))
+        with self.assertRaisesRegex(ValueError, "隔离对照"):
+            read_smedc.load([bundle(self.root / "v1")], *SCOPE)
+        wrong = bundle(self.root / "alias", lambda r: r["manifest"]["files"][0].update(
+            sourceStoreName="其他店"
+        ), v2=True, source="旧源店名")
+        with self.assertRaisesRegex(ValueError, "来源映射"):
+            read_smedc.load([wrong], *SCOPE, context=CONTEXT)
+
+    def test_zero_only_v2_and_conflict(self):
+        path = bundle(self.root / "zero", v2=True)
+        manifest = path / "manifest.json"
+        doc = json.loads(manifest.read_text())
+        relation = path / doc["menuAnalysis"]["file"]
+        header = json.loads(relation.read_text().splitlines()[0])
+        header["files"] = []
+        header["zeroCoverage"] = [{
+            "dataset": "item_sales", "store": STORE, "sourceStoreName": STORE,
+            "storeScope": CONTEXT["storeScope"], "day": DAY, "observedAt": AT,
+            "version": 1, "hash": "4" * 64, "status": "active",
+        }]
+        doc.update(files=[], partitionCount=0, totalRowCount=0)
+
+        def save_and_load():
+            relation.write_text(dump(header) + "\n")
+            doc["menuAnalysis"].update(rowCount=1, byteSize=relation.stat().st_size,
+                                       checksumSha256=sha(relation.read_bytes()))
+            manifest.write_text(dump(doc))
+            return read_smedc.load([path], *SCOPE, context=CONTEXT)
+
+        self.assertEqual(save_and_load()["zeroDays"], [DAY])
+        header["zeroCoverage"][0]["status"] = "conflict"
+        result = save_and_load()
+        self.assertEqual(result["zeroDays"], [])
+        self.assertEqual(result["missingDays"], [DAY])
+
+    def test_midnight_duplicates_and_fingerprint(self):
+        lines = [
+            ["结账时间", "单号", "人数", "菜名", "销量", "单价"],
+            [DAY + "T00:00:00", "01", 2, "甲", 1, 30],
+            [DAY + "T10:00:00", "01", 2, "乙", 1, 40],
+        ]
+        sales = csv_file(self.root / "sales.csv", lines)
+        copied = csv_file(self.root / "archive.csv", lines, codec="gb18030")
+        config = self.root / "pos.json"
+        scope = dict(POS, start="2026-04-12")
+        config.write_text(dump(dict(scope, files=[sales.name, copied.name], mapping={"cutoff": "00:00"})))
+        a = run(config, self.root / "a")
+        config.write_text(dump(dict(scope, files=[sales.name, copied.name], mapping={"cutoff": "05:00"})))
+        b = run(config, self.root / "b")
+        self.assertEqual((a["summary"]["orders"], b["summary"]["orders"]), (1, 2))
+        self.assertEqual((a["summary"]["revenue"], b["summary"]["revenue"]), (70, 70))
+        self.assertEqual((len(a["pairs"]), len(b["pairs"])), (1, 0))
+        self.assertNotEqual(a["fingerprint"], b["fingerprint"])
+        self.assertTrue(a["missingDays"] and all(p["daily"] is None for p in a["products"]))
+
+    def test_standard_zero_sku_survives_xlsx_round_trip(self):
+        abc = csv_file(self.root / "abc.csv", [read_pos.ABC, ["甲", 10, 4, 1, "类", ""],
+                                               ["乙", 12, 2, 0, "类", ""]])
+        ordering = csv_file(self.root / "order.csv", [read_pos.ORDERING, ["01", DAY, "甲", 1, 10, "类", 2]])
+        data = read_pos.load([abc, ordering], *SCOPE)
+        f = prepare(data, POS)
+        self.assertEqual([(p["name"], p["qty"], p["saleState"]) for p in f["products"]],
+                         [("甲", 1, "有销售"), ("乙", 0, "在售依据待核")])
+        xlsx = self.root / "roundtrip.xlsx"
+        workbook.write(xlsx, data, f)
+        projection = prepare(read_pos.load(xlsx, *SCOPE), POS)
+        self.assertEqual({p["id"] for p in f["products"]}, {p["id"] for p in projection["products"]})
+        self.assertEqual(f["summary"]["orders"], projection["summary"]["orders"])
 
     def test_corrupt_file_and_forged_metadata(self):
         path = bundle(self.root / "base")
         csv_path = next(path.glob("*.csv"))
         csv_path.write_bytes(csv_path.read_bytes()[:-1])
         with self.assertRaises(ValueError):
-            read_smedc.load([path], *SCOPE)
+            read_smedc.load([path], *SCOPE, allow_legacy=True)
         for i, edit in enumerate(
             [
                 lambda d: d["item"].update(reference="a" * 64 + "#42"),
@@ -290,7 +387,7 @@ class InputTests(unittest.TestCase):
             ]
         ):
             with self.subTest(case=i), self.assertRaises(ValueError):
-                read_smedc.load([bundle(self.root / str(i), edit)], *SCOPE)
+                read_smedc.load([bundle(self.root / str(i), edit)], *SCOPE, allow_legacy=True)
 
     def test_read_snapshots(self):
         menu = self.root / "menu"
