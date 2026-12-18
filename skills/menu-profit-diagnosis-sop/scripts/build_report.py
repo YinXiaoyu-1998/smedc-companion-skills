@@ -275,7 +275,7 @@ def build(facts, answers):
         else "毛利榜缺少成本可核的菜品，不能判断三榜重合度。"
     )
     coverage = (
-        f"结构营业额 {amount(rev)}，成本可核收入 {amount(s['coveredRevenue'])}，"
+        f"结构营业额 {amount(rev)}，可核算营业额 {amount(s['coveredRevenue'])}，"
         f"收入覆盖率 {pct(s['coverage'])}。{basis}，对应成本 {amount(s.get('cost'))}、毛利额 {amount(gp)}。"
     )
     theory = s.get("theoreticalMargin")
@@ -321,7 +321,13 @@ def build(facts, answers):
         + "".join(f"<article><b>0{i}</b><strong>{e(h)}</strong>{p(v)}</article>" for i, (h, v) in enumerate(cards, 1))
         + "</div>"
     )
-    pages.append(rating + section(1, "核心结论", body))
+    overview=kpis([
+        ("结构营业额",amount(rev),"入选单点菜品"),
+        ("可核算毛利额",amount(gp),"有成本的销售子集"),
+        ("加权毛利率",pct(actual),"分母为成本可核营业额"),
+        ("有效桌数",count(s.get("orders")),"同一桌只计一次"),
+    ])
+    pages.append(section(1, "核心结论", overview + body + rating))
     avg_dishes = s.get("avgDishes")
     if avg_dishes is None and s["orders"] and all(r.get("orders") is not None for r in products):
         avg_dishes = total(products, "orders") / dec(s["orders"])
