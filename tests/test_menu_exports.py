@@ -11,6 +11,7 @@ from openpyxl import Workbook, load_workbook
 from menu_fixture import build, STORE
 
 ROOT = Path(__file__).resolve().parents[1]
+CARD_HEADERS = ("菜品SPU编码|菜品SKU编码|菜品名称|菜品分类|加工份数|售卖价|菜品规格|是否配置成本卡|物品成本(含税)|其他成本|目标毛利率|配方类型|配方名称|合计成本(含税)|成本卡毛利率(含税)|物品编码|物品名称|规格型号|成本单位|净料量|净料率|毛料量|消耗单价(含税)|消耗金额(含税)|是否主料|是否半成品|是否制备|是否辅助单位扣减料|基准单位|基准单位毛料量|替代料|门店是否可修改|菜品是否删除|备注|适用门店").split("|")
 SOURCES = {
     "item_sales": "all_items_sales_and_returns_unsplit",
     "coupon_redemptions": "all_coupon_events",
@@ -255,7 +256,7 @@ class Exports(unittest.TestCase):
         path = self.folder / (name + ".xlsx")
         book = Workbook()
         sheet = book.active
-        fields = ("菜品SPU编码|菜品SKU编码|菜品名称|菜品分类|加工份数|售卖价|菜品规格|是否配置成本卡|物品成本(含税)|其他成本|目标毛利率|配方类型|配方名称|合计成本(含税)|成本卡毛利率(含税)|物品编码|物品名称|规格型号|成本单位|净料量|净料率|毛料量|消耗单价(含税)|消耗金额(含税)|是否主料|是否半成品|是否制备|是否辅助单位扣减料|基准单位|基准单位毛料量|替代料|门店是否可修改|菜品是否删除|备注|适用门店").split("|")
+        fields = CARD_HEADERS
         sheet.append(fields)
         sheet.append(["11", "101", "甲", "", "1", "10", "标准", "是", "4", "", "", "标准", "甲配方",
                       "4", "", "001", "合成原料", "", "克", *[""] * 13, "否", "", ""])
@@ -266,5 +267,86 @@ class Exports(unittest.TestCase):
         proof["rowCount"] = 2
         self.verify(name, proof)
         other["M2"] = None
+        book.save(path)
+        self.verify(name, proof, success=False)
+
+    def test_catalog_display_rows_and_distinct_spu_page_count(self):
+        name = "dish_catalog"
+        path = self.folder / (name + ".xlsx")
+        book = Workbook()
+        dishes = book.active
+        dishes.title = "总部菜品"
+        combos = book.create_sheet("总部套餐")
+        query = "[菜品名称/助记码：不限]，[售卖状态：全部状态]，[菜品类型：全部类型],[菜品编码:不限],[菜品规格编码:不限],[条形码:不限]"
+        for sheet in (dishes, combos):
+            sheet.append(["菜品库", " "])
+            sheet.append([query])
+        dishes.append("菜品编码（SPUID）|菜品编码（SKUID）|菜品名称|品牌|基础分类|一级分类编码|二级分类编码|规格名称|售卖价".split("|"))
+        dishes.append(["11", "101", "甲", "合成", "分类", "01", "", "标准", "10"])
+        dishes.append(["11", "102", "甲", "合成", "分类", "01", "", "大", "20"])
+        dishes.append(["12", "103", "套餐", "合成", "分类", "01", "", "", "20"])
+        combos.append("套餐编码|套餐名称|套餐计价方式|品牌名称|售卖价|分组名称|分组类型|分组可选份数|菜品名称|菜品数字助记码|菜品数量|菜品加价".split("|"))
+        combos.append(["12", "套餐", "固定", "合成", "20", "菜", "固定分组", "全部", "甲-标准", "012", "1", "0"])
+        book.save(path)
+        proof = self.evidence(name)
+        del proof["rowCount"]
+        proof["pageSpuCount"] = 2
+        result = self.verify(name, proof)
+        self.assertEqual([result[k] for k in ("spuCount","skuCount","comboCount","rowCount")], [2,3,1,4])
+        self.assertEqual(result["sheetRows"], {"总部菜品": 3, "总部套餐": 1})
+        self.verify(name, {**proof, "pageSpuCount": 3}, success=False)
+        self.verify(name, {**proof, "rowCount": 3}, success=False)
+        for address, value in (("B1", "101"), ("A2", query.replace("全部状态", "售卖中")),
+                               ("J3", "未知列"), ("H4", "1"), ("I4", "甲"), ("I4", "套餐"), ("L4", "-1")):
+            with self.subTest(field=address, value=value):
+                prior, combos[address].value = combos[address].value, value
+                book.save(path)
+                self.verify(name, proof, success=False)
+                combos[address].value = prior
+        dishes.insert_rows(3, 7)
+        book.save(path)
+        self.verify(name, proof)
+        dishes.insert_rows(3)
+        book.save(path)
+        self.verify(name, proof, success=False)
+
+    def test_group_cost_card_titles_optional_flag_and_explicit_unconfigured(self):
+        name = "cost_cards"
+        path = self.folder / (name + ".xlsx")
+        book = Workbook()
+        sheet = book.active
+        fields = CARD_HEADERS.copy()
+        fields.insert(fields.index("是否半成品")+1, "是否加工品（智能订货）")
+        for _ in range(2):
+            sheet.append(["菜品成本卡导出列表"] * len(fields))
+        sheet.append(fields)
+        def append(**columns):
+            sheet.append([columns.get(k) for k in fields])
+        basic = dict(菜品SPU编码="11", 菜品SKU编码="101", 菜品名称="甲", 菜品分类="分类", 菜品规格="标准",
+                     售卖价="10", 是否配置成本卡="是", 菜品是否删除="否")
+        for i,flag in enumerate(["是", "否", ""]):
+            append(**basic, 配方类型="标准", 配方名称="合成配方", 加工份数="1", 物品编码=str(i),
+                   物品名称="合成原料", 成本单位="克", **{"是否加工品（智能订货）": flag})
+        append(**{**basic, "菜品SKU编码":"102", "菜品规格":"大", "是否配置成本卡":"否"})
+        book.save(path)
+        proof = self.evidence(name)
+        del proof["rowCount"]
+        proof["pageSkuCount"] = 2
+        result = self.verify(name, proof)
+        self.assertEqual([result[k] for k in ("spuCount","skuCount","configuredRows","unconfiguredRows",
+                          "configuredSkuCount","unconfiguredSkuCount","rowCount")], [1,2,3,1,1,1,4])
+        self.verify(name, {**proof, "pageSkuCount": 4}, success=False)
+        self.verify(name, {**proof, "rowCount": 3}, success=False)
+        for address, value in (("A1", "101"), ("AA3", "未知字段"), ("AA4", "1"), ("M5", None), ("P5", None),
+                               ("P7", "100"), ("AA7", "否"), ("H7", "是"), ("B7", "101"), ("AH7", "是")):
+            with self.subTest(field=address, value=value):
+                prior, sheet[address].value = sheet[address].value, value
+                book.save(path)
+                self.verify(name, proof, success=False)
+                sheet[address].value = prior
+        sheet.delete_cols(27)
+        book.save(path)
+        self.verify(name, proof)
+        sheet.delete_cols(34, 2)
         book.save(path)
         self.verify(name, proof, success=False)

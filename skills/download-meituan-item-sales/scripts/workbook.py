@@ -33,7 +33,7 @@ def source_time(value):
     return datetime.fromisoformat(value.replace("/", "-"))
 
 
-def rows(sheet, columns, *, report=None, extra=False):
+def rows(sheet, columns, *, report=None, title=None, optional=()):
     require(sheet.sheet_state == "visible", "Hidden source sheet")
     sheet.reset_dimensions()  # Meituan reports may declare A1 while containing thousands of rows.
     header = None
@@ -43,6 +43,8 @@ def rows(sheet, columns, *, report=None, extra=False):
         require(len(cells) <= 256 and index <= 1048576, "Worksheet limit exceeded")
         require(all(c.data_type not in {"e", "f"} for c in cells), "Formula or cell error")
         values = [str(c.value).strip() if c.value is not None else "" for c in cells]
+        if title and header is None:
+            require(index <= 10, "Expected headquarters header in the first ten rows")
         if not any(values):
             continue
         if header is None:
@@ -52,12 +54,22 @@ def rows(sheet, columns, *, report=None, extra=False):
                 headings += 1
                 continue
             require(not report or (index == 3 and headings == 2), "Missing report heading")
+            if title and cells[0].data_type == "s" and title(values[0]):
+                require(all(not v or v == values[0] for v in values), "Unexpected data alongside display text")
+                continue
+            while title and values and not values[-1]:
+                values.pop()
             require(len(set(values)) == len(values) and "" not in values, "Ambiguous header")
-            require(set(columns) <= set(values) if extra else set(columns) == set(values),
-                    "Unexpected export columns")
+            require(set(columns) <= set(values) <= set(columns).union(optional), "Unexpected export columns")
             header = values
             continue
         require(not total and not any(values[len(header):]), "Unexpected trailing data")
+        if title:
+            # Preserve number-format padding on identifiers used in distinct page counts.
+            for i, c in enumerate(cells[:len(header)]):
+                if ("编码" in header[i] and isinstance(c.value, int) and c.data_type == "n"
+                        and re.fullmatch("0+", c.number_format or "")):
+                    values[i] = values[i].zfill(len(c.number_format))
         record = dict(zip(header, values + [""] * len(header)))
         for key in ("门店名称", "收银门店名称"):
             if key in record and record[key]:
@@ -96,7 +108,14 @@ def verify(dataset, filters, validate, evidence_path, path):
             "Wrong report scope")
     count = evidence.get("rowCount")
     inventory = dataset == "store_dish_catalog" and "rowCount" not in evidence
-    require(inventory or (type(count) is int and count >= 0), "Query count required")
+    page_key = {"dish_catalog": "pageSpuCount", "cost_cards": "pageSkuCount"}.get(dataset)
+    has_page_count = page_key in evidence
+    supplied = {"pageSkuCount", "pageSpuCount"} & evidence.keys()
+    require(supplied <= {page_key}, "Wrong page count unit")
+    if has_page_count:
+        require(type(evidence[page_key]) is int and evidence[page_key] > 0, "Positive page total required")
+    require(inventory or (has_page_count and "rowCount" not in evidence)
+            or (type(count) is int and count >= 0), "Query count required")
     result = {"scope": scope, "observedAt": evidence["observedAt"], "rowCount": count,
               "evidenceHash": hashlib.sha256(raw).hexdigest()}
     if count == 0:
@@ -129,7 +148,16 @@ def verify(dataset, filters, validate, evidence_path, path):
         actual = sum(actual.values())
         result["rowCountSource"] = "workbook" if inventory else "query"
         result["rowCount"] = actual
-    require(inventory or actual == count, "Query/export counts differ")
+    if page_key:
+        result.update(actual)
+        actual = result["rowCount"]
+        require(actual > 0, "Empty headquarters export")
+        if has_page_count:
+            unit = "spuCount" if dataset == "dish_catalog" else "skuCount"
+            require(result[unit] == evidence[page_key], "Page and workbook identity counts differ")
+            result[page_key] = evidence[page_key]
+        result["rowCountSource"] = "workbook" if count is None else "query"
+    require(count is None or actual == count, "Query/export counts differ")
     with path.open("rb") as stream:
         sha = hashlib.file_digest(stream, "sha256").hexdigest()
     after = path.stat()
