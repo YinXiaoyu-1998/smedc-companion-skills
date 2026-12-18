@@ -8,12 +8,13 @@ from zoneinfo import ZoneInfo
 from workflow import digest, regular
 
 HQ = {"dish_catalog", "cost_cards"}
-WEEKLY = HQ | {"store_dish_catalog"}
+WEEKLY = HQ | {"store_dish_catalog", "store_cost_cards"}
 MENU = WEEKLY | {"item_sales", "coupon_redemptions"}
 FILTERS = {
     "item_sales": "all_items_sales_and_returns_unsplit",
     "coupon_redemptions": "all_coupon_events",
     "store_dish_catalog": "all_store_dishes_and_combos",
+    "store_cost_cards": "all_store_cost_cards",
     "dish_catalog": "all_hq_dishes_and_combos",
     "cost_cards": "all_cost_card_recipes",
 }
@@ -135,6 +136,12 @@ def intent(value):
     if source["scope"] != expected or source["status"] != "verified" or source["rowCount"] <= 0:
         raise ValueError("Verified menu original does not match frozen task")
     path = regular(source["filePath"])
+    if dataset == "store_cost_cards":
+        filename = scope["sourceStoreNames"][0] + observed.strftime("%m%d") + "-成本卡导出.xlsx"
+        if (path.name != filename or not source.get("pageSkuCount")
+                or source["pageSkuCount"] != source.get("skuCount")
+                or source["rowCount"] != source["configuredRows"] + source["unconfiguredRows"]):
+            raise ValueError("Store cost card filename or count mismatch")
     with path.open("rb") as stream:
         if hashlib.file_digest(stream, "sha256").hexdigest() != source["sha256"]:
             raise ValueError("Original changed since verification")

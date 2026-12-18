@@ -135,6 +135,41 @@ class MenuTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "changed"):
                 intent(command)
 
+    def test_weekly_store_cost_cards_are_independent_of_hq_and_bound_to_exact_source(self):
+        value = frozen(("A", "B"))
+        snap = value["run"]["snapshot"]
+        snap["configuration"]["datasets"] = ["store_cost_cards"]
+        del snap["configuration"]["hqAccountRef"]
+        snap["integration"]["storeMappings"][0]["source"]["sourceStoreName"] = "Source A"
+        value["status"]["weeklyUpdates"] = [
+            dict(dataset="store_cost_cards", accountRef="erp", storeName="A", weekStart="2026-12-14", status="due"),
+            dict(dataset="store_cost_cards", accountRef="erp", storeName="B", weekStart="2026-12-14",
+                 status="confirmed", actionId="done", runId="old")]
+        scopes = collect(value)
+        self.assertEqual(len(scopes), 1)
+        self.assertEqual(scopes[0]["storeNames"], ["A"])
+        with tempfile.TemporaryDirectory() as tmp:
+            file = Path(tmp).resolve()/"Source A1215-成本卡导出.xlsx"
+            file.write_bytes(b"store original")
+            source = {"status":"verified","observedAt":"2026-12-15T06:00:00+08:00","rowCount":3,
+                      "configuredRows":2,"unconfiguredRows":1,"pageSkuCount":2,"skuCount":2,
+                      "filePath":str(file),"sha256":hashlib.sha256(file.read_bytes()).hexdigest(),
+                      "scope":{"dataset":"store_cost_cards","date":"2026-12-15","filters":"all_store_cost_cards",
+                               "storeNames":["Source A"],"accountRef":"erp","group":"Demo"}}
+            command = {**value,"scopeId":plan(value)["next"]["id"].rsplit("/",1)[0],"verified":source}
+            upload = intent(command)
+            self.assertEqual(upload["tool"], "upload_structured_dataset")
+            self.assertEqual(upload["intent"]["identity"]["weekStart"], "2026-12-14")
+            self.assertEqual(upload["args"]["dataset"], "store_cost_cards")
+            self.assertEqual(upload["args"]["startDate"], "20261215")
+            self.assertEqual(upload["args"]["startDate"], upload["args"]["endDate"])
+            self.assertEqual(upload["args"]["menuSource"], {
+                "version":1,"rowCount":3,"storeNames":["Source A"],"observedAt":source["observedAt"],
+                "filters":"all_store_cost_cards"})
+            source["filePath"] = str(file.rename(file.with_name("A1215-成本卡导出.xlsx")))
+            with self.assertRaisesRegex(ValueError, "filename"):
+                intent(command)
+
     def test_workbuddy_missing_model_fields_do_not_need_invented_readback(self):
         kind = "meituan-daily-ingestion"
         checks = {key: {"status": "ready"} for key in manifest()["workflows"][kind]["capabilities"]

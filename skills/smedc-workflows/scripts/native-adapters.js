@@ -1136,7 +1136,7 @@
     };
   }
   const menuSources = new Set(["item_sales", "coupon_redemptions", "coupon_redemptions_partial",
-    "dish_catalog", "store_dish_catalog", "cost_cards"]);
+    "dish_catalog", "store_dish_catalog", "store_cost_cards", "cost_cards"]);
   async function submitMenu(session, enterpriseName, prepared) {
     const { intent, args } = prepared;
     const { actionId, identity } = intent;

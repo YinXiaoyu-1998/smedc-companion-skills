@@ -18,7 +18,7 @@
 | [download-meituan-coupon-redemptions](skills/download-meituan-coupon-redemptions/SKILL.md) | 按收银门店和核销时间导出全平台消费与撤销，区分完整自然日和当日跨夜尾段。 |
 | [download-meituan-store-dish-catalog](skills/download-meituan-store-dish-catalog/SKILL.md) | 从门店数据导出获取含售卖状态、预估成本和套餐组成的门店双表。 |
 | [download-meituan-dish-catalog](skills/download-meituan-dish-catalog/SKILL.md) | 按集团范围导出总部菜品和总部套餐双表，检查 SKU 及套餐父子关系。 |
-| [download-meituan-cost-cards](skills/download-meituan-cost-cards/SKILL.md) | 从供应链批量导出标准和例外配方，核验原始单位、适用门店与含税成本。 |
+| [download-meituan-cost-cards](skills/download-meituan-cost-cards/SKILL.md) | 分别校验集团完整成本卡或指定门店的堂食成本卡原件，单店按 SKU 总数和文件名核对范围。 |
 | [download-meituan-delivery-ledger](skills/download-meituan-delivery-ledger/SKILL.md) | 分批导出收货单 ZIP，验证每单一份原始 XLSX。 |
 | [meituan-order-details-download](skills/meituan-order-details-download/SKILL.md) | 按日期口径、门店和订单状态导出店内订单明细原始 XLSX，处理异步下载及超量分段。 |
 | [meituan-takeout-order-details-download](skills/meituan-takeout-order-details-download/SKILL.md) | 按日期口径、门店和订单条件导出平台外卖订单明细原始 XLSX，处理直接下载与异步下载清单。 |
@@ -109,7 +109,7 @@ cp -R /tmp/smedc-companion-skills/skills/reply-meituan-reviews ~/.agents/skills/
 
 ## 菜单来源验证
 
-工作流包 1.1.0 需要服务能力 1.2.0 和已批准、满足最低版本的 launcher。五项来源仅按明确配置加入[同一每日任务](skills/smedc-workflows/references/execution.md#菜单来源与每周检查)，旧任务不自动采集。升级前保留原安装锁和未决动作。回退时先暂停并核对在途回执，关闭新来源后再使用旧包。独立下载只取得原件。
+工作流包 1.1.0 需要服务能力 1.2.0 和已批准、满足最低版本的 launcher。六项来源仅按明确配置加入[同一每日任务](skills/smedc-workflows/references/execution.md#菜单来源与每周检查)，旧任务不自动采集。升级前保留原安装锁和未决动作。回退时先暂停并核对在途回执，关闭新来源后再使用旧包。独立下载只取得原件。
 
 用 `python3 tests/menu_fixture.py OUTPUT_DIR` 在空临时目录生成 S0 三份合成原件和带 SHA-256、独立期望值的 manifest.json。两单共 5 行、6 份、100 元，核销单独使用 009。时间和 ZIP 成员顺序固定，使用 Python 3.11+ 与 openpyxl 3.1.5。用 `python3 -m unittest discover -s tests -p test_menu_exports.py -v` 在临时安装中重放。五个独立下载目录各带同一份 scripts/workbook.py，修改时同步五份，回归检查逐字节一致。合成回放不代表真实美团或宿主登录验收。
 

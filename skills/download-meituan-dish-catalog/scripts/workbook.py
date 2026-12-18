@@ -33,7 +33,7 @@ def source_time(value):
     return datetime.fromisoformat(value.replace("/", "-"))
 
 
-def rows(sheet, columns, *, report=None, title=None, optional=()):
+def rows(sheet, columns, *, report=None, title=None, optional=(), repeated_title=None):
     require(sheet.sheet_state == "visible", "Hidden source sheet")
     sheet.reset_dimensions()  # Meituan reports may declare A1 while containing thousands of rows.
     header = None
@@ -43,6 +43,11 @@ def rows(sheet, columns, *, report=None, title=None, optional=()):
         require(len(cells) <= 256 and index <= 1048576, "Worksheet limit exceeded")
         require(all(c.data_type not in {"e", "f"} for c in cells), "Formula or cell error")
         values = [str(c.value).strip() if c.value is not None else "" for c in cells]
+        if repeated_title and header is None:
+            if index <= 2:
+                require(values == [repeated_title] * len(columns), "Unexpected single-store title")
+                continue
+            require(index == 3, "Expected single-store header on row three")
         if title and header is None:
             require(index <= 10, "Expected headquarters header in the first ten rows")
         if not any(values):
@@ -64,7 +69,7 @@ def rows(sheet, columns, *, report=None, title=None, optional=()):
             header = values
             continue
         require(not total and not any(values[len(header):]), "Unexpected trailing data")
-        if title:
+        if title or repeated_title:
             # Preserve number-format padding on identifiers used in distinct page counts.
             for i, c in enumerate(cells[:len(header)]):
                 if ("编码" in header[i] and isinstance(c.value, int) and c.data_type == "n"
@@ -95,6 +100,8 @@ def verify(dataset, filters, validate, evidence_path, path):
     evidence = json.loads(raw)
     scope = evidence["expected"]
     observed = timestamp(evidence["observedAt"])
+    if dataset == "cost_cards" and scope["dataset"] == "store_cost_cards":
+        dataset, filters = "store_cost_cards", "all_store_cost_cards"
     allowed = {"dataset", "filters", "accountRef", "group", "storeNames", "date"}
     if dataset == "coupon_redemptions":
         allowed.add("partial")
@@ -108,10 +115,15 @@ def verify(dataset, filters, validate, evidence_path, path):
             "Wrong report scope")
     count = evidence.get("rowCount")
     inventory = dataset == "store_dish_catalog" and "rowCount" not in evidence
-    page_key = {"dish_catalog": "pageSpuCount", "cost_cards": "pageSkuCount"}.get(dataset)
+    page_key = {"dish_catalog": "pageSpuCount", "cost_cards": "pageSkuCount",
+                "store_cost_cards": "pageSkuCount"}.get(dataset)
     has_page_count = page_key in evidence
     supplied = {"pageSkuCount", "pageSpuCount"} & evidence.keys()
     require(supplied <= {page_key}, "Wrong page count unit")
+    if dataset == "store_cost_cards":
+        require(has_page_count and len(scope["storeNames"]) == 1, "One source store and page SKU count required")
+        name = scope["storeNames"][0] + observed.strftime("%m%d") + "-成本卡导出.xlsx"
+        require(path and path.name == name, "Store cost card filename differs from store or observation date")
     if has_page_count:
         require(type(evidence[page_key]) is int and evidence[page_key] > 0, "Positive page total required")
     require(inventory or (has_page_count and "rowCount" not in evidence)

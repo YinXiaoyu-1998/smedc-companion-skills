@@ -10,6 +10,8 @@ def display(text):
     if text in {"菜品库", "总部菜品库", "总部套餐库", "总部菜品", "总部套餐"}:
         return True
     # The filter summary is only display text when every visible filter is unrestricted.
+    if text.startswith('"') and text.endswith('"'):
+        text = text[1:-1]
     allowed = {"菜品名称/助记码": "不限", "售卖状态": "全部状态", "菜品类型": "全部类型",
                "菜品编码": "不限", "菜品规格编码": "不限", "条形码": "不限"}
     seen = set()

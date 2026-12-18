@@ -46,12 +46,12 @@ class Exports(unittest.TestCase):
                 "export": {"scope": scope, "mode": "direct", "status": "complete",
                            "requestedAt": date + "T06:01:00+08:00", "downloadedAt": date + "T06:02:00+08:00"}}
 
-    def verify(self, dataset, evidence, *, success=True, empty=False, skills=ROOT / "skills"):
+    def verify(self, dataset, evidence, *, success=True, empty=False, skills=ROOT / "skills", original=None):
         path = self.folder / "proof.json"
         path.write_text(json.dumps(evidence))
         args = [sys.executable, str(skills / skill(dataset) / "scripts/verify.py"), "--evidence", str(path)]
         if not empty:
-            args.append(str(self.folder / (dataset + ".xlsx")))
+            args.append(str(original or self.folder / (dataset + ".xlsx")))
         result = subprocess.run(args, text=True, capture_output=True, cwd=self.folder)
         self.assertNotIn("synthetic-only", result.stdout + result.stderr)
         if success:
@@ -280,7 +280,7 @@ class Exports(unittest.TestCase):
         query = "[菜品名称/助记码：不限]，[售卖状态：全部状态]，[菜品类型：全部类型],[菜品编码:不限],[菜品规格编码:不限],[条形码:不限]"
         for sheet in (dishes, combos):
             sheet.append(["菜品库", " "])
-            sheet.append([query])
+            sheet.append([f'"{query}"' if sheet is combos else query])
         dishes.append("菜品编码（SPUID）|菜品编码（SKUID）|菜品名称|品牌|基础分类|一级分类编码|二级分类编码|规格名称|售卖价".split("|"))
         dishes.append(["11", "101", "甲", "合成", "分类", "01", "", "标准", "10"])
         dishes.append(["11", "102", "甲", "合成", "分类", "01", "", "大", "20"])
@@ -296,7 +296,7 @@ class Exports(unittest.TestCase):
         self.assertEqual(result["sheetRows"], {"总部菜品": 3, "总部套餐": 1})
         self.verify(name, {**proof, "pageSpuCount": 3}, success=False)
         self.verify(name, {**proof, "rowCount": 3}, success=False)
-        for address, value in (("B1", "101"), ("A2", query.replace("全部状态", "售卖中")),
+        for address, value in (("B1", "101"), ("A2", '"' + query.replace("全部状态", "售卖中") + '"'),
                                ("J3", "未知列"), ("H4", "1"), ("I4", "甲"), ("I4", "套餐"), ("L4", "-1")):
             with self.subTest(field=address, value=value):
                 prior, combos[address].value = combos[address].value, value
@@ -350,3 +350,55 @@ class Exports(unittest.TestCase):
         sheet.delete_cols(34, 2)
         book.save(path)
         self.verify(name, proof, success=False)
+
+    def test_store_cost_cards_require_store_date_sheet_page_count_and_complete_rows(self):
+        fields = "菜品SPU编码|菜品SKU编码|菜品名称|菜品分类|物品出库仓库|加工份数|售卖价|菜品规格|是否配置成本卡|物品成本(含税)|其他成本|目标毛利率|合计成本(含税)|成本卡毛利率(含税)|物品编码|物品名称|规格型号|成本单位|净料量|净料率|毛料量|消耗单价(含税)|消耗金额(含税)|是否主料|是否半成品|是否加工品（智能订货）|是否制备|是否辅助单位扣减料|基准单位|基准单位毛料量|替代料|菜品是否删除|备注".split("|")
+        name = "cost_cards"
+        proof = self.evidence(name)
+        proof["expected"].update(dataset="store_cost_cards", filters="all_store_cost_cards", storeNames=[STORE])
+        del proof["rowCount"]
+        proof["pageSkuCount"] = 2
+        path = self.folder / f"{STORE}1214-成本卡导出.xlsx"
+        book = Workbook()
+        ws = book.active
+        ws.title = path.stem
+        for _ in range(2):
+            ws.append(["菜品成本卡导出列表"] * 33)
+        ws.append(fields)
+        for sku, ingredient in (("001", "原料甲"), ("001", "原料乙"), ("002", None)):
+            data = dict(菜品SPU编码="11", 菜品SKU编码=sku, 菜品名称="菜甲", 物品出库仓库="主仓",
+                        是否配置成本卡="是" if ingredient else "否", 菜品是否删除="否")
+            if ingredient:
+                data.update(物品编码=ingredient, 物品名称=ingredient, 成本单位="克", 加工份数="1",
+                            净料率="95%", **{"合计成本(含税)": "4", "是否加工品（智能订货）": "否"})
+            ws.append([data.get(k) for k in fields])
+        book.save(path)
+        result = self.verify(name, proof, original=path)
+        self.assertEqual(result["scope"]["dataset"], "store_cost_cards")
+        self.assertEqual([result[k] for k in ("skuCount","configuredRows","unconfiguredRows","rowCount")],
+                         [2,2,1,3])
+        for altered in ({"pageSkuCount": 3}, {"rowCount": 2}, {"after": {**proof["after"], "storeNames":["外店"]}}):
+            self.verify(name, {**proof, **altered}, original=path, success=False)
+        self.verify(name, {k:v for k,v in {**proof,"rowCount":3}.items() if k != "pageSkuCount"},
+                    original=path, success=False)
+        self.verify(name, {**self.evidence(name), "rowCount":3}, original=path, success=False)
+        for filename in (f"其他{path.name}", f"{STORE}1215-成本卡导出.xlsx"):
+            copy = self.folder / filename
+            copy.write_bytes(path.read_bytes())
+            self.verify(name, proof, original=copy, success=False)
+        for address, value in (("A1","其他"), ("E3","其他列"), ("O4", None), ("R4",None), ("O6","001"),
+                               ("AF4","是"), ("M4","5"), ("Z5","1")):
+            with self.subTest(address=address):
+                old, ws[address].value = ws[address].value, value
+                book.save(path)
+                self.verify(name, proof, original=path, success=False)
+                ws[address].value = old
+        ws.title = "其他门店"
+        book.save(path)
+        self.verify(name, proof, original=path, success=False)
+        long_store = "合成测试" * 8
+        proof["expected"]["storeNames"] = [long_store]
+        path = self.folder / f"{long_store}1214-成本卡导出.xlsx"
+        ws.title = path.stem[:31]
+        book.save(path)
+        self.verify(name, proof, original=path)

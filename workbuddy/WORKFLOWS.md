@@ -70,7 +70,10 @@ Check the execution date in Asia/Shanghai, independently of the previous busines
 Only collect `due` or conclusively `failed` weekly scopes. Reconcile `pending` by action ID.
 Do not start another schedule, assume Monday succeeded, or issue an additional group check per store.
 Keep one original per store and day for item sales, two complete event days and a separate
-exclusive-cutoff file for redemptions. Use the group account for headquarters and cost cards.
+exclusive-cutoff file for redemptions. Use the group account for headquarters and group cost cards. The separate weekly
+`store_cost_cards` source uses the cost-card skill’s single-store mode. Verify the exact ERP
+store, original filename, observation date and full SKU count. Use the partition receipt
+for this source, keeping the group `cost_cards` row-import receipt separate.
 
 Use the BrowserSkill procedures in the installed export skill, then run its verifier.
 On WorkBuddy call the native SMEDC tools directly with the prepared intent and live lease binding.

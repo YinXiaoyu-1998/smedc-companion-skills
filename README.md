@@ -19,7 +19,7 @@ Each `skills/<name>/` subtree owns its guidance, references, scripts, configurat
 | [download-meituan-coupon-redemptions](skills/download-meituan-coupon-redemptions/SKILL.md) | Export redemptions and reversals by cashier store and event time. |
 | [download-meituan-store-dish-catalog](skills/download-meituan-store-dish-catalog/SKILL.md) | Export each store’s complete dish and combo sheets. |
 | [download-meituan-dish-catalog](skills/download-meituan-dish-catalog/SKILL.md) | Export the headquarters dish and combo workbook. |
-| [download-meituan-cost-cards](skills/download-meituan-cost-cards/SKILL.md) | Export the original group cost-card workbook with all recipe variants. |
+| [download-meituan-cost-cards](skills/download-meituan-cost-cards/SKILL.md) | Export group cost cards or separately selected store cost cards. Verify the store filename and SKU count. |
 | [download-meituan-delivery-ledger](skills/download-meituan-delivery-ledger/SKILL.md) | Export receipt ZIP batches and validate one original XLSX per receipt. |
 | [meituan-order-details-download](skills/meituan-order-details-download/SKILL.md) | Export original in-store order XLSX files by date basis, store and order status; supports asynchronous downloads and time-range splitting. |
 | [meituan-takeout-order-details-download](skills/meituan-takeout-order-details-download/SKILL.md) | Export original platform takeout order XLSX files by date basis, store and order filters; supports direct and asynchronous downloads. |
