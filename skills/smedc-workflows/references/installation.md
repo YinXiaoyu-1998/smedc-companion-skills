@@ -25,7 +25,7 @@
 - meituan_erp / meituan_reviews：先按 [浏览器选择与恢复](browser.md) 选择实际可用的 IAB 或本机 Chrome，再分别检查正确来源账号和真实会话；不搬 Cookie。IAB 不可用时必须检查 Chrome，不能提前停止整轮准备检查。
 - download / file_format：每日入库按原技能对已选采集范围作小样本导出，核对筛选、原件完整列、行数及来源身份；驾驶舱检查官方范围下载，并按[驾驶舱取数范围](execution.md#企业全景驾驶舱自然周)核对定时任务的营业、菜品和店内订单读取范围。评价导出是可选采集路径，不支持当天导出或零样本时保留真实 download 状态，另验证 meituan_reviews 的逐页读取；file_format 验证审阅表生成和独立重开。页面打开不是导出验证。sampleStatus 只用 verified、no_sample、not_checked；具体方法（如合成审阅表回读）放 nextStep，无样本不伪称导出成功。准备检查与首次实际运行分开。
 - workspace：实际可写的专属本地工作目录、文件权限和精确清理归属；不把家目录或共享 Downloads 当 run 根。
-- dependencies：所选技能完整子树、版本／哈希及运行依赖。表格和文档依赖通过宿主 `load_workspace_dependencies` 获取，不硬编码库路径。评价解析需 openpyxl；工作簿复用 artifact-tool 构建器。
+- dependencies：所选技能完整子树、版本／哈希及运行依赖。表格和文档依赖通过宿主 `load_workspace_dependencies` 获取，不硬编码库路径。菜单下载校验和评价解析需 openpyxl；工作簿复用 artifact-tool 构建器。
 - host_schedule / host_timezone / host_model：原生独立本地 cron、系统 Asia/Shanghai、实际支持的模型与推理选项；缺失就暂停。迁移保留旧任务模型和推理设置，不擅自降级。
 - assignment：中央指定 installationId、epoch 与本机登记一致。到期租约不自动授权另一台机器。
 - email_identity / sent_mail_lookup：仅影响启用的邮件阶段，分别检查 Gmail 当前身份和可用的已发送查询／读回。Gmail 缺失仍允许本地报告和独立采集。收件人可为任何邮箱，不增加抄送、密送或隐式收件人。
@@ -55,7 +55,7 @@
 “升级 SMEDC”包含本机已安装的官方工作流和对应定时任务，覆盖已启用及已暂停的任务。指定工作流升级按指定范围办理。通用升级还要按[已安装配套 Skill 更新流程](https://github.com/YinXiaoyu-1998/smedc-companion-skills/blob/main/README.md#refresh-installed-companions-during-a-general-upgrade)更新本机所有已安装的官方配套 Skill。用户在定时任务聊天中显式提出升级时也走本流程。日常调度继续按既有版本锁执行。
 
 1. **准确盘点。** 分页读取中央工作流和安装，对照本机 journal 与 `native.readHost(taskId)` 核对 `workflowId`、`installationId`、实际 `taskId` 及提示词绑定。journal 丢失时，可凭一致的中央登记与本机读回重建。只更新本机归属明确的现有任务，记录原启停状态、RRULE、名称、模型、推理档位、项目、工作目录、时区和通知设置。其他机器、仅有中央配置的项目及无法验证归属的任务按真实情况报告。
-2. **暂停后续触发并完成在途核对。** 在修改共用 launcher、工作流包或任务定义前，通过原生宿主暂停受影响的已启用任务，回读暂停状态。核对未结束轮、租约和未知动作。已切换到按业务配置执行的服务时，用兼容新包和重新登记的安装接续 1.0.0 至 1.0.18 未结束轮。保持原 runId、窗口和动作标记，并先读回原回执。其他未结束轮遵循原固定包版本。将任务清单和原状态写入非秘密接续记录，宿主重启后按该记录接着做。
+2. **暂停后续触发并完成在途核对。** 在修改共用 launcher、工作流包或任务定义前，通过原生宿主暂停受影响的已启用任务，回读暂停状态。核对未结束轮、租约和未知动作。已切换到按业务配置执行的服务时，用兼容新包和重新登记的安装接续 1.0.0 至 1.0.20 未结束轮。保持原 runId、窗口和动作标记，并先读回原回执。其他未结束轮遵循原固定包版本。将任务清单和原状态写入非秘密接续记录，宿主重启后按该记录接着做。
 3. **原地更新同一任务。** 核心技能验证并接通批准的 launcher 后，按本节前面的安装检查更新已选依赖闭包与安装锁。以原任务实测设置和新包版本／源码 commit／锁路径生成新提示词，携带已有 `journal.taskId` 调用 `native.install(input,journal,save)`，设置 `update:true`，再回读同一个 ID。此路径使用 `failed_runs_only`。如果用户已自定义通知，使用宿主原生更新保留其当前设置，并执行相同的暂停、持久化更新意图和读回检查。
 4. **更新并读回中央登记。** 为原 `installationId` 提交 `register`，填已核实的 launcher／工作流包版本；原任务的实际宿主快照走 `record_host`。重新检查受影响的依赖和就绪项并保存 `record_checks`。版本变化后首次运行状态为 `not_run`，实际执行结果另行登记。当前中央控制与指定安装允许且原任务启用时，按原启停设置恢复同一任务并回读；原任务已暂停时保留暂停。
 5. **逐任务验收。** 核对本机任务 ID、提示词版本及原设置、实际加载的安装锁与依赖，以及中央版本和宿主状态。只有这些检查通过才算该任务升级完成。报告已更新和待处理的任务及原因；不为验证升级重跑业务或发送通知。
@@ -64,7 +64,7 @@
 
 以上命令／JSON 都由安装代理准备和执行，用户只选择任务、在官方页面登录及审阅准确业务差异，不要求用户写文件、找隐藏目录或手工改命令。代理先调用真实 load_workspace_dependencies，检查返回的 Python >=3.11、Node >=22、openpyxl 导入及 artifact 模块；用返回的解释器路径传给 native 的 pythonExecutable，Node 引擎基础安装仍由核心负责。
 
-有可用 Python 但缺 openpyxl 时，用户已选择该工作流的安装授权内，可在专属工作目录创建当前用户 venv，再安装所选 review skill 的 requirements.txt；不做全局 pip、不修改系统 Python 或其他任务环境。优先复用已验证的 bundled 库。复制原版工作簿 MJS 到专属 builder，核对 SHA，node_modules 只链接当前宿主实际返回的只读库目录。缺 Python、artifact 模块或导出／预览能力且没有宿主支持的安装方式时，精确记录 dependencies=unavailable，向用户说明“当前运行组件不可用，任务保持暂停；请启用或更新相应 Codex 组件后继续”，不能假完成，也不让用户手工编辑 JSON。基础 SMEDC 继续可用。
+有可用 Python 但缺 openpyxl 时，用户已选择该工作流的安装授权内，可在专属工作目录创建当前用户 venv，再安装所选下载或评价 skill 的 requirements.txt；不做全局 pip、不修改系统 Python 或其他任务环境。优先复用已验证的 bundled 库。复制原版工作簿 MJS 到专属 builder，核对 SHA，node_modules 只链接当前宿主实际返回的只读库目录。缺 Python、artifact 模块或导出／预览能力且没有宿主支持的安装方式时，精确记录 dependencies=unavailable，向用户说明“当前运行组件不可用，任务保持暂停；请启用或更新相应 Codex 组件后继续”，不能假完成，也不让用户手工编辑 JSON。基础 SMEDC 继续可用。
 
 最终启用统一调用 native.activate。它先验证明确旧任务暂停／退役（或无旧任务）的证据与实际新宿主 PAUSED 状态，再确认当前指定安装和 control.active 权限、记录 assignment 准备检查、set_state enabled，最后原生启用和回读。control.active 本身只是运行许可；只有满足新服务的完整就绪／指定／启用条件且选择店内订单的每日任务才切换来源要求。驾驶舱、评价和普通草案不会触发该切换；切换前不得擅自调用 set_state enabled。
 

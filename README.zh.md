@@ -14,6 +14,11 @@
 | [download-meituan-business-data](skills/download-meituan-business-data/SKILL.md) | 导出原始营业 XLSX。 |
 | [download-meituan-dish-sales](skills/download-meituan-dish-sales/SKILL.md) | 导出原始菜品销售 XLSX。 |
 | [download-meituan-combo-sales](skills/download-meituan-combo-sales/SKILL.md) | 逐营业日导出并校验带规格的套餐子菜销售原始 XLSX。 |
+| [download-meituan-item-sales](skills/download-meituan-item-sales/SKILL.md) | 按完整营业日逐店核对单品与套餐明细、销售与退菜，保留同单加菜行。 |
+| [download-meituan-coupon-redemptions](skills/download-meituan-coupon-redemptions/SKILL.md) | 按收银门店和核销时间导出全平台消费与撤销，区分完整自然日和当日跨夜尾段。 |
+| [download-meituan-store-dish-catalog](skills/download-meituan-store-dish-catalog/SKILL.md) | 从门店数据导出获取含售卖状态、预估成本和套餐组成的门店双表。 |
+| [download-meituan-dish-catalog](skills/download-meituan-dish-catalog/SKILL.md) | 按集团范围导出总部菜品和总部套餐双表，检查 SKU 及套餐父子关系。 |
+| [download-meituan-cost-cards](skills/download-meituan-cost-cards/SKILL.md) | 从供应链批量导出标准和例外配方，核验原始单位、适用门店与含税成本。 |
 | [download-meituan-delivery-ledger](skills/download-meituan-delivery-ledger/SKILL.md) | 分批导出收货单 ZIP，验证每单一份原始 XLSX。 |
 | [meituan-order-details-download](skills/meituan-order-details-download/SKILL.md) | 按日期口径、门店和订单状态导出店内订单明细原始 XLSX，处理异步下载及超量分段。 |
 | [meituan-takeout-order-details-download](skills/meituan-takeout-order-details-download/SKILL.md) | 按日期口径、门店和订单条件导出平台外卖订单明细原始 XLSX，处理直接下载与异步下载清单。 |
@@ -70,6 +75,11 @@ cp -R /tmp/smedc-companion-skills/skills/smedc-inspection ~/.agents/skills/smedc
 cp -R /tmp/smedc-companion-skills/skills/download-meituan-business-data ~/.agents/skills/download-meituan-business-data
 cp -R /tmp/smedc-companion-skills/skills/download-meituan-dish-sales ~/.agents/skills/download-meituan-dish-sales
 cp -R /tmp/smedc-companion-skills/skills/download-meituan-combo-sales ~/.agents/skills/download-meituan-combo-sales
+cp -R /tmp/smedc-companion-skills/skills/download-meituan-item-sales ~/.agents/skills/download-meituan-item-sales
+cp -R /tmp/smedc-companion-skills/skills/download-meituan-coupon-redemptions ~/.agents/skills/download-meituan-coupon-redemptions
+cp -R /tmp/smedc-companion-skills/skills/download-meituan-store-dish-catalog ~/.agents/skills/download-meituan-store-dish-catalog
+cp -R /tmp/smedc-companion-skills/skills/download-meituan-dish-catalog ~/.agents/skills/download-meituan-dish-catalog
+cp -R /tmp/smedc-companion-skills/skills/download-meituan-cost-cards ~/.agents/skills/download-meituan-cost-cards
 cp -R /tmp/smedc-companion-skills/skills/download-meituan-delivery-ledger ~/.agents/skills/download-meituan-delivery-ledger
 cp -R /tmp/smedc-companion-skills/skills/meituan-order-details-download ~/.agents/skills/meituan-order-details-download
 cp -R /tmp/smedc-companion-skills/skills/meituan-takeout-order-details-download ~/.agents/skills/meituan-takeout-order-details-download
@@ -96,6 +106,12 @@ cp -R /tmp/smedc-companion-skills/skills/reply-meituan-reviews ~/.agents/skills/
 区分界面色和数据色。例如侧栏可以更新品牌色，词云即使引用了相同变量也要保留原来的映射。先分开变量，再对照同一门店、日期与交互状态下的柱线、点、图例、词云、阈值和表格条件色。遇到差异先确认业务含义，不要用整页滤镜或批量替色。
 
 主题资源随技能本地分发，避免从相邻仓或在线地址临时取样式。品牌升级时按[资源说明](https://github.com/YinXiaoyu-1998/SMEDC_FRONTEND/blob/main/design/README.md)核对版本与文件摘要。检查受影响的宿主副本，公开样例交给官网仓用模拟输入打包。更新代码不等于更新用户安装或定时任务。
+
+## 菜单来源验证
+
+工作流包 1.1.0 需要服务能力 1.2.0 和已批准、满足最低版本的 launcher。五项来源仅按明确配置加入[同一每日任务](skills/smedc-workflows/references/execution.md#菜单来源与每周检查)，旧任务不自动采集。升级前保留原安装锁和未决动作。回退时先暂停并核对在途回执，关闭新来源后再使用旧包。独立下载只取得原件。
+
+用 `python3 tests/menu_fixture.py OUTPUT_DIR` 在空临时目录生成 S0 三份合成原件和带 SHA-256、独立期望值的 manifest.json。两单共 5 行、6 份、100 元，核销单独使用 009。时间和 ZIP 成员顺序固定，使用 Python 3.11+ 与 openpyxl 3.1.5。用 `python3 -m unittest discover -s tests -p test_menu_exports.py -v` 在临时安装中重放。五个独立下载目录各带同一份 scripts/workbook.py，修改时同步五份，回归检查逐字节一致。合成回放不代表真实美团或宿主登录验收。
 
 ## 开发
 

@@ -1,0 +1,4 @@
+interface:
+  display_name: "美团品项销售明细下载"
+  short_description: "按完整营业日逐店核对单品与套餐明细、销售与退菜，保留同单加菜行"
+  default_prompt: "使用 $download-meituan-item-sales 下载并校验指定门店全名的美团品项销售明细原始工作簿。"

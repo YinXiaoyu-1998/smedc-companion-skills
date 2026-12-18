@@ -35,7 +35,9 @@ flowchart LR
 
 ## 按所选任务补齐依赖
 
-安装器处理六项美团导出、`reply-meituan-reviews` 和 `smedc-workflows`。下列独立技能按已选择的任务，从同一来源提交的 `skills/<id>/` 完整复制到同一 WorkBuddy 发现目录下的 `<id>/`。首次安装使用尚不存在的目标目录。更新已有副本时，先保留本地定制和发现目录外的恢复副本，再完整替换，核对宿主加载路径。
+菜单相关的五个入口均包含原件校验器，按各目录 requirements.txt 检查 Python 3.11+ 与 openpyxl。Windows 环境另验证 `ZoneInfo("Asia/Shanghai")` 可用。每日任务沿用一个宿主计划；升级安装不启用新数据源。
+
+安装器处理十一项美团导出、`reply-meituan-reviews` 和 `smedc-workflows`。下列独立技能按已选择的任务，从同一来源提交的 `skills/<id>/` 完整复制到同一 WorkBuddy 发现目录下的 `<id>/`。首次安装使用尚不存在的目标目录。更新已有副本时，先保留本地定制和发现目录外的恢复副本，再完整替换，核对宿主加载路径。
 
 | 所选任务 | 另行安装的同仓依赖 | 安装后核对 |
 | --- | --- | --- |

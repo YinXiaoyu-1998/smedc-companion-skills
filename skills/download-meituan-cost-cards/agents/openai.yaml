@@ -1,0 +1,4 @@
+interface:
+  display_name: "美团成本卡下载"
+  short_description: "从供应链批量导出标准和例外配方，核验原始单位、适用门店与含税成本"
+  default_prompt: "使用 $download-meituan-cost-cards 下载并校验指定集团范围的美团成本卡原始工作簿。"

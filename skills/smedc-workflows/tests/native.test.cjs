@@ -335,7 +335,7 @@ test("host activation is refused when the central assignment belongs to another 
       assignedInstallationId: "another",
       capability: {
         id: "enterprise-workflows-v1",
-        version: "1.1.0",
+        version: "1.2.0",
         configurationSchemaVersion: 1,
         minimumLauncherVersion: "0.29.0",
       },
@@ -587,7 +587,7 @@ test("a fresh machine discovers all migration pages and restores original unknow
     configuration: { delivery: { recipients: ["new-owner@example.test"] } },
     capability: {
       id: "enterprise-workflows-v1",
-      version: "1.1.0",
+      version: "1.2.0",
       configurationSchemaVersion: 1,
       minimumLauncherVersion: "0.29.0",
     },
@@ -931,7 +931,7 @@ test("activation cannot mutate central installation state while its real local h
       controlState: "active",
       capability: {
         id: "enterprise-workflows-v1",
-        version: "1.1.0",
+        version: "1.2.0",
         configurationSchemaVersion: 1,
         minimumLauncherVersion: "0.29.0",
       },
@@ -978,7 +978,7 @@ test("workflow discovery forwards the enterprise filter and pagination and prese
     setupUrl: "https://example.test/admin/test-org/workflows/demo",
     capability: {
       id: "enterprise-workflows-v1",
-      version: "1.1.0",
+      version: "1.2.0",
       configurationSchemaVersion: 1,
       minimumLauncherVersion: "0.29.0",
     },
@@ -1005,7 +1005,7 @@ test("workflow detail requires the compatible live launcher minimum", async () =
     version: 2,
     capability: {
       id: "enterprise-workflows-v1",
-      version: "1.1.0",
+      version: "1.2.0",
       configurationSchemaVersion: 1,
       minimumLauncherVersion: "0.29.0",
     },
@@ -1314,7 +1314,7 @@ test("openRun rebinds the original run to current verified control and assignmen
   const current = {
     capability: {
       id: "enterprise-workflows-v1",
-      version: "1.1.0",
+      version: "1.2.0",
       configurationSchemaVersion: 1,
       minimumLauncherVersion: "0.29.0",
     },
@@ -1370,7 +1370,7 @@ test("cold recovery discovers an unfinished run on a later page instead of start
     mcp__smedc__query_enterprise_workflows: async () => ({
       capability: {
         id: "enterprise-workflows-v1",
-        version: "1.1.0",
+        version: "1.2.0",
         configurationSchemaVersion: 1,
         minimumLauncherVersion: "0.29.0",
       },
@@ -1416,10 +1416,10 @@ test("cold recovery discovers an unfinished run on a later page instead of start
     enterpriseKey: "demo",
     workflowType: snapshot.workflowType,
     installationId: "mac",
-    packageVersion: "1.0.20",
+    packageVersion: "1.1.0",
   });
   assert.equal(upgraded.runId, "original");
-  assert.equal(upgraded.installedPackageVersion, "1.0.20");
+  assert.equal(upgraded.installedPackageVersion, "1.1.0");
   assert.equal(operations[1].kind, "resume");
   await assert.rejects(
     native.recoverRun({
@@ -1543,7 +1543,7 @@ test("a blank daily host reuses the completed current window instead of creating
     mcp__smedc__query_enterprise_workflows: async () => ({
       capability: {
         id: "enterprise-workflows-v1",
-        version: "1.1.0",
+        version: "1.2.0",
         configurationSchemaVersion: 1,
         minimumLauncherVersion: "0.29.0",
       },
@@ -1674,7 +1674,7 @@ test("expired or missing checks stop a new run until actual results are recorded
   const native = factory()({
     mcp__smedc__query_enterprise_workflows: async () => ({
       capability: {
-        id: "enterprise-workflows-v1", version: "1.1.0",
+        id: "enterprise-workflows-v1", version: "1.2.0",
         configurationSchemaVersion: 1, minimumLauncherVersion: "0.29.0",
       },
       workflowId: "flow", assignedInstallationId: "mac", controlState: "active",
@@ -1810,7 +1810,7 @@ function weeklyDeliveryFixture({ email = false } = {}) {
     workflowId: "weekly", enterpriseKey: "demo", installationId: "device", runId: "run",
     assignmentEpoch: 1, controlVersion: 1,
     snapshot: {
-      workflowPackageVersion: "1.0.20",
+      workflowPackageVersion: "1.1.0",
       workflowType: "weekly-business-report",
       configurationVersion: 4,
       window: { startDate: "2026-10-26", endDate: "2026-11-01" },
@@ -1852,7 +1852,7 @@ function weeklyDeliveryFixture({ email = false } = {}) {
       assert.equal(query.enterpriseKey, "demo");
       return {
         workflowId: "weekly", wecomDiscovery: discovery,
-        capability: { id: "enterprise-workflows-v1", version: "1.1.0",
+        capability: { id: "enterprise-workflows-v1", version: "1.2.0",
           configurationSchemaVersion: 1, minimumLauncherVersion: "0.29.0" },
       };
     },
@@ -2143,4 +2143,72 @@ test("weekly delivery preserves current non-delivery summary entries and reports
   assert.match(result.summaryError, /Prior summary retained/);
   assert.ok(full.journal.some((entry) => entry.meta.stage === "weekly_delivery_summary"
     && entry.result.reason === result.summaryError));
+});
+
+test("menu uploads bind exact actions, recover receipts and never replay a pending import", async () => {
+  const session = { workflowId: "w", runId: "r", installationId: "mac", assignmentEpoch: 1, controlVersion: 2 };
+  const identity = { accountRef: "erp", dataset: "item_sales", kind: "upload", storeNames: ["合成一店"] };
+  const intent = { actionId: "a", identity };
+  const prepared = { intent, args: { dataset: "item_sales" } };
+  let prior, job, receipt, uploads = 0, checks = 0;
+  const native = factory()({
+    mcp__smedc__manage_workflow_run: async ({ operation }) => {
+      if (operation.kind === "check_actions") checks++;
+      return {};
+    },
+    mcp__smedc__record_workflow_action: async ({ operation }) => {
+      if (operation.kind === "intent" && !prior) {
+        prior = { ...intent, runId: "r", state: "intent",
+          identityHash: require("node:crypto").createHash("sha256").update(JSON.stringify(identity)).digest("hex") };
+        return { actions: [{ ...prior, permitted: true }] };
+      }
+      if (operation.kind === "resolve_unknown") {
+        receipt = operation.receipt;
+        prior = { ...prior, receipt, state: receipt.state };
+      }
+      return { actions: [{ ...prior, permitted: false }] };
+    },
+    mcp__smedc__upload_structured_dataset: async (input) => {
+      assert.equal(input.workflowAction.actionId, "a");
+      assert.equal(input.workflowAction.assignmentEpoch, 1);
+      assert.equal(checks, 2);
+      uploads++;
+      throw new Error("lost response");
+    },
+    mcp__smedc__query_jobs: async ({ query }) => query.mode === "action"
+      ? { jobs: job ? [{ result: "accepted", actionId: "a", job }] : [], nextCursor: null }
+      : { jobRef: job, status: "published" },
+  }, { saveOutcome: async () => {} });
+  await assert.rejects(native.submitMenu(session, "合成餐饮", prepared), /lost response/);
+  prior.state = "unknown";
+  assert.equal((await native.reconcileMenu(session, intent)).state, "unknown");
+  assert.equal((await native.submitMenu(session, "合成餐饮", prepared)).state, "unknown");
+  job = { kind: "partition_import", id: "original" };
+  assert.equal((await native.reconcileMenu(session, intent)).state, "confirmed");
+  assert.equal(receipt.jobId, "original");
+  assert.equal((await native.submitMenu(session, "合成餐饮", prepared)).state, "confirmed");
+  assert.equal(uploads, 1);
+});
+
+test("only an identical unresolved catalog can resume batches under a live lease", async () => {
+  const session = { workflowId: "w", runId: "r", installationId: "mac", assignmentEpoch: 1, controlVersion: 2 };
+  const intent = { actionId: "catalog", identity: { kind: "upload", dataset: "dish_catalog", sourceHash: "c" } };
+  const prepared = { intent, args: { workbookPath: "/synthetic.xlsx" } };
+  const action = { ...intent, state: "intent", runId: "r" };
+  let batches = 0;
+  const native = factory()({
+    mcp__smedc__manage_workflow_run: async () => ({}),
+    mcp__smedc__record_workflow_action: async () => ({ actions: [action] }),
+    mcp__smedc__upsert_dish_catalog: async (input) => {
+      batches++;
+      assert.equal(input.workflowAction.actionId, "catalog");
+      assert.equal(input.dataset, undefined);
+      action.state = "confirmed";
+      return { completedBatches: 2 };
+    },
+  }, { saveOutcome: async () => {} });
+  await assert.rejects(native.resumeCatalog({ ...session, leaseLost: true }, "合成餐饮", prepared), /lease/);
+  await native.resumeCatalog(session, "合成餐饮", prepared);
+  assert.equal((await native.resumeCatalog(session, "合成餐饮", prepared)).state, "confirmed");
+  assert.equal(batches, 1);
 });

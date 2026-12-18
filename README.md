@@ -15,6 +15,11 @@ Each `skills/<name>/` subtree owns its guidance, references, scripts, configurat
 | [download-meituan-business-data](skills/download-meituan-business-data/SKILL.md) | Export original business XLSX files. |
 | [download-meituan-dish-sales](skills/download-meituan-dish-sales/SKILL.md) | Export original dish-sales XLSX files. |
 | [download-meituan-combo-sales](skills/download-meituan-combo-sales/SKILL.md) | Export and verify original single-day combo item sales XLSX files. |
+| [download-meituan-item-sales](skills/download-meituan-item-sales/SKILL.md) | Export all item sales and returns per store and business day. |
+| [download-meituan-coupon-redemptions](skills/download-meituan-coupon-redemptions/SKILL.md) | Export redemptions and reversals by cashier store and event time. |
+| [download-meituan-store-dish-catalog](skills/download-meituan-store-dish-catalog/SKILL.md) | Export each store’s complete dish and combo sheets. |
+| [download-meituan-dish-catalog](skills/download-meituan-dish-catalog/SKILL.md) | Export the headquarters dish and combo workbook. |
+| [download-meituan-cost-cards](skills/download-meituan-cost-cards/SKILL.md) | Export the original group cost-card workbook with all recipe variants. |
 | [download-meituan-delivery-ledger](skills/download-meituan-delivery-ledger/SKILL.md) | Export receipt ZIP batches and validate one original XLSX per receipt. |
 | [meituan-order-details-download](skills/meituan-order-details-download/SKILL.md) | Export original in-store order XLSX files by date basis, store and order status; supports asynchronous downloads and time-range splitting. |
 | [meituan-takeout-order-details-download](skills/meituan-takeout-order-details-download/SKILL.md) | Export original platform takeout order XLSX files by date basis, store and order filters; supports direct and asynchronous downloads. |
@@ -77,6 +82,11 @@ cp -R /tmp/smedc-companion-skills/skills/smedc-inspection ~/.agents/skills/smedc
 cp -R /tmp/smedc-companion-skills/skills/download-meituan-business-data ~/.agents/skills/download-meituan-business-data
 cp -R /tmp/smedc-companion-skills/skills/download-meituan-dish-sales ~/.agents/skills/download-meituan-dish-sales
 cp -R /tmp/smedc-companion-skills/skills/download-meituan-combo-sales ~/.agents/skills/download-meituan-combo-sales
+cp -R /tmp/smedc-companion-skills/skills/download-meituan-item-sales ~/.agents/skills/download-meituan-item-sales
+cp -R /tmp/smedc-companion-skills/skills/download-meituan-coupon-redemptions ~/.agents/skills/download-meituan-coupon-redemptions
+cp -R /tmp/smedc-companion-skills/skills/download-meituan-store-dish-catalog ~/.agents/skills/download-meituan-store-dish-catalog
+cp -R /tmp/smedc-companion-skills/skills/download-meituan-dish-catalog ~/.agents/skills/download-meituan-dish-catalog
+cp -R /tmp/smedc-companion-skills/skills/download-meituan-cost-cards ~/.agents/skills/download-meituan-cost-cards
 cp -R /tmp/smedc-companion-skills/skills/download-meituan-delivery-ledger ~/.agents/skills/download-meituan-delivery-ledger
 cp -R /tmp/smedc-companion-skills/skills/meituan-order-details-download ~/.agents/skills/meituan-order-details-download
 cp -R /tmp/smedc-companion-skills/skills/meituan-takeout-order-details-download ~/.agents/skills/meituan-takeout-order-details-download
@@ -100,6 +110,15 @@ The core Skill has its own [replacement procedure](https://github.com/YinXiaoyu-
 4. Supply `sourceRevision` (the recorded Git SHA), `sourceSkillsRoot` (the checkout's absolute `skills/` directory), `destinationRoot` (the absolute physical discovery root), `installedSkillIds` (the verified names already present there) and a private absolute `recoveryRoot` outside all discovery roots. For WorkBuddy, run the [WorkBuddy installer and verifier](workbuddy/INSTALL.md) from that revision with `--root` pointing to an empty private staging directory outside discovery. This creates complete trees with host overlays, adapter scripts and manifests. For each installed source-only dependency, stage its complete `skills/<id>/` subtree from the same checkout alongside them. Use the staged directory as `sourceSkillsRoot` and continue running the refresh helper from the official checkout.
 5. Run with `planOnly: true` to obtain `toReplace` and `currentSkillHashes`. Compare each changed installed tree with its known official source to preserve local customizations. For verified copies covered by the upgrade request, supply their observed hashes in `expectedInstalledHashes` and run without `planOnly`. The command rejects missing targets and verifies complete replacements. It does not write task installation locks. If a multi-Skill refresh stops partway, rerun the preview to reconcile the actual installed trees and retained recovery copies before retrying.
 6. Verify the installed bytes and loaded path for each updated or already-current copy in its host. Record revision, loaded paths, and any blocked or pending reload. Keep recovery copies outside discovery until reload succeeds.
+
+## Menu ingestion
+
+Workflow 1.1.0 checks service capability 1.2.0 and the approved launcher against the manifest.
+Enable new datasets explicitly in the [existing daily workflow](skills/smedc-workflows/references/execution.md).
+Standalone exports only download and verify files. Run `python3 tests/menu_fixture.py OUTPUT_DIR`
+in a fresh temporary directory to build the S0 originals and checksum manifest, then run
+`python3 -m unittest discover -s tests -p test_menu_exports.py -v` to replay synthetic exports
+in isolated installations. Keep the five standalone copies of scripts/workbook.py identical.
 
 ## Development
 

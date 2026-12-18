@@ -99,6 +99,8 @@ def readiness(value):
         *definition["capabilities"],
         *definition.get("optionalCapabilities", []),
     ]:
+        if capability == "host_model" and value.get("host") == "workbuddy":
+            continue
         if capability in wecom_checks and not value.get("wecomEnabled"):
             continue
         observed = value["checks"].get(
@@ -180,6 +182,7 @@ def main():
             "review-sync-intent",
             "prepare-workspace",
             "execution-plan",
+            "menu-intent",
             "wecom",
         ],
     )
@@ -194,6 +197,10 @@ def main():
             from wecom import operate
 
             result = operate(value)
+        elif args.operation == "menu-intent":
+            from menu import intent
+
+            result = intent(value)
         elif args.operation == "execution-plan":
             from execution import plan
 
