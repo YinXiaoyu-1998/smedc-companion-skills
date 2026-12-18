@@ -3,6 +3,7 @@
 | 能力 | WorkBuddy 路径 |
 | --- | --- |
 | SMEDC 身份和中央工作流动作 | 官方核心 Skill 管理专属 Node 运行时、批准 Launcher 配置与登录；以 `smedc` 为名接入完整配置的原生 stdio MCP，不依赖系统 Node/npm |
+| 本地菜单分析 | 数据准备和专业报告各用本机 Python 执行，传递同一店期的事实文件。读取企业智脑前另核对原生 MCP 权限 |
 | 网页导航和采集 | BrowserSkill CLI + Chrome 扩展，用独立 Agent Window 复用本机 Chrome 登录态 |
 | 美团报表 iframe 下载 | 「自助营业取数」用 `evaluate --expect` 触发一次，并核验 Chrome 临时原件 |
 | 支持点选的其他直接下载 | `bsk download <trigger> --out <path>` 一次点击并捕获，完成后校验原件 |
