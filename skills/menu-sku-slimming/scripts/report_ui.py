@@ -6,11 +6,12 @@ from html import escape
 import json
 from pathlib import Path
 import re
+import os
 from decimal import Decimal, ROUND_HALF_UP
 
 
 def e(value):
-    return escape("待核" if value is None else str(value), quote=True)
+    return escape("—" if value is None else str(value), quote=True)
 
 
 def num(x, digits=1):
@@ -33,6 +34,10 @@ def money(x):
 def table(headers, rows, *, caption="", numeric=()):
     def cell(tag, i, v):
         style = ' class="num"' if i in numeric else ""
+        if tag == "td" and i in numeric:
+            match = re.match(r"^[¥￥]?([+-]?[0-9][0-9,]*(?:[.][0-9]+)?)", str(v))
+            if match:
+                style += ' data-value="' + match[1].replace(",", "") + '"'
         return f"<{tag}{style}>{e(v)}</{tag}>"
 
     label = f"<caption>{e(caption)}</caption>" if caption else ""
@@ -105,25 +110,69 @@ def load_inputs(facts_path, answers_path=None):
             raise ValueError("应为 JSON 对象")
         return obj
 
+    if Path(facts_path).is_symlink():
+        raise ValueError("请选择准备程序生成的本地事实")
     f = read(facts_path)
     if f.get("version") != 1 or not all(
         k in f for k in ("summary", "products", "store", "start", "end", "mode")
     ):
         raise ValueError("请重新准备菜单事实 v1")
     manifest = Path(facts_path).with_name("manifest.json")
-    if manifest.is_file():
-        receipt = read(manifest)
-        if (
-            receipt.get("fingerprint") != f.get("fingerprint")
-            or receipt.get("files", {}).get(Path(facts_path).name)
-            != hashlib.file_digest(Path(facts_path).open("rb"), "sha256").hexdigest()
-        ):
-            raise ValueError("菜单事实与交接清单不一致，停止生成")
+    if manifest.is_symlink() or not manifest.is_file():
+        raise ValueError("请使用本轮完整交接目录。外部 POS 可在本地重新准备")
+    receipt = read(manifest)
+    scope = receipt.get("scope")
+    fields = ("enterprise", "store", "start", "end", "source")
+    with Path(facts_path).open("rb") as stream:
+        digest = hashlib.file_digest(stream, "sha256").hexdigest()
+    if (
+        not isinstance(scope, dict)
+        or f.get("source") not in ("smedc", "pos")
+        or f.get("rulesVersion") != "menu-facts.v2"
+        or not f.get("fingerprint")
+        or any(not f.get(k) or scope.get(k) != f[k] for k in fields)
+        or any(receipt.get(k) != f.get(k) for k in (
+            "version", "mode", "fingerprint", "source", "rulesVersion", "authorizationScope", "storeScope"
+        ))
+        or not isinstance(receipt.get("files"), dict)
+        or receipt["files"].get(Path(facts_path).name) != digest
+    ):
+        raise ValueError("菜单事实与交接清单不一致，停止生成")
+    if f["source"] == "smedc" and any(
+        not re.fullmatch("[a-f0-9]{64}", f.get(k) or "") or scope.get(k) != f[k]
+        for k in ("authorizationScope", "storeScope")
+    ):
+        raise ValueError("请重新领取本账号、本门店的关联资料")
     a = read(answers_path) if answers_path else {}
-    if a and a.get("testAssumptions") is True:
+    servings = a.get("comparableServings", {})
+    if not isinstance(servings, dict) or not servings.keys() <= {p["id"] for p in f["products"]}:
+        raise ValueError("请按本店已确认的规格填写可比份数依据")
+    for row in f["products"]:
+        if row["id"] in servings:
+            evidence = servings[row["id"]]
+            unit = row.get("unit")
+            if not isinstance(evidence, str) or not evidence.strip() or unit not in ("个", "只", "件", "碗", "盘", "笼", "串", "杯", "块", "套"):
+                raise ValueError("仅可按有一件对应一份依据的计件规格比较")
+            row["comparableServing"] = True
+            f.setdefault("warnings", []).append(f"「{row['label']}」每{unit}对应一份，依据为{evidence}。")
+    if a.get("testAssumptions") is True:
         f["testAssumptions"] = True
-    if any(a[k] != f[k] for k in ("enterprise", "store", "start", "end", "fingerprint") if k in a):
-        raise ValueError("经营回答与本次事实范围不同")
+    for key in ("enterprise","store","start","end","fingerprint"):
+        if a and a.get(key) != f.get(key):
+            raise ValueError("经营回答须绑定本次企业、门店、期间及事实指纹")
+    assessment = a.get("assessment")
+    if assessment is not None:
+        if not isinstance(assessment,dict) or set(assessment) - {"judgment","action","productIds","basis"}:
+            raise ValueError("经营分析请提供判断、动作及本店依据")
+        ids = assessment.get("productIds", [])
+        known = {p["id"] for p in f["products"]}
+        if not isinstance(ids,list) or any(not isinstance(i,str) or i not in known for i in ids):
+            raise ValueError("经营判断引用了本次资料以外的产品")
+        for key in ("judgment","action","basis"):
+            text = assessment.get(key, "")
+            if not isinstance(text,str) or len(text)>600:
+                raise ValueError("经营判断请使用简明文本")
+        f["assessment"] = assessment
     return f, a
 
 
@@ -132,11 +181,121 @@ def write_report(output, html):
     if p.suffix.lower() != ".html":
         raise ValueError("请指定新的 HTML 文件")
     p.parent.mkdir(parents=True, exist_ok=True)
-    with p.open("x", encoding="utf-8") as out:
+    with os.fdopen(os.open(p, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w", encoding="utf-8") as out:
         out.write(html)
 
 
-def document(facts, title, subtitle, sections, *, status=""):
+def unit_label(row, key="qty"):
+    if row.get(key) is None:
+        return "—"
+    return f"{num(row[key])} {row.get('unit') or '单位'}"
+
+
+def unit_price(row):
+    if row.get("price") is None:
+        return "—"
+    return money(row["price"]) + " 元" + ("/" + row["unit"] if row.get("unit") else "")
+
+
+def comparable_serving(row):
+    """Only count portions or explicitly normalized piece units as servings."""
+    return row.get("unit") in ("份", "1份") or row.get("comparableServing") is True
+
+
+def capacity_samples(facts):
+    # Do not invent a global eight-person opportunity for a daypart-only menu.
+    if "sectionSamples" not in facts:
+        return None
+    result = {}
+    for row in facts["sectionSamples"]:
+        # Empty dayparts outside a verified roster give no evidence of availability.
+        if not row.get("available") and row.get("demandOrders") == 0:
+            continue
+        name = row["name"]
+        if name in result:
+            result[name] = {"status":"mixed"}
+        else:
+            result[name] = row
+    return result
+
+
+def segment_actions(facts):
+    samples = [row for row in facts.get("sectionSamples", []) if row.get("segment") and row.get("orders")]
+    if not samples:
+        return ""
+    leaders = {}
+    for r in sorted(samples, key=lambda x: -(x.get("demandOrders") or 0)):
+        if r.get("demandOrders"):
+            leaders.setdefault(r["segment"], r)
+    if not leaders:
+        return ""
+    return note("".join(
+        f"{k}优先保障「{r['name']}」，{r['demandOrders']:,} 桌点过，点击率 {num(Decimal(str(r['penetration']))*100,2)}%。"
+        for k, r in leaders.items() if r.get("penetration") is not None
+    ))
+
+
+def audit_card(facts, notes):
+    s = facts["summary"]
+    desc = (f"按 {facts.get('costDate') or '指定日期'} 的门店配方模拟历史销售" if facts.get("mode")=="simulation"
+            else "本轮 POS 资料" if facts.get("mode")=="pos" else "按营业日选取历史观测")
+    info = [
+        facts.get("scope"), desc,
+        f"原始品项 {num(s.get('rawRows'),0)} 行，入选 {num(s.get('rows'),0)} 行。"
+        f"折前结构营业额 {money(s.get('revenue'))} 元，可核算营业额 {money(s.get('coveredRevenue'))} 元，收入覆盖率 {pct(s.get('coverage'))}。",
+        f"头单菜品收入 {money(s.get('orderIncome'))} 元，入选行品项收入 {money(s.get('itemIncome'))} 元。" if s.get("orderIncome") is not None else "",
+        "点击率按同范围去重桌数计算。毛利按可核算销售额减对应配方成本计算，双维 ABC 只使用成本完整的规格。",
+    ]
+    if s.get("orders") is not None:
+        empty = s.get("emptyOrders", sum(not row for row in facts.get("baskets") or []))
+        info.append(f"有效 {num(s['orders'],0)} 桌，其中无入选品项 {empty} 桌，套餐属性待核 {num(s.get('unverifiedPackages'),0)} 桌。")
+    if "peopleOrders" in s:
+        info.append(f"人数可核 {num(s['peopleOrders'],0)} 桌，共 {num(s.get('people'),0)} 人，对应收入 {money(s.get('peopleIncome'))} 元。")
+    if s.get("unverifiedPeopleOrders"):
+        info.append(f"人均剔除 {s['unverifiedPeopleOrders']} 桌，原记 {num(s.get('unverifiedPeopleOriginal'),0)} 人，对应菜品收入 {money(s.get('unverifiedPeopleIncome'))} 元。桌数与销售保留。")
+    if s.get("coveredRevenue") is not None:
+        info.append(f"仅缺成本的折前结构额 {money(Decimal(str(s['revenue']))-Decimal(str(s['coveredRevenue'])))} 元。")
+    if s.get("coveredIncome") is not None and s.get("itemIncome") is not None:
+        info.append(f"仅缺成本的品项收入 {money(Decimal(str(s['itemIncome']))-Decimal(str(s['coveredIncome'])))} 元。")
+    for row in facts.get("recognitionProducts",[]):
+        if len(row.get("members",[])) > 1:
+            info.append(f"认知菜「{row['label']}」按订单并集统计，规格 { '、'.join(row['memberSkus']) }。")
+    roles = {}
+    for row in facts["products"]:
+        source = []
+        if row.get("ingredient"):
+            source.append("主料 " + str(row["ingredient"]))
+        if row.get("preparationTime"):
+            source.append("菜单制作时间 " + str(row["preparationTime"]))
+        if row.get("unitConversion"):
+            conversion = row["unitConversion"]
+            source.append(f"1 {conversion['from']} = {conversion['factor']} {conversion['to']}（{conversion['evidence']}）")
+        if source:
+            info.append(f"「{row['label']}」 · SKU {row.get('sku') or row['id']} · " + "，".join(source))
+        if row.get("roleBasis"):
+            basis = "经营者指定" if row["roleBasis"] == "operator" else "Agent 判断"
+            roles.setdefault((basis, row.get("roleEvidence")), []).append(row["label"])
+    for (basis, reason), labels in roles.items():
+        info.append(f"{basis}纳入核心产品 · {'、'.join(labels)}。{reason or ''}")
+    if facts.get("testAssumptions"):
+        info.append("测试假设涉及本轮输入的目标、角色或计划参数。")
+    info.extend([facts.get("assessment",{}).get("basis"),*notes,*facts.get("warnings",[])])
+    info.extend(f"{x['name']} · {x.get('segment') or '全天'}：{num(x.get('demandOrders'),0)} / {num(x.get('orders'),0)} 桌，八人样本 {num(x.get('eightOrders'),0)} 桌，"
+        + {"unknown":"可点范围待核","unstable":"移除单桌后结论有变化","confirmed":"样本适用"}.get(x.get("status"),"分餐段复核")
+        for x in facts.get("sectionSamples",[]) if x.get("demandOrders") or x.get("available"))
+    lines = "".join(f"<li>{e(v)}</li>" for v in dict.fromkeys(info) if v)
+    details = "".join(
+        f"<li><div><b>{e(r.get('label'))}</b> · {e(r['reason'])}<br><small>{e(r['impact'])}"
+        f" · SKU {e(r.get('sku'))}</small></div>"
+        f"<span>{e(r['rows'])} 行 · {e(unit_label(r))}<br>折前 {money(r.get('sales'))} 元（{pct(r.get('salesShare'))}）"
+        f" · 品项收入 {money(r.get('income'))} 元（{pct(r.get('incomeShare'))}）</span></li>"
+        for r in facts.get("exclusions",[])
+    )
+    return ('<details><summary>数据口径与排除范围</summary><ul>' + lines + '</ul>'
+        + ('<div class="audit"><ul>' + details + '</ul></div>' if details else "") + '</details>')
+
+
+def document(facts, title, subtitle, sections, *, notes=()):
     assets = Path(__file__).resolve().parent.parent / "assets"
     css = (assets / "report.css").read_text(encoding="utf-8")
     js = (assets / "report.js").read_text(encoding="utf-8")
@@ -145,42 +304,17 @@ def document(facts, title, subtitle, sections, *, status=""):
     body = "".join(sections)
     anchors = re.findall(r'<section id="(p[0-9]+)"><h2><b>([0-9]+)</b>(.*?)</h2>', body)
     nav = "".join(f'<a href="#{key}"><small>{idx}</small>{text}</a>' for key, idx, text in anchors)
-    sim = facts.get("mode") == "simulation"
-    basis = (
-        ("按 " + str(facts.get("costDate") or "指定日期") + " 门店配方模拟 · 非历史实际毛利")
-        if sim
-        else ("用户提供的 POS 表格" if facts.get("mode") == "pos" else "按营业日核对历史观测")
-    )
-    flags = [basis, status]
-    if facts.get("testAssumptions") and not any("测试假设" in str(v) for v in flags):
-        flags.append("规划参数为测试假设 · 未签批")
-    summary = facts["summary"]
-    if summary.get("coverage") is not None:
-        flags.append("结构营业额成本覆盖 " + pct(summary["coverage"]))
-    warnings = "".join(f"<li>{e(x)}</li>" for x in facts.get("warnings", []))
-    details = "".join(
-        f"<li><div><b>{e(r.get('label'))}</b> · {e(r['reason'])}<br><small>{e(r['impact'])}</small></div>"
-        f"<span>{e(r['rows'])} 行 · {num(r.get('qty'))} 份 · {money(r.get('income'))} 元</span></li>"
-        for r in facts.get("exclusions", [])
-    )
-    scope = facts.get("scope", "")
-    assumptions = ""
-    if facts.get("testAssumptions"):
-        assumptions = "<p>本次规划中的目标、角色、保护名单和新品均为测试假设，不构成经营决定或执行授权。</p>"
-    if facts.get("missingDays"):
-        flags.append("缺少部分营业日 · 不推算完整月")
+    assessment = facts.get("assessment",{})
+    judgment = assessment.get("judgment") or subtitle
+    action = note(assessment["action"], "good") if assessment.get("action") else ""
     return f"""<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'sha256-{digest}'; base-uri 'none'; form-action 'none'">
 <title>{e(facts["store"])} · {e(title)}</title><style>{css}</style></head><body>
 <div class="frame"><aside><a href="#top" class="brand"><img alt="" src="data:image/png;base64,{logo}">企业智脑 <small>SMEDC</small></a>
-<nav aria-label="分析章节">{nav}<a href="#quality">数据覆盖与剔除说明</a></nav></aside>
+<nav aria-label="分析章节">{nav}<a href="#quality">数据口径与排除范围</a></nav></aside>
 <main id="top"><header><div class="meta">{e(facts["enterprise"])}　/　{e(facts["store"])}　 ·　{e(facts["start"])} 至 {e(facts["end"])}</div>
-<h1>{e(title)}</h1><p class="subtitle">{e(subtitle)}</p><div class="tags">{"".join("<span>" + e(v) + "</span>" for v in flags if v)}</div>
-<p class="scope">{e(scope)}</p></header>{body}
-<footer id="quality"><details><summary>数据覆盖与剔除说明</summary>
-<p>{e(scope)}。{e(basis)}。数量、金额和点单桌数分别核对。毛利为销售结构测算，不能代表库存实耗或净利润。</p>
-<p>原始品项 {num(summary.get("rawRows"), 0)} 行 · 单点样本 {num(summary.get("rows"), 0)} 行 · 可核算营业额 {money(summary.get("coveredRevenue"))} 元</p>
-{assumptions}<ul>{warnings}</ul><div class="audit"><ul>{details or "<li>本次没有额外剔除记录。</li>"}</ul></div></details>
+<h1>{e(title)}</h1><p class="subtitle">{e(judgment)}</p>{action}</header>{body}
+<footer id="quality">{audit_card(facts,notes)}
 <p class="muted">企业智脑（SMEDC）　·　菜单经营分析　　 <a href="#top">返回开头 ↑</a></p></footer></main></div>
 <script>{js}</script></body></html>"""

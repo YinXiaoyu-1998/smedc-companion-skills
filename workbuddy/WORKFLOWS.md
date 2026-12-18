@@ -64,7 +64,7 @@ Window: previous complete business day. Only the datasets enabled in
 ### Menu sources in the daily run
 
 Use the installed workflow’s source mapping and recovery steps in `references/execution.md`
-and the same `workflow.py execution-plan` and `menu-intent` as Codex. Run them from the workflow
+and the same `workflow.py execution-plan`, `menu-intent` and `menu-zero` as Codex. Keep a conflicting zero query open until the operator checks the actual scope and explicitly confirms replacement. Run them from the workflow
 skill root. Fetch `get_workflow_status` with workflowId and runId before each weekly step.
 Check the execution date in Asia/Shanghai, independently of the previous business day.
 Only collect `due` or conclusively `failed` weekly scopes. Reconcile `pending` by action ID.

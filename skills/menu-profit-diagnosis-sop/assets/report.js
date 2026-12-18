@@ -15,14 +15,12 @@ for(const table of document.querySelectorAll('table')){
     table.querySelectorAll('th').forEach(th=>th.removeAttribute('aria-sort'));
     cell.setAttribute('aria-sort',desc?'descending':'ascending');
     const val=r=>r.cells[i]?.textContent.trim()||'';
-    const n=t=>Number(t.replace(/[¥￥,%元份桌人\s]/g,''));
+    const n=r=>Number(r.cells[i]?.dataset.value);
     Array.from(body.rows).sort((x,y)=>{
       const a=val(x),b=val(y);if(a==='—'||b==='—')return (a==='—')-(b==='—');
-      return (desc?-1:1)*(Number.isFinite(n(a))&&Number.isFinite(n(b)) ? n(a)-n(b):a.localeCompare(b,'zh-CN',{numeric:true}));
+      return (desc?-1:1)*(Number.isFinite(n(x))&&Number.isFinite(n(y)) ? n(x)-n(y):a.localeCompare(b,'zh-CN',{numeric:true}));
     }).forEach(row=>body.append(row));
   };
  });
 }
-let closed=[];addEventListener('beforeprint',()=>{closed=[...document.querySelectorAll('details:not([open])')];closed.forEach(d=>d.open=true)});
-addEventListener('afterprint',()=>closed.forEach(d=>d.open=false));
 })();

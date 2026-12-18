@@ -87,7 +87,16 @@ def command(facts, answers):
             "--output",
             "一帅九将.html",
         ]
-        (folder / "facts.json").write_text(json.dumps(facts), encoding="utf-8")
+        import hashlib
+        facts = dict(facts, source="pos", rulesVersion="menu-facts.v2", fingerprint="test-scope")
+        file = folder / "facts.json"
+        file.write_text(json.dumps(facts), encoding="utf-8")
+        scope = {k: facts[k] for k in ("store", "enterprise", "start", "end", "source")}
+        receipt = {k: facts[k] for k in ("version", "source", "rulesVersion", "mode", "fingerprint")}
+        receipt.update(scope=scope, files={file.name: hashlib.sha256(file.read_bytes()).hexdigest()})
+        file.with_name("manifest.json").write_text(json.dumps(receipt), encoding="utf-8")
+        if answers is not None:
+            answers = {**scope, "fingerprint": facts["fingerprint"], **answers}
         if answers is not None:
             (folder / "answers.json").write_text(json.dumps(answers), encoding="utf-8")
             args += ["--answers", "answers.json"]
@@ -99,6 +108,35 @@ def command(facts, answers):
 
 
 class LineupTests(unittest.TestCase):
+    def test_hero_pick_is_distinct_from_incumbent_and_pool_leader(self):
+        f = sample()
+        f["products"][9].update(profit=None, coveredQty=0, coveredRevenue=0)
+        a = dict(champion="5", generals=["1"], threshold=.6, heroPick="9", growth=0.05)
+        chosen = plan(f, a)
+        self.assertEqual(chosen["current"][0]["id"], "5")
+        self.assertEqual(chosen["best"]["team"][0]["id"], "9")
+        self.assertIsNone(chosen["best"]["margin"])
+        self.assertTrue(any(x["product"]["id"] == "9" for x in chosen["targets"]))
+        self.assertEqual(plan(f, {"champion":"5","threshold":.6})["best"]["team"][0]["id"], "0")
+        with self.assertRaises(ValueError):
+            plan(f, {**a,"heroPick":"old"})
+        self.assertIsNone(plan(f, {"threshold":.95})["best"])
+        self.assertEqual(plan(f, {"heroPick":"9"})["best"]["team"][0]["id"],"9")
+        proc,html=command(f,a)
+        self.assertEqual(proc.returncode,0,proc.stderr)
+        self.assertIn("指定帅", html)
+
+    def test_hero_shortlist_and_automatic_fallback(self):
+        f = sample()
+        f["products"][2]["profit"]=f["products"][2]["revenue"]*.9
+        f["products"][5]["profit"]=f["products"][5]["revenue"]*.93
+        f["products"][4]["profit"]=f["products"][4]["revenue"]*.97
+        self.assertEqual(plan(f, {"threshold":.6})["best"]["team"][0]["id"], "2")
+        f["products"][6]["profit"]=f["products"][6]["revenue"]*.96
+        self.assertEqual(plan(f, {"threshold":.6})["best"]["team"][0]["id"], "0")
+        shortlist=plan(f, {"heroPick":"7","heroCandidates":["8","9"],"threshold":.6})
+        self.assertEqual([o["team"][0]["id"] for o in shortlist["options"]], ["7","8","9"])
+
     def test_explicit_no_hero_and_zero_growth_are_not_missing(self):
         facts = sample()
         answers = {"champion": None, "threshold": 0.6, "growth": 0, "generalSlots": 11}
@@ -139,8 +177,8 @@ class LineupTests(unittest.TestCase):
         self.assertFalse(r["forecast"])
         result, html = command(f, None)
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("现任帅尚未确认", html)
-        self.assertIn("不能把未回答当作持平", html)
+        self.assertIn("现任帅或明确没有帅", html)
+        self.assertIn("下月增幅或明确持平", html.split("<footer")[1])
         self.assertNotIn("未来一月", html)
 
     def test_complete_report_has_real_lead_and_safe_scorecards(self):
@@ -161,8 +199,8 @@ class LineupTests(unittest.TestCase):
             "未来一周",
             "未来一月",
             "未来一季",
-            "数据覆盖与剔除说明",
-            "未取得恰好八人桌",
+            "数据口径与排除范围",
+            "恰好八人桌样本",
         ):
             self.assertIn(text, html)
         self.assertNotIn("baskets", html)
@@ -192,14 +230,14 @@ class LineupTests(unittest.TestCase):
                 row.remove(p["id"])
         p["orders"] = 2
         p["daily"] = None
-        r = plan(f, {"growth": 0.1, "threshold": 0.6, "champion": "11"})
+        r = plan(f, {"growth": 0.1, "threshold": 0.6, "champion": "11", "heroPick":"11"})
         self.assertEqual(r["current"][0]["click"], Decimal("0.10"))
         self.assertEqual(r["current"][0]["score"], 1)
         self.assertFalse(r["forecast"])
         excluded = {**f, "products": [], "baskets": [[] for _ in range(20)], "tables": []}
         out, html = command(excluded, {})
         self.assertEqual(out.returncode, 0, out.stderr)
-        self.assertIn("没有足够依据推荐新帅", html)
+        self.assertIn("先围绕高点击产品", html)
 
     def test_target_sales_keep_fractional_quantities_and_only_cap_at_one(self):
         f = sample()

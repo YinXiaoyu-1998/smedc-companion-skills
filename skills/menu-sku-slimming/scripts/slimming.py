@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections import Counter, defaultdict
+from report_ui import capacity_samples, comparable_serving
 from decimal import Decimal, ROUND_CEILING
 
 D = Decimal
@@ -61,7 +62,7 @@ def summarize(rows, core):
     }
 
 
-def capacity(sections, tables):
+def capacity(sections, tables, samples=None):
     eight = next((t for t in tables if t["name"] == "恰好 8 人" and (t.get("orders") or 0) > 0), None)
     measured = (
         {s["name"]: number(s.get("avgDishes")) for s in eight.get("sections", [])} if eight else {}
@@ -70,6 +71,9 @@ def capacity(sections, tables):
     for name, members in sections.items():
         special = name == "招牌必点"
         points = measured.get(name)
+        if samples is not None:
+            sample = samples.get(name, {})
+            points = number(sample.get("average")) if sample.get("status") == "confirmed" else None
         if not known(name):
             points = None
         if points is not None and points < 0:
@@ -77,8 +81,13 @@ def capacity(sections, tables):
         reference = (
             int((points * 5).to_integral_value(rounding=ROUND_CEILING)) if points is not None else None
         )
-        minimum = len(members) if special else reference
-        delta = len(members) - minimum if minimum is not None else None
+        if samples is not None:
+            reference = sample.get("recommendation") if points is not None else None
+        size = len({m.get("recognitionId") or m["id"] for m in members})
+        if samples is not None and sample.get("rosterCount") is not None:
+            size = sample["rosterCount"]
+        minimum = size if special else reference
+        delta = size - minimum if minimum is not None else None
         state = (
             "招牌不压缩"
             if special
@@ -93,7 +102,7 @@ def capacity(sections, tables):
         result.append(
             dict(
                 name=name,
-                n=len(members),
+                n=size,
                 minimum=minimum,
                 reference=reference,
                 points=points,
@@ -136,6 +145,8 @@ def prepare_row(product, attributes, threshold):
         if zero
         else "不判定"
         if not sold or daily is None or daily <= 0
+        else "按原单位跟踪"
+        if not comparable_serving(r)
         else "零星在售"
         if daily < 1
         else "日销 1 至 2 份"
@@ -187,6 +198,13 @@ def diagnose(facts, answers):
     ):
         raise ValueError("帅的 ID 未匹配或与将重复")
     core = (generals | {champion}) if champion and "generals" in answers else None
+    if champion is not None:
+        protected.add(champion)
+    identity = {p["id"]: p.get("recognitionId") or p["id"] for p in facts["products"]}
+    protected_groups = {identity[k] for k in protected}
+    protected.update(k for k, group in identity.items() if group in protected_groups)
+    if protected & observing:
+        raise ValueError("现帅或保护菜不能进入观察名单")
     threshold = number(answers.get("threshold"))
     if threshold is not None and not 0 < threshold < 1:
         raise ValueError("理论毛利率必须用 0 与 1 之间的小数")
@@ -214,10 +232,11 @@ def diagnose(facts, answers):
             and r["flavor"]
             and r["band"] is not None
         ):
-            duplicates[(r["section"], r["ingredient"], r["flavor"], r["band"])].append(r)
+            duplicates[(r["section"], r["ingredient"], r["flavor"], r["band"], r.get("unit"))].append(r)
     groups = {key: members for key, members in duplicates.items() if len(members) > 1}
     heavy = {r["id"] for members in groups.values() if len(members) >= 4 for r in members}
-    plates, minimum, eight = capacity(sections, facts.get("tables", []))
+    samples = capacity_samples(facts)
+    plates, minimum, eight = capacity(sections, facts.get("tables", []), samples)
     # Never let a removal consume a later substitute or cut below the measured floor.
     exits, retained, review = {}, set(), {}
     for plate in plates:
@@ -247,7 +266,7 @@ def diagnose(facts, answers):
                 continue
             if (
                 plate["minimum"] is None
-                or len(members) - sum(v["section"] == name for v in exits.values()) <= plate["minimum"]
+                or len({identity[m["id"]] for m in members if m["id"] not in exits and m["id"] != ident}) < plate["minimum"]
             ):
                 review[ident] = "未核实选择空间或已到板块下限"
                 continue
@@ -259,6 +278,7 @@ def diagnose(facts, answers):
                 and r["ingredient"] == x["ingredient"]
                 and r["function"] == x["function"]
                 and r["complete"]
+                and r.get("unit") == x.get("unit")
                 and r["qty"] > x["qty"]
                 and r["profit"] >= x["profit"]
                 and r["frequency"] not in ("不判定", "在册零销量")

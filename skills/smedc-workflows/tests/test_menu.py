@@ -43,6 +43,25 @@ def collect(value):
 
 
 class MenuTests(unittest.TestCase):
+    def test_zero_is_bound_to_actual_scope_without_acknowledging_conflicts(self):
+        value=frozen()
+        mapping=value["run"]["snapshot"]["integration"]["storeMappings"][0]
+        mapping["source"]["sourceStoreName"]="ERP-A"
+        task=next(t for t in plan(value)["tasks"] if t["scope"]["dataset"]=="item_sales")
+        source={"observedAt":"2026-12-15T06:00:00+08:00","evidenceHash":"f"*64,
+            "rowCount":0,"status":"observed_zero","scope":{"storeNames":["ERP-A"],"accountRef":"erp",
+            "group":"Demo","date":"2026-12-14","dataset":"item_sales","filters":"all_items_sales_and_returns_unsplit"}}
+        value.update(verified=source,scopeId=task["id"].rsplit("/",1)[0],confirmConflictHash="b"*64)
+        row=intent(value,zero=True)
+        self.assertEqual(row["storeName"],"A")
+        self.assertEqual(row["zeroSource"]["sourceStoreName"],"ERP-A")
+        self.assertNotIn("confirmConflictHash",row["zeroSource"])
+        with self.assertRaises(ValueError):
+            intent(value)
+        for bad in ({"status":"verified"},{"evidenceHash":""},{"rowCount":1},{"scope":{**source["scope"],"storeNames":["A"]}}):
+            with self.assertRaises(ValueError):
+                intent({**value,"verified":{**source,**bad}},zero=True)
+
     def test_monday_tuesday_and_calendar_year_boundary(self):
         for value in [frozen(execution="2026-12-14", yesterday="2026-12-13"), frozen(),
                       frozen(execution="2027-01-01", yesterday="2026-12-31", monday="2026-12-28")]:

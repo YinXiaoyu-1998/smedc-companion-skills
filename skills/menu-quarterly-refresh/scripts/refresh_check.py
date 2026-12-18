@@ -1,11 +1,11 @@
 """Planning checks. Product grades and historical order denominators are read-only."""
 
 from collections import Counter, defaultdict
-from datetime import date
+from datetime import date, timedelta
 from decimal import Decimal as D, ROUND_CEILING
 import re
 
-from report_ui import num, pct
+from report_ui import capacity_samples, comparable_serving, num, pct
 
 SOURCES = ("升位", "改版", "回归", "全新")
 METRICS = {"结构营业额": "revenue", "毛利额": "profit", "桌均道数": "avgDishes", "人均消费": "perPerson"}
@@ -72,6 +72,25 @@ def priority(products):
     return result
 
 
+def observed_text(value):
+    return isinstance(value,str) and bool(value.strip()) and not re.search(
+        "待核|待定|待确认|待签|待补|未知|未确认|未核|未签|未定|未提供|未通过|不同意|拒绝|否决|未批准|未审批|不通过|未同意|不批准|待审|驳回|待采购|试算|模拟|^[-—]+$",value.strip()
+    )
+
+
+def approved(value):
+    return (isinstance(value,dict) and value.get("confirmed") is True
+            and observed_text(value.get("by")) and observed_text(value.get("evidence")))
+
+
+def confirm_substitute(old, candidate):
+    return (candidate is not None and complete(old) and complete(candidate)
+            and all(observed_text(old.get(k)) and old[k] == candidate.get(k) for k in ("section","function","ingredient"))
+            and old.get("unit")==candidate.get("unit")
+            and number(candidate["qty"])>number(old["qty"])
+            and number(candidate["profit"])>=number(old["profit"]))
+
+
 def reasons(r, summary):
     flags = []
     if r.get("penetration") is not None and number(r["penetration"]) < D(".03"):
@@ -85,7 +104,7 @@ def reasons(r, summary):
         and number(r["margin"]) < number(summary["margin"])
     ):
         flags.append("毛利贡献 C 且毛利率低于全店")
-    if r.get("daily") is not None and 0 < number(r["daily"]) < 1:
+    if comparable_serving(r) and r.get("daily") is not None and 0 < number(r["daily"]) < 1:
         flags.append("日销不足一份")
     if r.get("qty") == 0 and r.get("saleState") == "全期在售":
         flags.append("全期在售未售")
@@ -94,10 +113,14 @@ def reasons(r, summary):
 
 def menu_plan(facts, answers):
     require(facts["version"] == 1 and facts.get("products"), "请提供有效的单店事实 v1")
-    rows = facts["products"]
+    attrs = answers.get("attributes", {})
+    require(isinstance(attrs,dict) and all(isinstance(v,dict) for v in attrs.values()), "属性记录格式不正确")
+    rows = [{**r, **{k:v for k,v in attrs.get(r["id"],{}).items() if k in ("ingredient","function","flavor")}}
+            for r in facts["products"]]
     summary = facts["summary"]
     products = {r["id"]: r for r in rows}
     require(len(rows) == len(products) == summary.get("skuCount"), "存在重复产品身份或产品清单不完整")
+    require(attrs.keys() <= products.keys(), "属性与门店产品不符")
     quarter = answers.get("quarter")
     if quarter:
         require(
@@ -116,11 +139,21 @@ def menu_plan(facts, answers):
     metric = answers.get("growthMetric")
     require(not metric or metric in METRICS, "增幅指标无法与观测事实对齐")
     baseline = summary.get(METRICS.get(metric, ""))
-    if metric == "毛利额" and not complete(summary):
+    if metric == "毛利额" and (not complete(summary) or facts["mode"]=="simulation"):
         baseline = None
-    target = (
+    start = date.fromisoformat(facts["start"])
+    end = date.fromisoformat(facts["end"])
+    next_month = end + timedelta(days=1)
+    full_quarter = (start.day==1 and start.month in (1,4,7,10) and next_month.day==1
+                    and (next_month.year-start.year)*12+next_month.month-start.month==3)
+    if facts.get("missingDays"):
+        baseline = None
+    comparison = (
         number(baseline) * (1 + growth) if baseline is not None and growth is not None and number(baseline) > 0 else None
     )
+    target = comparison if full_quarter and quarter else None
+    comparison_period = "单月" if start.day==next_month.day==1 and (end.year,end.month)==(start.year,start.month) else "同长度期间"
+    store_margin = number(answers.get("storeMarginGoal"),floor=0,ceiling=1)
     cuts = [number(c, floor=0) for c in answers.get("priceCuts", [])]
     require(cuts == sorted(set(cuts)) and all(c > 0 for c in cuts), "本店自然价格带须为递增正数")
     protected = answers.get("protected", [])
@@ -137,7 +170,14 @@ def menu_plan(facts, answers):
         locked.add(champion)
     exemptions = answers.get("exemptions", {})
     require(isinstance(exemptions, dict) and exemptions.keys() <= products.keys(), "豁免记录与本店产品不符")
+    observe = answers.get("observe", [])
+    require(isinstance(observe,list) and set(observe)<=products.keys(),"观察名单与门店产品不符")
+    locked.update(observe)
     locked.update(exemptions)
+    def identity(rid):
+        return products[rid].get("recognitionId") or rid
+    locked_groups = {identity(i) for i in locked}
+    locked.update(i for i in products if identity(i) in locked_groups)
     require(not locked.intersection(exits), "帅、保护菜及豁免菜不能进入退出名单")
     scores = priority(rows)
     flags = {r["id"]: reasons(r, summary) for r in rows}
@@ -164,45 +204,66 @@ def menu_plan(facts, answers):
         planned = len(candidates)
     released = answers.get("releases", {})
     require(isinstance(released, dict) and released.keys() <= set(exits), "工时释放须对应本次拟退出产品")
-    hours = defaultdict(D)
-    confirmed = []
-    for product in exits:
-        record = released.get(product, {})
-        mins = number(record.get("minutes"), floor=0)
-        evidence = [record.get(k) for k in ("station", "operator", "kitchen")]
-        if mins and all(isinstance(v, str) and v.strip() not in {"", "未知", "待核", "待确认"} for v in evidence):
-            hours[record["station"]] += mins
-            confirmed.append(product)
-    required = defaultdict(D)
+    hours,required = defaultdict(D),defaultdict(D)
+    confirmed,issues,released_seats = [],[],[]
+    proposed_seats = defaultdict(set)
+    for rid in exits:
+        proposed_seats[identity(rid)].add(rid)
+    retained = products.keys() - set(exits)
+    remaining = {identity(rid) for rid in retained}
+    for pid, ids in proposed_seats.items():
+        if pid in remaining:
+            issues.append("仅移除部分规格，保留原菜品席位")
+            continue
+        # No shared prep can be counted twice: one net release per product and peak.
+        evidence = [released[rid] for rid in ids if rid in released]
+        if len(evidence)!=1 or not isinstance(evidence[0],dict):
+            continue
+        record=evidence[0]
+        successor=record.get("successor")
+        if (not isinstance(successor,str) or successor not in retained or successor in observe
+                or not all(confirm_substitute(products[i],products[successor]) for i in ids)):
+            issues.append("核实承接菜、功能和销售贡献")
+            continue
+        mins=number(record.get("minutes"),floor=0)
+        if (not mins or not all(observed_text(record.get(k)) for k in ("station","peak"))
+                or not all(approved(record.get(k)) for k in ("operator","kitchen"))
+                or "protected" not in answers or "champion" not in answers or "observe" not in answers
+                or answers.get("testAssumptions") or facts["mode"]=="simulation"):
+            continue
+        hours[(record["station"],record["peak"])]+=mins
+        confirmed.extend(sorted(ids))
+        released_seats.append(pid)
     for c in candidates:
         mins = number(c.get("minutes"), floor=0)
-        if c.get("station") and mins:
-            required[c["station"]] += mins
-    issues = []
+        if all(observed_text(c.get(k)) for k in ("station","peak")) and mins:
+            required[(c["station"],c["peak"])]+=mins
     if not quarter or not launch:
         issues.append("计划季度与 T0 待确认")
-    if target is None or threshold is None:
-        issues.append("增幅口径、基数或毛利目标不完整")
+    if target is None:
+        issues.append("补齐同口径季度基数与目标")
+    if threshold is None or store_margin is None:
+        issues.append("分别确认单品达标线和全店目标毛利率")
     if not cuts:
         issues.append("本店自然价格带待确认")
     if "champion" not in answers or "protected" not in answers:
         issues.append("现有帅及保护名单待确认")
     if planned is None or "exits" not in answers:
         issues.append("一进一出数量待确认")
-    elif planned != len(exits):
-        issues.append("拟上新与拟退出数量不等，退回存量清算")
+    elif planned != len(released_seats):
+        issues.append("有效席位不守恒，核实可释放产品与承接关系")
     if planned is not None and planned > (5 if len(rows) > 60 else 3):
         issues.append("超过季度上新量的试算上限，先核对承载能力")
     if planned is not None and len(candidates) != planned:
         issues.append("候选清单未对齐拟上新数")
-    if len(confirmed) != len(exits) or not required or not all(c.get("station") and c.get("minutes") for c in candidates):
+    if len(confirmed) != len(exits) or not required or not all(observed_text(c.get("station")) and observed_text(c.get("peak")) and number(c.get("minutes")) for c in candidates):
         issues.append("经营者和厨政双确认、分档口工时待补")
     elif any(k not in hours or required[k] > hours[k] for k in required):
         issues.append("同档口释放工时不足")
     ceilings = answers.get("stationLimits", {})
     require(isinstance(ceilings, dict), "档口上限须按本店档口提供")
     added = Counter(c.get("station") for c in candidates if c.get("station"))
-    removed = Counter(released[rid]["station"] for rid in confirmed)
+    removed = Counter(record["station"] for rid,record in released.items() if rid in confirmed)
     checks = []
     capacity_pending = not added
     for station in sorted(added):
@@ -232,16 +293,31 @@ def menu_plan(facts, answers):
         )
     if capacity_pending:
         issues.append("档口产能待核或超限")
-    if not candidates or not all(c.get("season") and c.get("seasonEnd") for c in candidates):
+    if not candidates or not all(observed_text(c.get("season")) and observed_text(c.get("seasonEnd")) for c in candidates):
         issues.append("时令窗口与收官处置待核")
     if not candidates or not all(
-        c.get("lock") and c.get("minimumOrder") is not None and c.get("substitute") for c in candidates
+        observed_text(c.get("lock")) and number(c.get("minimumOrder")) is not None
+        and observed_text(c.get("substitute")) and approved(c.get("supplyConfirmation")) for c in candidates
     ):
-        issues.append("供应承诺三栏待补")
+        issues.append("供应承诺与采购确认待补")
+    for c in candidates:
+        qty,moq=number(c.get("forecastQty")), number(c.get("minimumOrder"))
+        if not qty or moq is None or not observed_text(c.get("orderUnit")) or c.get("orderUnit")!=c.get("forecastUnit"):
+            issues.append("核实起订与预测的单位和数量")
+        elif moq > qty/2:
+            issues.append("起订量超过预测量一半，调整采购批量")
+        if not all(approved(c.get(key)) for key in ("pricingConfirmation","tastingConfirmation")):
+            issues.append("定价与试菜签核待补")
+        if not tasting_result(c)[1]:
+            issues.append("完成盲测并复核五项评分")
+        if not price_review(c,threshold)[2].startswith("取位可比"):
+            issues.append("核对成本、市场和价值定价依据")
+        if not number(c.get("price")) or not number(c.get("cost")) or not c.get("tasting"):
+            issues.append("补齐候选定价、成本与试菜记录")
     if sum(c.get("source") == "全新" for c in candidates) * 2 > len(candidates):
         issues.append("全新菜超过候选的一半，优先复查升位和改版")
     if facts.get("mode") == "simulation" or not complete(summary):
-        issues.append("历史毛利未完整核实，不作退出结论")
+        issues.append("核对拟退出产品的同期配方与销售贡献")
     price_bands = []
     if cuts:
         assignments = defaultdict(list)
@@ -262,8 +338,17 @@ def menu_plan(facts, answers):
     eight = next((t for t in facts["tables"] if t["name"] == "恰好 8 人" and t["orders"]), {})
     board = {r["name"]: number(r.get("avgDishes")) for r in eight.get("sections", [])}
     minimum = {k: int((v * 5).to_integral_value(rounding=ROUND_CEILING)) for k, v in board.items() if v is not None}
+    if "sectionSamples" in facts:
+        samples = capacity_samples(facts)
+        board = {k:number(v.get("average")) for k,v in samples.items() if v.get("status")=="confirmed"}
+        minimum = {k:v["recommendation"] for k,v in samples.items() if v.get("status")=="confirmed" and v.get("recommendation") is not None}
+    for sec in facts["sections"]:
+        if sec["name"]=="招牌必点":
+            minimum[sec["name"]]=len({identity(r["id"]) for r in rows if r.get("section") == sec["name"]}) or sec["skuCount"]
     return dict(
-        products=products,
+        releasedSeats=released_seats, proposedSeats=len(proposed_seats.keys() - remaining),
+        comparison=comparison, comparisonPeriod=comparison_period,
+        storeMarginGoal=store_margin, products=products,
         champion=champion,
         locked=locked,
         exemptions=exemptions,
@@ -283,7 +368,7 @@ def menu_plan(facts, answers):
         confirmed=confirmed,
         hours=hours,
         required=required,
-        issues=issues,
+        issues=list(dict.fromkeys(issues)),
         stationChecks=checks,
         price_bands=price_bands,
         eight=eight,
@@ -297,7 +382,7 @@ def simulation(rows, excluded, full):
     kept = [r for r in rows if r["id"] not in excluded]
     cc = sum(r.get("abc") == "CC" for r in kept) if all(r.get("abc") for r in rows) else None
     margin = divide(sum(number(r["profit"]) for r in kept), sum(number(r["revenue"]) for r in kept)) if full else None
-    return (len(kept), cc, margin)
+    return (len({r.get("recognitionId") or r["id"] for r in kept}), cc, margin)
 
 
 def price_review(c, threshold):
@@ -333,15 +418,20 @@ def price_review(c, threshold):
 
 
 def tasting(c):
+    return tasting_result(c)[0]
+
+
+def tasting_result(c):
     panel = c.get("tasting", [])
     if not panel:
-        return "未提交盲测"
+        return "未提交盲测", False
     require(
         all(len(person) == 5 and all(number(x, floor=1, ceiling=5) is not None for x in person) for person in panel),
         "每份盲评须含五项 1 到 5 分的打分",
     )
     if len(panel) < 5:
-        return "盲测人数不足五人"
+        return "盲测人数不足五人", False
     averages = [sum(map(number, col)) / len(panel) for col in zip(*panel)]
     avg = sum(averages) / 5
-    return f"均分 {num(avg)} · " + ("达到试评参考线，待核岗位" if min(averages) > 2 and avg >= D("3.5") else "需复试")
+    passed = min(averages) > 2 and avg >= D("3.5")
+    return f"均分 {num(avg)} · " + ("达到试评参考线，待核岗位" if passed else "需复试"), passed

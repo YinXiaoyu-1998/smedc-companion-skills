@@ -3,12 +3,11 @@
 
 import argparse
 from collections import defaultdict
-from datetime import date
 import re
 from decimal import Decimal as D
 
 import profit_charts as charts
-from report_ui import document, e, kpis, load_inputs, note, num, pct, section, sub, table, write_report
+from report_ui import document, e, kpis, load_inputs, note, num, pct, section, sub, table, write_report, unit_label, segment_actions
 
 TYPES = ("1–2 人", "3–4 人", "5–6 人", "7 人以上")
 STYLE = """<style>
@@ -159,7 +158,7 @@ def make_bands(facts, s, full):
             [
                 f"{b['name']} · {count(n)} 道",
                 pct(ratio(n, s["skuCount"])),
-                pct(qty),
+                pct(basis),
                 share(b["revenue"], s["revenue"]),
                 share(b.get("profit"), s["profit"]),
                 pct(b.get("margin")),
@@ -184,9 +183,8 @@ def build(facts, answers):
         and s.get("coveredRevenue") == s["revenue"]
         and s.get("coveredQty", s["units"]) == s["units"]
     )
-    basis = "全量" if full else "成本可核子集" if s["profit"] is not None else "成本未覆盖"
-    if facts["mode"] == "simulation":
-        basis = "模拟 · " + basis
+    margin_name = "配方模拟毛利率" if facts["mode"] == "simulation" else "可核毛利率"
+    profit_name = "配方模拟毛利额" if facts["mode"] == "simulation" else "可核毛利额"
     rev, gp = s["revenue"], s["profit"]
     sales = rank(products, "revenue")
     profit = rank(
@@ -242,7 +240,7 @@ def build(facts, answers):
         if largest and largest[1]
         else "可比价格带的销量占比与毛利额占比一致。"
         if largest
-        else "销量和毛利缺少可比的共同范围，暂不判价格带错配。"
+        else "先检查主力价位的销量和单价。"
     )
     if not sales:
         raise ValueError("缺少可用的结构营业额")
@@ -254,56 +252,42 @@ def build(facts, answers):
         f"{len(classified)} 道参评，按营业额占比呈{form}，头、腰、尾依次为"
         f" {pct(levels[0][2])}、{pct(levels[1][2])}、{pct(levels[2][2])}。"
         if classified
-        else "双维 ABC 阈值或可比成本不足，不推断结构形态。"
+        else "先核对销售集中度和主力规格。"
     )
     tail_text = (
         f"尾部 {len(segments[2][1])} 道，占参评道数 {tail}，贡献营业额 {pct(levels[2][2])}。"
         if classified
-        else "本期没有足够证据划分 CC 尾部。"
+        else "优先复核低频产品的在售天数。"
     )
     section_text = (
         f"「{sections[0]['name']}」营业额居首，为 {share(sections[0]['revenue'], rev)}，"
         f"毛利贡献为 {share(sections[0].get('profit'), gp)}。"
         if sections
-        else "板块分类缺失，无法比较。"
+        else "先按菜品销售贡献安排备货。"
     )
     ranking_text = (
         f"三榜前十共同出现 {len(overlaps)} 道，包含" + "、".join(str(by_id[x]["label"]) for x in sorted(overlaps)) + "。"
         if overlaps
         else "三榜前十没有共同菜品，须分别检查点单、定价和成本。"
         if profit
-        else "毛利榜缺少成本可核的菜品，不能判断三榜重合度。"
-    )
-    coverage = (
-        f"结构营业额 {amount(rev)}，可核算营业额 {amount(s['coveredRevenue'])}，"
-        f"收入覆盖率 {pct(s['coverage'])}。{basis}，对应成本 {amount(s.get('cost'))}、毛利额 {amount(gp)}。"
+        else "先从销售榜和点单量挑选备货重点。"
     )
     theory = s.get("theoreticalMargin")
     actual = s.get("margin")
     signal = (
         f"毛利率 {pct(actual)}，理论毛利率 {pct(theory)}，相差 {points(delta(actual, theory))}。"
         if theory is not None and full
-        else f"毛利率 {pct(actual)}。缺少同范围不加权基准，不判实理差。"
+        else f"{margin_name} {pct(actual)}。" if actual is not None else "先核畅销规格的配方成本。"
     )
     pages = []
-    rating = '<div class="diagnosis-rating"><h2>评级说明 · 评级待核</h2>'
-    rating += p("本次没有经确认的评级标准，以下四项用于定位复核问题，不给出健康等级。")
-    rating += p(coverage)
-    rating += p(
-        f"有效单点销量 {num(s['units'])} 份，销量加权均价 {amount(ratio(rev, s['units']))}。"
-        + (
-            f"头单收入 {amount(s.get('orderIncome'))}，按 {count(s.get('people'))} 人计算人均。"
-            if s.get("people") and s.get("orderIncome") is not None
-            else "缺头单收入或人数，不计算人均。"
-        )
-    )
+    rating = '<div class="diagnosis-rating"><h2>本期经营重点</h2>'
     rating += (
         view(
-            "评级组成项",
+            "经营检查表",
             "组成项|本期值（指标事实）|健康方向",
             [
-                ["核心产品集中度", conc, "参考线待核，观察单品依赖"],
-                ["核心盈利质量", f"头部毛利贡献减营业额占比为 {points(head_gap)}", "比较同范围两种贡献"],
+                ["核心产品集中度", conc, "观察单品依赖"],
+                ["核心盈利质量", f"头部毛利贡献减营业额占比为 {points(head_gap)}" if head_gap is not None else "先核对主销品的单份成本", "比较同范围两种贡献"],
                 ["销售结构兑现", signal, "排查销量集中与单品毛利差"],
                 ["尾部产品负担", tail_text, "结合在售期、功能和工时核对"],
             ],
@@ -322,10 +306,10 @@ def build(facts, answers):
         + "</div>"
     )
     overview=kpis([
-        ("结构营业额",amount(rev),"入选单点菜品"),
-        ("可核算毛利额",amount(gp),"有成本的销售子集"),
-        ("加权毛利率",pct(actual),"分母为成本可核营业额"),
-        ("有效桌数",count(s.get("orders")),"同一桌只计一次"),
+        ("结构营业额",amount(rev),""),
+        (profit_name,amount(gp),""),
+        (margin_name,pct(actual),""),
+        ("有效桌数",count(s.get("orders")),"桌"),
     ])
     pages.append(section(1, "核心结论", overview + body + rating))
     avg_dishes = s.get("avgDishes")
@@ -337,15 +321,14 @@ def build(facts, answers):
             "关键指标总览",
             kpis(
                 [
-                    ("有效堂食订单", count(s["orders"]), "桌 · 订单去重"),
-                    ("菜品营业额", amount(rev), "结构营业额"),
-                    ("人均消费", amount(s["perPerson"]), f"{count(s['people'])} 人 · 订单口径"),
-                    ("桌均点菜道数", num(avg_dishes), "按桌去重菜品"),
-                    ("综合毛利率", pct(actual), basis),
-                    ("有效菜品数", count(s["skuCount"]), "按规格区分"),
+                    ("有效堂食订单", count(s["orders"]), "桌"),
+                    ("菜品营业额", amount(rev), ""),
+                    ("人均消费", amount(s["perPerson"]), f"{count(s['people'])} 人"),
+                    ("桌均点菜道数", num(avg_dishes), "道"),
+                    (margin_name, pct(actual), ""),
+                    ("有效规格", count(s["skuCount"]), "个"),
                 ]
             ),
-            intro=coverage,
         )
     )
     body = sub("结构形态判定", p(structure) + charts.tiers(levels))
@@ -367,10 +350,10 @@ def build(facts, answers):
     body += sub(
         "营业额集中度",
         charts.concentration(shares, len(products))
-        + explain(conc + "参考线待核。先核主销菜缺货风险，再跟踪前三道营业额占比。"),
+        + explain("跟踪前三道营业额占比和缺货频次。"),
     )
     body += sub(
-        "ABC 九宫格", p("首字母为营业额档，次字母为毛利额档。两轴分别计算，按未舍入数据判档。") + charts.grid(cells)
+        "ABC 九宫格", charts.grid(cells)
     )
     methods = []
     for k, label in (("revenue", "营业额"), ("profit", "毛利额")):
@@ -379,43 +362,32 @@ def build(facts, answers):
             f"{label}维 A 线 {pct(ax.get('a'))}、B 线 {pct(ax.get('b'))}，"
             f"阈值样本 {count(ax.get('n'))} 道，另有 {len(ax.get('super', []))} 道超级单品。"
         )
-    body += details(
-        "核对两条分档线与参评范围",
-        p("".join(methods))
-        + p(
-            f"参评范围营业额 {amount(group_rev) if classified else '待核'}，毛利额 {amount(group_gp) if classified else '待核'}。"
-            "各维分别排除原占比至少 10% 的单品求线，再让它们回归。A 线按最接近半额的累计均值求得。"
-        ),
-    )
-    body += explain(structure + "比较不同期间前，先核对参与分档的菜品范围。")
-    body += sub(
-        "三榜 TOP10",
-        p(ranking_text)
-        + p("毛利榜只比较正价、正销量且全部成本可核的产品，贡献分母为 " + amount(profit_base if profit else None) + "。"),
-    )
+    methods.extend([
+        f"参评规格营业额 {amount(group_rev)}，毛利额 {amount(group_gp)}。营业额和毛利额各自剔除原占比至少 10% 的超级单品求线，再按原占比入档。",
+        f"毛利榜贡献分母为 {amount(profit_base if profit else None)}。价格带每 10 元左开右闭，销量和毛利贡献差采用相同可核范围。",
+        "共现按同一张有效结账单计一次。恰好八人桌已包括在七人以上组内。"
+    ])
+    body += sub("三榜 TOP10", p(ranking_text))
     for label, ranked, key, den in [
         ("营业额", sales, "revenue", rev),
         ("毛利额", profit, "profit", profit_base),
         ("销量", qty, "qty", s["units"]),
     ]:
         data = []
-        for i in range(10):
-            if i >= len(ranked):
-                data.append([i + 1, "无更多数据" if ranked else "未覆盖", "—", "—", "—", "—"])
-                continue
+        for i in range(min(10,len(ranked))):
             r = ranked[i]
-            v = f"{num(r[key])} 份 · {pct(ratio(r[key], den))}" if key == "qty" else share(r[key], den)
+            v = f"{unit_label(r)} · {pct(ratio(r[key], den))}" if key == "qty" else share(r[key], den)
             data.append(
-                [i + 1, r["label"], amount(r.get("price")), v, pct(r.get("margin")), r.get("section") or "待确认"]
+                [i+1, r["label"], amount(r.get("price")) + ("/"+r["unit"] if r.get("unit") else ""), v, pct(r.get("margin")), r.get("section") or "—"]
             )
         body += view(
-            label + "榜 · " + (basis if key == "profit" else "全部入选菜品"),
+            (profit_name if key=="profit" else label) + "榜",
             f"名次|{label}榜|售价|{label}占比|毛利率|板块",
-            data,
+            data or [["—"]*6],
             [0, 2, 3, 4],
         )
-    body += explain(ranking_text + "为三榜交集核对备货，分榜看销量与毛利贡献。")
-    pages.append(section(3, "产品结构", body, intro=f"{basis}。分层图、九宫格用参评范围，排行榜按各自可用范围。"))
+    body += explain("为三榜交集核对备货，分榜看销量与毛利贡献。")
+    pages.append(section(3,"产品结构",body))
     types = {t["name"]: t for t in facts["tables"]}
     groups = [types.get(key, {}) for key in TYPES]
     visible = [t for t in groups if t.get("orders")]
@@ -424,7 +396,7 @@ def build(facts, answers):
         f"{top_table['name']}桌共 {count(top_table['orders'])} 桌，占有效桌数 "
         f"{pct(ratio(top_table['orders'], s['orders']))}，人均 {amount(top_table.get('perPerson'))}。"
         if top_table
-        else "没有可分桌型的订单，不能根据销量推算人数。"
+        else "前厅按桌型记录就餐人数与点餐组合。"
     )
     body = sub(
         "分桌型人均消费",
@@ -443,7 +415,7 @@ def build(facts, answers):
             ],
             [1, 2, 3, 4],
         )
-        + explain(group_text + "同桌型跨期跟踪，不能把大桌多点菜当作效率优势。"),
+        + explain(group_text + "优先跟踪同桌型的跨期变化。"),
     )
     matrices = [{r["name"]: r for r in t.get("sections", [])} for t in groups]
     all_sections = list(dict.fromkeys([r["name"] for r in sections] + [n for m in matrices for n in m]))
@@ -457,12 +429,7 @@ def build(facts, answers):
             matrix.append([name, *values])
         body += sub(
             title,
-            p(
-                "桌均道数反映同桌点了几道不同菜。"
-                if key == "avgDishes"
-                else "点击率反映点过该板块的桌数占比。同一桌同板块只算一次。"
-            )
-            + view(
+            view(
                 title,
                 header + " · 板块 × 桌型|" + "|".join(TYPES),
                 matrix or [["缺板块映射", "—", "—", "—", "—"]],
@@ -479,28 +446,24 @@ def build(facts, answers):
     click_text = (
         "点击率最高的组合是" + max(clicks)[1] + "桌的「" + max(clicks)[2] + "」，" + pct(max(clicks)[0]) + "。"
         if clicks
-        else "未取得按桌去重的板块点击率。"
+        else "按桌型记录用餐人数与点单板块。"
     )
     body += explain(click_text + "核对同桌型的点单明细后再调整推荐次序。")
     ranks = [rank(t.get("products", []), "penetration") if t.get("orders") else [] for t in groups]
     rows = []
-    for i in range(20):
+    for i in range(max(1, min(20, max(map(len, ranks), default=0)))):
         row = [i + 1]
-        for t, items in zip(groups, ranks):
+        for items in ranks:
             if len(items) > i:
                 row += [items[i]["label"], pct(items[i]["penetration"])]
             else:
-                row += ["无更多数据" if t.get("orders") else "未覆盖", "—"]
+                row += ["—", "—"]
         rows.append(row)
     body += sub(
         "分桌型单品点击率 TOP20",
         view("按各桌型内点单桌数排序", "排名|" + "|".join(name + "|点击率" for name in TYPES), rows, [0, 2, 4, 6, 8]),
     )
-    body += p(
-        "每列分母为该桌型有效订单。"
-        + "、".join(f"{key}桌 {count(t.get('orders'))} 桌" for key, t in zip(TYPES, groups))
-        + "。恰好八人桌属于七人以上，不重复相加。"
-    )
+    body += segment_actions(facts)
     pairs = sorted(facts["pairs"], key=lambda r: -r["orders"])
 
     def pair_text(r):
@@ -510,32 +473,33 @@ def build(facts, answers):
             f"点前者的桌中有 {pct(r['aToB'])} 也点了后者，反向为 {pct(r['bToA'])}。"
         )
 
-    co = pair_text(pairs[0]) if pairs else "没有可核对的同桌共现记录，不能用单品点击率相乘代替。"
+    co = pair_text(pairs[0]) if pairs else "—"
     body += p("同桌共现分析 · " + co)
     if len(pairs) > 1:
         body += details("查看其余高频搭配（最多九组）", "".join(p(pair_text(r)) for r in pairs[1:10]))
-    body += explain(
-        "共现只说明点菜组合。"
-        + ("先在相同桌型试行一组搭配推荐，观察共现桌占比和桌均消费。" if pairs else "保留完整单号和明细后复查。")
-    )
-    pages.append(section(4, "点菜结构", body, intro="一桌点多份同一道菜，点击率只计一次。未覆盖的桌型不填零。"))
+    body += explain("在相同桌型试行一组搭配推荐，观察共现桌占比和桌均消费。" if pairs else "前厅收集逐桌菜品明细。")
+    pages.append(section(4,"点菜结构",body))
     body = sub(
         "每 10 元价格带的四种分布",
         view(
-            "左开右闭，10 元整计入第一档",
-            "价格带|道数占比|销量占比|营业额占比|毛利额占比|带毛利率",
+            "价格带贡献比较",
+            "价格带|道数占比|可核销量占比|营业额占比|毛利额占比|带毛利率",
             bands or [["缺售价范围", "—", "—", "—", "—", "—"]],
             [1, 2, 3, 4, 5],
         ),
     )
-    body += charts.mismatch(gaps) + p(
-        "图 4 用同一成本覆盖范围内的销量占比减毛利额占比，红色向右，绿色向左。"
-        "表中销量、营业额为全部入选项，毛利和毛利率只覆盖可核成本。"
-    )
+    for band in facts["bands"]:
+        if band.get("qty"):
+            methods.append(
+                f"{band['name']}价格带 · 全量销量占比 {pct(ratio(band['qty'], s['units']))}，"
+                f"有成本的销量占比 {pct(ratio(band.get('coveredQty'),s.get('coveredQty')))}，"
+                f"毛利贡献 {pct(ratio(band.get('profit'),gp))}。"
+            )
+    body += charts.mismatch(gaps)
     body += explain(
         price_text
         + (
-            "排查该带的定价、成本与规格组合，不能据差值直接提价。"
+            "核对该带的定价、成本与规格组合。"
             if largest and largest[1]
             else "先核对各档销量、成本覆盖和规格组合。"
         )
@@ -568,21 +532,18 @@ def build(facts, answers):
         "主食材覆盖（含【素】）",
         view("按核实的主料分组", "主食材|道数|道数占比|营业额占比|销量占比", ingredients, [1, 2, 3, 4]),
     )
-    body += explain(
-        f"已核对主料 {len(products) - unknown} 道，另有 {unknown} 道待确认。"
-        + (
-            "请厨政补齐原料标记，不从菜名推断主料。"
-            if unknown
-            else "核对每类的营业额与销量占比，区分结构依赖和采购风险。"
-        )
-    )
+    body += explain("厨政优先核实高营业额菜品的主料与供应商。" if unknown else "对照每类的营业额与销量占比，排查采购集中风险。")
     pages.append(section(5, "价格结构", body))
     rows = []
     for r in sections:
+        members = [x for x in products if x.get("section") == r["name"] and x.get("qty")]
+        units = {x.get("unit") for x in members}
+        unit = next(iter(units)) if len(units) == 1 else None
+        section_price = amount(ratio(r["revenue"], r["qty"])) + "/" + unit if unit else "—"
         ps = ratio(r.get("profit"), gp)
         rs = ratio(r["revenue"], rev)
         verdict = (
-            "待核同范围成本"
+            "—"
             if not full or ps is None or rs is None
             else "毛利贡献较高"
             if ps > rs
@@ -598,13 +559,13 @@ def build(facts, answers):
                 share(r["revenue"], rev),
                 share(r.get("profit"), gp),
                 pct(r.get("margin")),
-                amount(ratio(r["revenue"], r["qty"])),
+                section_price,
                 verdict,
             ]
         )
     body = sub(
         "各板块营业额与毛利额贡献",
-        p("板块菜均价按销量加权。只有全量可比时才对照两种贡献。")
+        p("优先复核高销售板块的毛利贡献。")
         + view(
             "板块贡献对照",
             "板块|道数|销量占比|营业额占比|毛利额占比|毛利率|板块菜均价|判定",
@@ -620,54 +581,48 @@ def build(facts, answers):
     missing = [
         r
         for r in products
-        if r.get("profit") is None or r.get("coveredRevenue") != r["revenue"] or r.get("coveredQty", r["qty"]) != r["qty"]
+        if r["qty"]>0 and (r.get("profit") is None or r.get("coveredRevenue") != r["revenue"] or r.get("coveredQty", r["qty"]) != r["qty"])
     ]
     negative = [r for r in products if r.get("profit") is not None and r["profit"] < 0]
-    focus = missing or negative or [top]
+    focus = sorted(missing,key=lambda x:dec(x["coveredRevenue"])-dec(x["revenue"])) or negative or [top]
     affected = total(missing, "revenue") - total(missing, "coveredRevenue")
     p0 = "核对成本版本和加工份数" if missing else "复核负毛利及损耗" if negative else "检查主销菜供货与规格一致性"
-    target_note = "测试假设的目标毛利率" if answers.get("testAssumptions") is True else "本次确认的目标毛利率"
+    target_note="单品目标毛利率"
+    gaps_by_section=sorted(((dec(x["revenue"])-dec(x["coveredRevenue"]),x["name"]) for x in sections if x.get("coveredRevenue") is not None),reverse=True)
+    priority = f"先对「{focus[0]['label']}」{p0}，由厨政与财务一起复核。"
+    if gaps_by_section and gaps_by_section[0][0]>0:
+        name=gaps_by_section[0][1]
+        priority=f"优先补齐「{name}」的成本卡，从{'、'.join([r['label'] for r in focus if r.get('section')==name][:3])}开始。"
     actions = [
         [
             "P0",
-            f"先对「{focus[0]['label']}」{p0}，由厨政与财务一起复核。",
-            f"{target_note} {pct(target)}" if target is not None else "待确认，观察成本覆盖率和毛利率",
+            priority,
+            f"{target_note} {pct(target)}" if target is not None else "复核单位成本",
         ],
-        ["P1", f"复看「{top['label']}」的桌型与同点菜品，按桌型记录推荐前后的差异。", "待确认，观察点击率和共现率"],
+        ["P1", f"复看「{top['label']}」的桌型与同点菜品，按桌型记录推荐前后的差异。", "点击率和共现率"],
         [
             "P2",
             (f"逐菜复核 {largest[0]} 的单份贡献和份量。" if largest else "补齐分档所需的售价与成本。")
             + "保持规格一致再复盘。",
-            "待确认，观察同范围销量和毛利贡献差",
+            "同范围销量和毛利贡献差",
         ],
     ]
     pages.append(
         section(
             7,
             "行动建议",
-            view("建议按核对顺序推进", "优先级|动作|量化目标", actions, []),
-            intro="以下是核对和试行建议，未获经营者确认的价格与去留均不执行。",
+            view("行动清单", "优先级|动作|跟踪指标", actions, []),
         )
     )
-    body = note(
-        f"成本异常 · 可核范围内负毛利 {len(negative)} 道。"
-        + ("、".join(str(r["label"]) for r in negative[:6]) if negative else "缺成本部分不在此项判定。"),
-        "warn",
-    )
-    body += note(
-        f"成本缺失 · {len(missing)} 道有缺口，涉及未覆盖营业额 {amount(affected)}。"
-        + "、".join(str(r["label"]) for r in missing[:6]),
-        "warn",
-    )
-    body += note(f"待确认处理 · {unknown} 道主料待确认。评级参考线、实际耗用和经营动作须另核。", "warn")
-    body += note(
-        f"{facts['start']} 至 {facts['end']} · {facts['scope']} · 事实版本 {facts['version']}。"
-        f"原始 {count(s['rawRows'])} 行，入选 {count(s['rows'])} 行。{coverage}"
-        "单点售价乘销量为结构营业额。售价减单份成本再乘销量为结构毛利，不代表净利润。"
-        "头腰尾按 AA、其余七格、CC 分组。价格带左开右闭，每档 10 元。四桌型点击率各用本组去重桌数，"
-        "共现率用全部有效桌数。无基准时不评分。"
-    )
-    pages.append(section(8, "数据边界与提示", body))
+    methods.append(f"成本异常 {len(negative)} 道，缺成本 {len(missing)} 道，涉及未覆盖营业额 {amount(affected)}。主料待核 {unknown} 道。")
+    if gp is None:
+        methods.append("成本未覆盖")
+    body = note(priority)
+    if negative:
+        body += sub("负毛利产品",p("、".join(r["label"] for r in negative[:6])+"。先核出品规格和加工份数，再核价。"))
+    if missing:
+        body += sub("优先补卡",p("、".join(r["label"] for r in focus[:6])))
+    pages.append(section(8,"成本复核与备货",body))
     checks = [
         ("营业额集中度", conc),
         ("产品形态", structure),
@@ -676,17 +631,15 @@ def build(facts, answers):
         ("三榜关系", ranking_text),
         ("价格贡献", price_text),
         ("板块分工", section_text),
-        ("数据完整性", coverage),
+        ("优先动作", priority),
     ]
     body = (
         '<ol class="diagnosis-questions">'
         + "".join(f"<li><strong>{e(k)}</strong>{e(v)}</li>" for k, v in checks)
         + "</ol>"
     )
-    body += p(f"{facts['store']} · {facts['start']} 至 {facts['end']}")
-    body += p(f"{facts['scope']} · 入选 {count(s['rows'])} 行 · 生成于 {date.today().isoformat()}")
-    pages.append(section(9, "问题清单", body, intro="按八项事实回看本期结构。需要采取的动作见第七章。"))
-    html = document(facts, "菜单盈利结构诊断报告", "产品 · 点菜 · 价格 · 板块", pages, status=basis + " · 评级待核")
+    pages.append(section(9,"问题清单",body))
+    html = document(facts,"菜单盈利结构诊断报告",f"「{top['label']}」贡献营业额 {amount(top['revenue'])}，占 {pct(shares[0])}。",pages,notes=methods)
     return html.replace("</head>", STYLE + "</head>", 1)
 
 

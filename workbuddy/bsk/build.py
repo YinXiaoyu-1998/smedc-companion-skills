@@ -602,7 +602,7 @@ def menu_files(selected: list[str]) -> dict[Path, InstallFile]:
         required = ["SKILL.md", "agents/openai.yaml"]
         if name == MENU_PREPARATION:
             required.extend(["requirements.txt", "scripts/prepare.py", "scripts/metrics.py", "scripts/read_pos.py",
-                             "scripts/read_smedc.py", "scripts/workbook.py"])
+                             "scripts/read_smedc.py", "scripts/workbook.py", "scripts/policy.py"])
         else:
             required.extend(["scripts/build_report.py", "scripts/report_ui.py", "assets/report.css",
                              "assets/report.js", "assets/smedc-seahorse.png"])

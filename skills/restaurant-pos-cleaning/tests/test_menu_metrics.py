@@ -116,6 +116,20 @@ class MenuFacts(unittest.TestCase):
         self.assertEqual({p["sku"] for p in f["products"]}, {"乙", "drink"})
         self.assertEqual({e["sales"] for e in f["exclusions"]}, {10, 30})
 
+    def test_same_drink_can_play_different_roles_and_packaging_stays_separate(self):
+        for enterprise, basis, role, revenue in (
+            ("甲企业", "agent", "core", 80),
+            ("乙企业", "operator", "accompaniment", 70),
+        ):
+            data = menu()
+            data["items"][0].update(sku="drink", name="特色麦啤")
+            data["items"][1].update(sku="box", name="打包盒（小）")
+            rules = {"productRoles": [{"sku": "drink", "role": role, "basis": basis}]}
+            f = prepare(data, dict(SCOPE, enterprise=enterprise), rules=rules)
+            self.assertEqual(f["summary"]["revenue"], revenue)
+            self.assertNotIn("box", {r["sku"] for r in f["products"]})
+            self.assertEqual(any(r["sku"] == "drink" for r in f["products"]), role == "core")
+
     def test_recognition_merges_only_pure_size_and_unions_clicks(self):
         data = menu()
         for i, spec in enumerate(("小份", "大份")):

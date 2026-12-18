@@ -100,7 +100,14 @@ class Diagnosis(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             inputs = Path(folder) / "本地事实.json"
             out = Path(folder) / "诊断报告.html"
-            inputs.write_text(json.dumps(f), encoding="utf-8")
+            import hashlib
+            f = dict(f, source="pos", rulesVersion="menu-facts.v2", fingerprint="test-scope")
+            file = inputs
+            file.write_text(json.dumps(f), encoding="utf-8")
+            scope = {k: f[k] for k in ("store", "enterprise", "start", "end", "source")}
+            receipt = {k: f[k] for k in ("version", "source", "rulesVersion", "mode", "fingerprint")}
+            receipt.update(scope=scope, files={file.name: hashlib.sha256(file.read_bytes()).hexdigest()})
+            file.with_name("manifest.json").write_text(json.dumps(receipt), encoding="utf-8")
             r = subprocess.run(
                 [sys.executable, str(SCRIPT), "--facts", str(inputs), "--output", str(out)],
                 cwd=folder,
@@ -126,7 +133,13 @@ class Diagnosis(unittest.TestCase):
         self.assertIn("共现 4 桌，占全部有效桌数 20.0%", report)
         self.assertIn("前 10 道贡献营业额 74.0%", report)
         self.assertIn("2.5 元", report)
-        self.assertIn("评级待核", report)
+        main, footer = report.split('<footer id="quality">')
+        self.assertIn("本期经营重点", main)
+        self.assertNotIn("评级待核", main)
+        self.assertIn("数据口径与排除范围", footer)
+        self.assertNotIn("分母为", main)
+        self.assertNotIn("无更多数据", main)
+        self.assertNotIn("未覆盖", main)
 
     def test_partial_and_incompatible(self):
         f = sample()

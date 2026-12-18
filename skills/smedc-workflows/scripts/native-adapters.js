@@ -1196,8 +1196,14 @@
     const row = identity.dataset === "cost_cards";
     if (link.job.kind !== (row ? "row_import" : "partition_import"))
       throw new Error("Unexpected menu job type");
-    const proof = await queryImportReceipt(link.job);
-    const status = row ? proof.importBatch.status : proof.status;
+    // The action lookup can carry a durable publication proof after the job
+    // details have expired. The server checks this proof again when recording.
+    if (typeof link.job.id !== "string" || !link.job.id) throw new Error("Missing menu job ID");
+    let status = link.job.status;
+    if (status !== (row ? "applied" : "published")) {
+      const proof = await queryImportReceipt(link.job);
+      status = row ? proof.importBatch.status : proof.status;
+    }
     const success = status === (row ? "applied" : "published");
     if (!success && !["failed", "rejected", "cancelled", "expired"].includes(status))
       return { state: "pending", actionId, reconcile: true };

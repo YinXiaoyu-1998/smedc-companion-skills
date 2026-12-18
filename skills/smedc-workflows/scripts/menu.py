@@ -3,6 +3,7 @@
 from collections import defaultdict
 from datetime import date, datetime, timedelta
 import hashlib
+import re
 from zoneinfo import ZoneInfo
 
 from workflow import digest, regular
@@ -106,7 +107,7 @@ def weekly_state(value, scope, updates):
     return row["status"], row
 
 
-def intent(value):
+def intent(value, *, zero=False):
     """Re-derive a single claimed scope and bind it to the checked local original."""
     run = value["run"]
     scope = dict(daily_scopes(run["snapshot"]))[value["scopeId"]]
@@ -133,6 +134,18 @@ def intent(value):
                 "storeNames": scope["sourceStoreNames"], "accountRef": scope["accountRef"], "group": scope["group"]}
     if base == "coupon_redemptions":
         expected["partial"] = base != dataset
+    if zero:
+        if (dataset in WEEKLY or source["scope"] != expected or source.get("status") != "observed_zero"
+                or type(source.get("rowCount")) is not int or source["rowCount"] != 0
+                or source.get("filePath") or not re.fullmatch("[0-9a-f]{64}", source.get("evidenceHash",""))
+                or observed.date().isoformat() != run["snapshot"]["executionDate"]):
+            raise ValueError("A complete, matching zero-result query is required")
+        proof = {"version":1, "rowCount":0, "complete":True, "accountRef":scope["accountRef"],
+                 "sourceStoreName":scope["sourceStoreNames"][0], "observedAt":source["observedAt"],
+                 "filters":FILTERS[base]}
+        # Never turn a conflict response into consent to retire a positive partition.
+        return {"dataset":dataset, "storeName":scope["storeNames"][0], "date":day,
+                "evidenceHash":source["evidenceHash"], "status":"observed_zero","zeroSource":proof}
     if source["scope"] != expected or source["status"] != "verified" or source["rowCount"] <= 0:
         raise ValueError("Verified menu original does not match frozen task")
     path = regular(source["filePath"])

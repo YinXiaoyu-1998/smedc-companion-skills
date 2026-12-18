@@ -19,7 +19,7 @@ from report_ui import (
     section,
     sub,
     table,
-    write_report,
+    write_report, segment_actions, unit_label,
 )
 from slimming import diagnose, number, ratio
 
@@ -40,7 +40,7 @@ CHAPTERS = (
 
 def distribution(title, counts, total):
     if not total:
-        return note("没有足够的可比规格，暂不计算分布。", "warn")
+        return note("先核实在售规格及销售记录。", "warn")
     labels = [(f"{pct(ratio(Decimal(v), total))} {k}", v) for k, v in counts.items()]
     return bars(title, labels, unit=" 道", digits=0) + table(
         ["分档", "道数", "占菜单道数"],
@@ -56,8 +56,8 @@ def detail(rows):
             [
                 r["label"],
                 r["section"],
-                num(r["qty"]),
-                num(r["daily"]),
+                unit_label(r),
+                unit_label(r,"daily"),
                 money(r["revenue"]),
                 money(r["profit"] if r["complete"] else None),
                 r["abc"] or "待核",
@@ -111,7 +111,7 @@ def board():
 
 def render(facts, answers):
     result = diagnose(facts, answers)
-    assumed = answers.get("testAssumptions") is True
+    notes=["日销量按已核营业日计算。八人桌建议数按适用板块的桌均点菜数乘 5 向上取整，招牌必点按现有数保留。", "静态移除保留原分档，未计顾客转点。退出产品的原营业额与毛利额为历史贡献。"]
     rows, exits = result["rows"], result["exits"]
     plates, minimum = result["plates"], result["minimum"]
     b, a = result["before"], result["adjusted"]
@@ -120,8 +120,12 @@ def render(facts, answers):
     groups, review = result["groups"], result["review"]
     count, ref = len(rows), result["threshold"]
     zero, sporadic = freq["在册零销量"], freq["零星在售"]
-    full = number(facts["summary"].get("coverage")) == 1
-    window = f"{minimum} 至 {minimum + 15} 道" if minimum is not None else "缺少八人桌板块证据，区间待核"
+    known_roster=bool(facts.get("rosterComplete"))
+    window=f"{minimum} 至 {minimum+15} 道" if minimum is not None else "按餐段逐板块复核"
+    if minimum is None:
+        notes.append("缺少完整八人桌依据或板块在售范围，暂不合计全菜单建议道数。")
+    if not known_roster:
+        notes.append("全期可售名册未齐，零销量总数未知。")
     protected_known = "protected" in answers
     pages = []
 
@@ -130,28 +134,22 @@ def render(facts, answers):
 
     proposed = f"{len(exits)} 道" if protected_known and count else "待确认"
     overview = (
-        f"在 {count} 道可核对规格中，先复核 {len(review)} 道，拟退出 {proposed}。"
+        f"本期分析 {count} 个规格，优先复核 {len(review)} 个。" + (f"拟退出 {proposed}。" if protected_known else "")
         if count
         else "未取得可分析的规格。先核对身份、期间和授权。"
     )
     body = kpis(
         [
-            ("分析规格", count, "规格分别计数"),
+            ("分析规格",count,"个"),
             ("结构营业额", money(b["revenue"]) if count else "—", "元"),
-            ("可核算毛利额", money(b["profit"]), "元"),
-            ("加权毛利率", pct(b["margin"]), "同一可核算范围"),
-            ("CC 道数", num(b["cc"], 0), "仅有效分档"),
-            ("拟退出", proposed, "待门店确认"),
+            ("配方模拟毛利额" if facts["mode"]=="simulation" else "可核毛利额", money(b["profit"]), "元"),
+            ("配方模拟毛利率" if facts["mode"]=="simulation" else "可核毛利率", pct(b["margin"]), ""),
+            ("CC 道数", num(b["cc"], 0), "道"),
+            ("拟退出", proposed, ""),
         ]
     )
-    if assumed:
-        body += note(
-            "测试假设。保护与观察名单、帅将身份、毛利目标和补充属性只用于试算，未获经营者确认。", "warn"
-        )
     if not protected_known:
-        body += note("请确认不能调整的菜品。未提供保护名单前，只展示诊断和补证项。", "warn")
-    if not full:
-        body += note("成本覆盖不完整。毛利和 ABC 仅反映可核算部分，缺少成本的菜仍保留销售事实。", "warn")
+        notes.append("本轮未提供保护名单。")
     body += sub(
         "五项核心判断",
         table(
@@ -159,36 +157,26 @@ def render(facts, answers):
             [
                 ["道数", window],
                 ["双维贡献", f"{sum(bool(r['abc']) for r in rows)} 道有有效分档，优先复查双低贡献菜。"],
-                ["日销量", f"已证实零销量 {zero} 道，另有 {sporadic} 道零星在售。"],
+                ["日销量",f"零星在售 {sporadic} 个规格。" + (f"全期可售零销量 {zero} 个规格。" if known_roster or zero else "")],
                 [
                     "毛利率",
-                    f"有 {levels['极低毛利']} 道落在极低档。" if ref is not None else "未取得可靠基准。",
+                    f"有 {levels['极低毛利']} 道落在极低档。" if ref is not None else "先定单品目标毛利率。",
                 ],
-                ["同质化", f"核实 {len(groups)} 个重叠组，未核实主料或味型的产品不判重。"],
+                ["同质化", f"复核 {len(groups)} 个重叠组的用途与售价。" if groups else "按板块核对相近产品的顾客用途。"],
             ],
         ),
     )
-    page(body, "各维度来自同一期间。先看缺口，再看哪些规格具备调整依据。")
+    page(body,"优先检查低频产品能否由同板块菜品承接。")
 
     body = ""
     if plates and any(p["delta"] is not None for p in plates):
         body = bars(
             "板块道数差额 · 实际减建议最少",
-            [(p["name"], p["delta"]) for p in plates],
+            [(p["name"], p["delta"]) for p in plates if p["delta"] is not None],
             unit=" 道",
             digits=0,
         )
-    body += sub(
-        "判定标准",
-        table(
-            ["检查项", "应用规则"],
-            [
-                ["选择空间", "恰好八人桌每桌平均点菜道数乘 5，逐板块向上取整。"],
-                ["招牌必点", "按实际道数保留，不压缩。"],
-                ["差额", "多 3 道起为超配，少 2 道起为不足，其余正常。"],
-            ],
-        ),
-    )
+    body+=segment_actions(facts)
     if plates:
         body += table(
             ["板块", "实际", "八人桌均道数", "建议最少", "差额", "判断", "复核次序"],
@@ -211,12 +199,13 @@ def render(facts, answers):
         (
             f"恰好八人桌 {result['eight']} 桌。建议范围为 {window}。"
             if minimum is not None and result["eight"]
-            else "缺少完整八人桌依据，不能用七人以上桌代替。"
+            else "按餐段和桌型安排菜单复盘。"
         ),
     )
 
     abc = Counter(r["abc"] or "未分档" for r in rows)
-    body = note("第一位看营业额，第二位看毛利额。只复用本次有效的双维分档。")
+    notes.append("双维 ABC 第一位看营业额，第二位看毛利额。")
+    body = ""
     body += distribution("各档规格分布", dict(sorted(abc.items())), count)
     if any(r["abc"] for r in rows):
         body += kpis(
@@ -230,18 +219,18 @@ def render(facts, answers):
             ]
         )
     body += sub(
-        "结论与动作", note("把 CC 与低日销交叉核对。未分档产品先查成本和双维阈值，不推定低贡献。")
+        "结论与动作", note("把 CC 与低日销交叉核对。未分档产品先补成本资料。")
     )
-    page(body, f"未分档 {abc['未分档']} 道。只对同范围的营业额和毛利额作结构判断。")
+    page(body, f"双低贡献产品有 {abc['CC']} 道。" if count>abc["未分档"] else "优先检查点击与销售表现。")
 
-    scope = ("在册零销量", "零星在售", "日销 1 至 2 份", "日销超过 2 份", "不判定")
-    body = distribution("按实际营业天数计算", {k: freq[k] for k in scope}, count)
+    scope = ("在册零销量", "零星在售", "日销 1 至 2 份", "日销超过 2 份", "按原单位跟踪", "不判定")
+    body = distribution("日销量分布", {k: freq[k] for k in scope if k!=scope[0] or known_roster or zero}, count)
     body += table(
         ["关注点", "结论", "依据与动作"],
         [
             [
-                "日销不足 1 份",
-                f"{zero + sporadic} 道，占 {pct(ratio(Decimal(zero + sporadic), count))}",
+                "正日销不足 1 份",
+                f"{sporadic} 道，占 {pct(ratio(Decimal(sporadic), count))}",
                 "核对全期可售证据与零星需求。",
             ],
             [
@@ -255,15 +244,16 @@ def render(facts, answers):
     low = [r for r in rows if r["frequency"] in scope[1:3]]
     if low:
         body += sub("正销量低频明细", detail(sorted(low, key=lambda r: r["daily"])))
-    page(body, f"已证实 {zero} 道在册零销量。{sporadic} 道虽不足每天一份，仍有真实需求。")
+    weighted = [r for r in rows if r["frequency"]=="按原单位跟踪"]
+    if weighted:
+        body += sub("分单位跟踪", table(["规格","日销量","点单桌数","点单天数","每点单桌营业额"],
+            [[r["label"],unit_label(r,"daily"),r.get("orders"),r.get("orderDays"),money(r.get("revenuePerOrder"))] for r in weighted],
+            numeric=(1,2,3,4)))
+    page(body,f"{sporadic} 个正销量规格日均不足一个销售单位。")
 
     source = "本轮完整样本的加权替代线" if result["fallback"] else "门店理论毛利率"
-    body = note(
-        f"{source}为 {pct(ref)}，低于 {pct(ref - Decimal('.05'))} 为极低毛利，等于该线仍在低毛利档。"
-        if ref is not None
-        else "基准待确认。部分成本样本不代替全菜单理论线。",
-        "info" if ref is not None else "warn",
-    )
+    notes.append(f"{source} {pct(ref)}，低于该线 5 个百分点以上为极低毛利。")
+    body = ""
     if ref is not None:
         body += distribution(
             "毛利率分布",
@@ -279,7 +269,7 @@ def render(facts, answers):
                 f"{len(high)} 道" if ref is not None else "待核",
                 "先核对成本和规格，再测调价，不下架。",
             ],
-            ["无正营业额", f"{levels['无正营业额']} 道", "不计算毛利率，不补零。"],
+            ["无正营业额", f"{levels['无正营业额']} 道", "核实在售状态和定价。"],
         ],
     )
     page(body, "高频低毛利产品先保留客流。复核配方与份量后，再讨论价格。")
@@ -303,18 +293,18 @@ def render(facts, answers):
                     sec,
                     ingredient,
                     flavor,
-                    f"({10 * (band - 1)}, {10 * band}] 元",
+                    f"({10 * (band - 1)}, {10 * band}] 元" + (f"/{unit}" if unit else ""),
                     "、".join(r["label"] for r in members),
                     "优先核实合并空间" if len(members) >= 4 else "核对功能与客群差异",
                 ]
-                for (sec, ingredient, flavor, band), members in groups.items()
+                for (sec, ingredient, flavor, band, unit), members in groups.items()
             ],
         )
     body += sub(
         "结论与动作",
-        note("2–3 道为轻度，4–5 道为中度，6 道起为重度。先看功能差异，单凭食材不能认定重复。"),
+        note("先比较客群和功能差异，再决定同质产品的合并顺序。"),
     )
-    page(body, f"{complete} 道具备比对属性，{count - complete} 道至少缺一项。没有证据的规格不参与判重。")
+    page(body, f"逐组核对 {len(groups)} 组相近产品。" if complete else "优先核对主料、味型和用途。")
 
     removed = [r for r in rows if r["id"] in exits]
     body = note("先保留招牌与保护菜，再核实新品观察期。比较低频、贡献与板块空间，最后确认承接菜。")
@@ -338,10 +328,10 @@ def render(facts, answers):
                     [
                         [
                             r["label"],
-                            num(r["daily"]),
+                            unit_label(r,"daily"),
                             money(r["profit"]),
                             exits[r["id"]]["successor"]["label"],
-                            num(exits[r["id"]]["successor"]["qty"]),
+                            unit_label(exits[r["id"]]["successor"]),
                             money(exits[r["id"]]["successor"]["profit"]),
                             exits[r["id"]]["reason"],
                         ]
@@ -351,26 +341,22 @@ def render(facts, answers):
                 ),
             )
     if not removed:
-        body += note("本轮没有形成可核对的退出组合，不执行调整。")
+        body += note("本轮先保留现有规格，逐一核对承接关系。")
     if review:
         body += sub(
-            "证据不足，暂不拟退出",
+            "复核顺序",
             table(
                 ["菜品与规格", "先核对"],
                 [[r["label"], review[r["id"]]] for r in rows if r["id"] in review],
             ),
         )
-    page(body, "拟退出品原有收入与毛利属于历史贡献暴露，不代表节约成本或未来利润增长。")
+    page(body, "按板块列出拟退出产品和承接菜。")
 
     in_review = [r for r in rows if r["id"] in observing]
     body = (
         detail(in_review)
         if in_review
-        else note(
-            ("假设无观察项。" if assumed else "已确认无观察项。")
-            if "observe" in answers
-            else "未提供观察名单，不从菜名猜测上新时间。"
-        )
+        else note("登记新品的首售日、观察周期与复评日期。")
     )
     body += sub(
         "复评安排",
@@ -382,7 +368,7 @@ def render(facts, answers):
         body += sub("本轮保护菜 · 不进入退出或观察", detail([r for r in rows if r["id"] in protected]))
     page(
         body,
-        ("按测试名单演示保护。" if assumed else "按本轮提供的名单执行保护。") + "保护期未满不触发退出。",
+        "为新品安排陈列、供应和试吃。",
     )
 
     body = ""
@@ -392,7 +378,7 @@ def render(facts, answers):
             [
                 [
                     r["label"],
-                    num(r["daily"]),
+                    unit_label(r,"daily"),
                     money(r["price"]),
                     money(r["cost"]),
                     pct(r["margin"]),
@@ -403,11 +389,12 @@ def render(facts, answers):
             numeric=(1, 2, 3, 4),
         )
     else:
-        body += note("本轮未识别到证据齐全的高频极低毛利产品。")
+        body += note("跟踪主销菜的配方变动与出品份量。")
     for group, title in [(scope[0], "在册零销量"), (scope[1], "零星在售")]:
         batch = [r for r in rows if r["frequency"] == group]
-        body += sub(title, detail(batch) if batch else note("没有可列明的记录。"))
-    page(body, "零销量先核实实际可售和套餐去向。有销量的菜不并入零销量清单。")
+        if batch or (group == scope[0] and known_roster):
+            body += sub(title, detail(batch) if batch else note("全期在售产品都有销量。"))
+    page(body,"先核高频低毛利规格的成本与份量。")
 
     body = ""
     if rows:
@@ -443,12 +430,11 @@ def render(facts, answers):
                 ]
             ],
         )
-        body += note("按原分档固定比较，未假设承接销量。帅将名单不全时不报相关占比。")
         if result["flags"]:
             body += note("请换组复算。" + "、".join(result["flags"]) + "。", "warn")
     if not exits:
-        body += note("没有满足条件的候选，不生成调整后数字。请先核实板块空间、保护名单和承接关系。")
-    page(body, "仅模拟静态移除，不预测转单、涨价收益或需求变化。")
+        body += note("请先核实板块空间、保护名单和承接关系。")
+    page(body,"复查调整前后的结构与毛利变化。")
 
     body = ""
     if rows:
@@ -478,7 +464,7 @@ def render(facts, answers):
                     r["station"],
                     r["minutes"],
                     r["abc"] or "待核",
-                    num(r["daily"]),
+                    unit_label(r,"daily"),
                     pct(r["margin"]),
                     "保护"
                     if r["id"] in protected
@@ -498,19 +484,9 @@ def render(facts, answers):
             ],
             numeric=(6, 8, 9),
         )
-    body += board() + note(
-        f"本期按 {facts['days']} 天计算日销。按规格比较标价结构和同期成本，属性仅用本轮已核资料。经营者确认前不执行改价或下架。"
-    )
-    page(body, f"逐项复查 {count} 道规格。未提供的主料、味型、功能、档口和工时保留待核。")
-    status = (
-        "待确认预览"
-        if not protected_known or not full or minimum is None or not count
-        else "精简候选 · 待门店确认"
-    )
-    if assumed:
-        status = "测试假设 · 非经营者确认"
-    overview = ("按本轮测试参数试算。" if assumed else "") + overview
-    return document(facts, "菜单 SKU 精简", overview, pages, status=status)
+    body += board()
+    page(body,f"逐项复查 {count} 个规格。")
+    return document(facts, "菜单 SKU 精简", overview, pages, notes=notes)
 
 
 def main():

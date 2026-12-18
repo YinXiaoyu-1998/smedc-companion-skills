@@ -8,6 +8,7 @@ from decimal import Decimal, InvalidOperation
 
 from lineup import amount, div, plan
 from report_ui import (
+    unit_price,
     bars,
     document,
     e,
@@ -20,6 +21,7 @@ from report_ui import (
     section,
     sub,
     table,
+    unit_label,
     write_report,
 )
 
@@ -32,7 +34,7 @@ CHAPTERS = (
     "分桌型点菜模拟",
     "一帅九将产品选择理由与独特卖点",
     "周、月、季营业额预估",
-    "岗位看板与口径说明",
+    "岗位看板",
 )
 QUADRANTS = ("帅和将都点", "只点将", "只点帅", "都没点")
 SCORE = (
@@ -243,10 +245,12 @@ def render(facts, answers):
     r = plan(facts, answers)
     menu, actual, best = r["menu"], r["actual"], r["best"]
     current, floor, options = r["current"], r["floor"], r["options"]
-    assumed = answers.get("testAssumptions") is True
     s = facts["summary"]
     sales = amount(s["revenue"])
-    avg = div(sales, amount(s["units"]))
+    units = {p.get("unit") for p in facts["products"] if p.get("qty")}
+    avg = div(sales, amount(s["units"])) if len(units)==1 else None
+    unit = next(iter(units)) if len(units)==1 else None
+    margin_name = "配方模拟毛利率" if facts["mode"] == "simulation" else "可核毛利率"
     gp = amount(s.get("profit")) if amount(s.get("coverage")) == 1 else None
     floor_text = pct(floor) if floor is not None else "待确认"
     labels = sell_lines(answers, r["mapping"])
@@ -272,29 +276,16 @@ def render(facts, answers):
     def page(body, intro=""):
         pages.append(section(len(pages) + 1, CHAPTERS[len(pages)], body, intro=intro))
 
-    if current:
-        now = ("假设基线帅为" if assumed else "本轮提供的帅为") + current[0]["label"] + "。"
-    elif "champion" in answers:
-        now = "假设当前没有帅。" if assumed else "本轮明确没有现任帅。"
-    else:
-        now = "现任帅尚未确认，不能由招牌板块代定。"
+    now = ("现任帅 · " + current[0]["label"]) if current else ("门店尚无现帅" if "champion" in answers else "本期产品结构")
     cards = [
-        ("有效桌数", num(s.get("orders"), 0), "独立结账桌"),
+        ("有效桌数", num(s.get("orders"), 0), "桌"),
         ("认知产品", len(menu), f"{len(facts['products'])} 个规格"),
         ("结构营业额", money(sales), "元"),
-        ("全店加权均价", money(avg), "元 / 份"),
-        ("可核算毛利率", pct(s.get("margin")), "仅有效成本范围"),
-        ("单品达标线", floor_text, "本轮测试假设" if assumed else "门店目标"),
+        ("点单最高",pct(max((p["click"] for p in menu.values() if p["click"] is not None),default=None)),"点击率"),
+        (margin_name, pct(s.get("margin")), ""),
+        ("单品达标线", floor_text, ""),
     ]
     body = kpis(cards)
-    if amount(s.get("coverage")) != 1:
-        body += note("个别单点产品没有同期有效成本，继续展示点单事实，不作全店利润判断。", "warn")
-    if assumed:
-        body += note(
-            "测试假设。帅将身份、毛利线、增幅及补充属性仅用于本次试算，均未获经营者确认。", "warn"
-        )
-    if missing:
-        body += note("仍缺 " + "、".join(missing) + "。只展示有依据的部分。", "warn")
     if current:
         body += table(
             [
@@ -313,7 +304,7 @@ def render(facts, answers):
                 [
                     role(i),
                     p["label"],
-                    money(p["price"]),
+                    unit_price(p),
                     p["section"],
                     p["ingredient"],
                     pct(p["click"]),
@@ -342,8 +333,8 @@ def render(facts, answers):
                     [
                         p["label"],
                         m["label"],
-                        money(m["price"]),
-                        num(m["qty"]),
+                        unit_price(m),
+                        unit_label(m),
                         money(m["revenue"]),
                         num(p["orders"], 0),
                     ]
@@ -392,20 +383,18 @@ def render(facts, answers):
                     else "低于 50%，先核实只点帅和只点将的桌次。"
                 )
             )
-        else:
-            body += note("缺少逐单证据或没有配将，内部联动率不计算。")
-    else:
-        body += note("未取得完整的现有组合，无法核对组合贡献和内部联动率。备选组合另行测算。")
-    page(body, "基线使用测试假设。" if assumed else "只检验已提供的角色，不用算法候选补写现状。")
+    if not body:
+        body = note("先比较本店点单表现，再挑选带动搭配的产品。")
+    page(body)
 
-    headline = (
-        f"双项达标池 {len(r['pool'])} 道，单项补位池 {len(r['reserve'])} 道。目标 {seats} 席，本轮可列 {len(team)} 席。"
-        if floor is not None
-        else "毛利率线未确认，不划达标池。"
-    )
+    headline = f"建议以「{team[0]['label']}」为帅，配 {len(team)-1} 道将。" if team else "先从高点击产品里挑选主推菜。"
+    if answers.get("heroPick") is not None:
+        headline = f"围绕指定帅「{team[0]['label']}」搭配 {len(team)-1} 道将。"
+    if floor is not None:
+        headline += f"双项达标 {len(r['pool'])} 道，单项补位 {len(r['reserve'])} 道。"
     body = ""
-    if len(team) < seats:
-        body += note("候选证据不足，空位不以未知成本或未核实点击率补齐。", "warn")
+    if len(team)<seats and team:
+        body += note(f"保留 {seats-len(team)} 个空位，优先试菜和复评。")
     if team:
         body += table(
             [
@@ -426,7 +415,7 @@ def render(facts, answers):
                     p["label"],
                     p["ingredient"],
                     p["section"],
-                    money(p["price"]),
+                    unit_price(p),
                     pct(div(p["revenue"], sales)),
                     pct(p["click"]),
                     pct(p["margin"]),
@@ -439,9 +428,9 @@ def render(facts, answers):
         )
         if any(len(p["members"]) > 1 for p in team):
             body += table(
-                ["产品", "规格", "单价", "份数", "营业额"],
+                ["产品", "规格", "单价", "销量", "营业额"],
                 [
-                    [p["label"], m["label"], money(m["price"]), num(m["qty"]), money(m["revenue"])]
+                    [p["label"], m["label"], unit_price(m), unit_label(m), money(m["revenue"])]
                     for p in team
                     for m in p["members"]
                 ],
@@ -481,7 +470,7 @@ def render(facts, answers):
         "将的人工判断七项",
         '<div class="columns">'
         + "".join(
-            f"<article><strong>G{i}　{k}</strong><p>{q}？待门店复核。</p></article>"
+            f"<article><strong>G{i}　{k}</strong><p>{q}？</p></article>"
             for i, (k, q) in enumerate(manual, 1)
         )
         + "</div>",
@@ -491,13 +480,13 @@ def render(facts, answers):
         (
             f"本案 {best['passed']} 道同时达标，其余为定位保留或补位候选。"
             if best
-            else "尚未形成可评估的核心组合。"
+            else "先核对下列七项，再确定主推搭配。"
         ),
     )
 
     if options:
         body = table(
-            ["备选帅", "比较依据", "配套将", "达标数", "组合毛利率", "营业额占比", "联动率", "相对首案"],
+            ["备选帅", "比较依据", "配套将", "达标数", "组合毛利率", "营业额占比", "联动率", "相对主案"],
             [
                 [
                     o["team"][0]["label"],
@@ -508,7 +497,7 @@ def render(facts, answers):
                     pct(o["share"]),
                     pct(o["link"]),
                     num((o["link"] - best["link"]) * 100) + " 个百分点"
-                    if o["link"] is not None and best["link"] is not None
+                    if best and o["link"] is not None and best["link"] is not None
                     else "—",
                 ]
                 for o in options
@@ -524,33 +513,26 @@ def render(facts, answers):
                 ],
                 unit="%",
             )
-        if len(options) < 2:
-            body += note("可核实的候选不足两道，不增列假设人选。", "warn")
         for o in options:
             h = o["team"][0]
-            body += sub(
-                h["label"],
-                note(
-                    f"点击率 {pct(h['click'])}，毛利率 {pct(h['margin'])}。"
-                    + verdict(h, floor)
-                    + "。"
-                    + (
-                        "若按定位保留，需由配套将平衡毛利。"
-                        if h["score"] != 2
-                        else "继续核实供给与客人认知。"
-                    )
-                ),
-            )
+            body += sub(h["label"], note(f"点击率 {pct(h['click'])}，单品毛利率 {pct(h['margin'])}。{verdict(h,floor)}。"))
             body += score_card(h["label"])
-        body += note(
-            "每项 1 分。门店可自定义评审标准。请确认是否将首案产品定为帅，是否还有系列或其他产品同作帅。"
-        )
     else:
-        body = note("请先补齐毛利线和同范围的成本、点单桌数。没有足够依据推荐新帅。")
-    page(
-        body,
-        ("优先比较 " + team[0]["label"] + "。换帅需连同配套将重新检验。" if team else "新帅待确认。"),
-    )
+        body = note("用点击率和毛利率筛选首批备选，再逐道安排试吃。")
+    if best:
+        decision = f"主案选「{team[0]['label']}」为帅，依据为{r['selectionReason']}。"
+        if best["link"] is not None:
+            decision += f"帅将同点 {best['quadrants'][0]} 桌，联动率 {pct(best['link'])}。"
+            other = max((o for o in options if o is not best and o["link"] is not None), key=lambda x:x["link"],default=None)
+            if other:
+                swing = (other["link"]-best["link"])*100
+                decision += (f"换成「{other['team'][0]['label']}」，历史联动率"
+                             + (f"{'高' if swing>0 else '低'} {num(abs(swing))} 个百分点。" if swing else "持平。"))
+        if team[0]["score"]!=2:
+            decision += "优先搭配高贡献产品，跟踪组合毛利。"
+    else:
+        decision = "先围绕高点击产品核对出品和毛利，再确定帅位。"
+    page(body,decision)
 
     if best:
         original = compare_checks(actual or {}, s)
@@ -583,18 +565,13 @@ def render(facts, answers):
             body += note("全素选择空间不足，先核实可补位的素菜。", "warn")
         if any(x > 2 for k, x in food.items() if k != "主料待核"):
             body += note("候选不足时已放宽同类主料上限，需重新核实席位。", "warn")
-        if best["share"] is not None and best["share"] * Decimal("1.15") < Decimal(".5"):
-            body += note(
-                f"按自然贡献提高 15% 试算，占比仅 {pct(best['share'] * Decimal('1.15'))}。需复查产品覆盖与客流。",
-                "warn",
-            )
     else:
-        body = note("组合尚未形成，结构差异与联动变化待核。")
-    page(body, "新结构在同一批历史桌次上重算，不代表更换菜单后的销售结果。")
+        body = note("优先比较畅销品、主料重复度和价格梯度。")
+    page(body)
 
     body = (
         table(
-            ["人数", "桌数", "桌数占比", "点菜道数", "桌均份数", "桌均消费", "人均消费"],
+            ["人数", "桌数", "桌数占比", "点菜道数", "桌均销量", "桌均消费", "人均消费"],
             [
                 [
                     t["name"],
@@ -610,15 +587,13 @@ def render(facts, answers):
             numeric=(1, 2, 3, 4, 5, 6),
         )
         if r["tables"]
-        else note("缺少分桌型点菜记录，未模拟桌均与人均。")
+        else note("按桌型收集点菜组合，分别设计双人和多人搭配。")
     )
-    if not r["hasEight"]:
-        body += note("未取得恰好八人桌的样本。七人以上桌不能替代。")
-    page(body, "仅展示有真实桌次的组别。未确定新组合时，消费模拟留空。")
+    page(body)
 
     sales_rows = []
     for i, p in enumerate(team):
-        rank = 1 + sum(other["click"] > p["click"] for other in team)
+        rank = 1 + sum(other["click"] is not None and other["click"] > p["click"] for other in team) if p["click"] is not None else "—"
         reason = (
             best["reasons"][p["id"]]
             + f"。点击率 {pct(p['click'])}，组内第 {rank}，毛利率 {pct(p['margin'])}。"
@@ -633,7 +608,7 @@ def render(facts, answers):
                 p["ingredient"],
                 p["section"],
                 reason,
-                labels.get(p["id"], "待门店核实"),
+                labels.get(p["id"], "—"),
             ]
         )
     body = (
@@ -642,7 +617,7 @@ def render(facts, answers):
             sales_rows,
         )
         if sales_rows
-        else note("没有选定组合，不编写产品卖点。")
+        else note("围绕主料、工艺和就餐场景准备一线推荐语。")
     )
     page(body)
 
@@ -670,8 +645,8 @@ def render(facts, answers):
                 [
                     "菜名",
                     "日收入目标",
-                    "日需份数",
-                    "历史日均份数",
+                    "日需销量",
+                    "历史日均销量",
                     "所需点击率",
                     "点击率差（百分点）",
                     "复核动作",
@@ -680,8 +655,8 @@ def render(facts, answers):
                     [
                         t["product"]["label"],
                         money(t["day_sales"]),
-                        num(t["need"]),
-                        num(t["ability"]),
+                        unit_label({**t, "unit":t["product"].get("unit")}, "need"),
+                        unit_label({**t, "unit":t["product"].get("unit")}, "ability"),
                         pct(t["required"]),
                         num(t["gap"] * 100),
                         "复核目标与客流"
@@ -696,36 +671,19 @@ def render(facts, answers):
             ),
         )
     else:
-        body = note(
-            "没有月增幅，不能把未回答当作持平。"
-            if r["growth"] is None
-            else "组合、营业天数或独立桌数不足，暂不拆解目标。",
-            "warn",
-        )
-    page(body, "增长目标只用于试算，日需份数不等同于已确认的备货量。")
-
-    body = board() + sub(
-        "口径说明（全篇通用）",
-        note(
-            "按实际产品身份汇总，同桌重复点同一菜只计一次。点击率和内部联动率均除以全部有效桌数，联动要求同时点帅和至少一道将。达标只看点击率超过 10% 且毛利率超过单品线。"
-        ),
-    )
-    body += note(
-        "分桌型用核心菜实际份数乘对应规格单价，其余份数按整体加权均价折算。营业额与毛利额占比分别使用对应总额，成本不全时不报全店毛利额占比。"
-    )
+        body = note("以本期日均销量安排首轮备货，逐日记录缺货和退菜。")
+    page(body)
+    page(board(),"每日检查出品，每周复核点菜，月末再决定是否更换产品。")
+    notes = [
+        "认知产品合并同款规格，点单桌数取各规格订单的并集。联动率以全部有效桌为分母，统计同时点帅和至少一道将的桌数。",
+        "达标池采用点击率超过 10% 且毛利率超过单品线。分桌型模拟按核心产品销售额和其余产品同单位均价计算。",
+        "人工评分每项 1 分，保留在当前页面。",
+    ]
+    if missing:
+        notes.append("本次未提供或未覆盖："+"、".join(missing)+"。")
     if r["forecast"]:
-        body += note(
-            f"本期按 {facts['days']} 个营业日计算日均。月增幅 {pct(r['growth'])}，周按 7 天折算，季度按三个月复合。按 7、30、92 天分别估算阶段累计。帅将占比从本期贡献随增幅变化，最高 100%。日目标按单价乘点击率分配，历史份数含同桌追加。"
-        )
-    page(body, "每日检查出品，每周复核点菜，月末再决定是否更换产品。")
-    status = (
-        "测试假设 · 非经营者确认"
-        if assumed
-        else "诊断预览 · 待补充"
-        if missing or not best or len(team) < seats
-        else "候选比较 · 待经营者确认"
-    )
-    html = document(facts, "一帅九将产品结构设计方案", headline, pages, status=status)
+        notes.append(f"本期 {facts['days']} 天。月增幅 {pct(r['growth'])}，周按 7 天折算，季度按三个月复合。目标按单价乘点击率分配。")
+    html = document(facts, "一帅九将产品结构设计方案", headline, pages, notes=notes)
     return html.replace("</head>", f"<style>{STYLE}</style></head>", 1)
 
 

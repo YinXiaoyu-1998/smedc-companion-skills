@@ -27,6 +27,7 @@ def sample():
                 margin=0.5,
                 penetration=value / 20,
                 orders=value,
+                unit="份",
                 abc="AA" if value == 9 else "BB" if value == 7 else "CC",
             )
         )
@@ -86,7 +87,7 @@ def assumptions():
                 minutes=7,
                 station="热菜",
                 forecastQty=80,
-                minimumOrder=45,
+                minimumOrder=45, orderUnit="份", forecastUnit="份", peak="午高峰",
                 season="一月",
                 seasonEnd="到期复核",
                 lock="待采购",
@@ -99,11 +100,46 @@ def assumptions():
 
 
 class Quarterly(unittest.TestCase):
+    def test_period_and_unverified_capacity(self):
+        sys.path.insert(0,str(SCRIPT.parent))
+        from refresh_check import menu_plan
+        f, a = sample(), assumptions()
+        a["testAssumptions"] = False
+        a["releases"]["13"].update(station="热菜",operator="未确认",kitchen="未签核")
+        a["candidates"][0].update(minimumOrder=99,forecastQty=1,lock="待核",season="待核",seasonEnd="待核")
+        plan=menu_plan(f,a)
+        self.assertIsNone(plan["target"])
+        self.assertEqual(plan["confirmed"], [])
+        self.assertFalse(plan["hours"])
+        self.assertTrue(any("起订" in issue for issue in plan["issues"]))
+        self.assertTrue(any("供应" in issue for issue in plan["issues"]))
+        self.assertTrue(any("时令" in issue for issue in plan["issues"]))
+        self.assertNotIn("本季目标 108", self.render(f,a))
+
+    def test_removing_only_one_size_does_not_free_a_seat(self):
+        sys.path.insert(0,str(SCRIPT.parent))
+        from refresh_check import menu_plan
+        f,a=sample(),assumptions()
+        for i in (12,13):
+            f["products"][i].update(recognitionId="same")
+        plan=menu_plan(f,a)
+        self.assertFalse(plan["releasedSeats"])
+        self.assertTrue(any("规格" in issue for issue in plan["issues"]))
+
     def render(self, f, a=None, fail=False):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             path = root / "单店事实.json"
-            path.write_text(json.dumps(f), encoding="utf-8")
+            import hashlib
+            f = dict(f, source="pos", rulesVersion="menu-facts.v2", fingerprint="test-scope")
+            file = path
+            file.write_text(json.dumps(f), encoding="utf-8")
+            scope = {k: f[k] for k in ("store", "enterprise", "start", "end", "source")}
+            receipt = {k: f[k] for k in ("version", "source", "rulesVersion", "mode", "fingerprint")}
+            receipt.update(scope=scope, files={file.name: hashlib.sha256(file.read_bytes()).hexdigest()})
+            file.with_name("manifest.json").write_text(json.dumps(receipt), encoding="utf-8")
+            if a is not None:
+                a = {**scope, "fingerprint": f["fingerprint"], **a}
             out = root / "季度调改.html"
             args = [sys.executable, str(SCRIPT), "--facts", str(path), "--output", str(out)]
             if a is not None:
@@ -133,26 +169,26 @@ class Quarterly(unittest.TestCase):
         text = self.render(f)
         for marker in (
             "计划季度待确认",
-            "一进一出的数量尚未确认",
+            "一进一出数量待确认",
             "本店自然价格带待确认",
-            "恰好八人桌的板块证据不足",
-            "没有计划季度实测值",
+            "按餐段复查点单需求",
+            "上市后复评",
             "其中 CC 8 道",
         ):
             self.assertIn(marker, text)
         f["summary"].update(profit=None, margin=None, coverage=0, coveredRevenue=0, coveredQty=0)
         for r in f["products"]:
             r.update(profit=None, margin=None, abc=None, coveredRevenue=0, coveredQty=0)
-        self.assertIn("没有可用双维 ABC", self.render(f))
+        self.assertIn("先按点单桌数与销售额", self.render(f))
 
     def test_explicit_simulation_respects_protection_threshold_and_same_station(self):
         doc = self.render(sample(), assumptions())
         for marker in (
             "测试假设",
-            "模拟候选",
-            "108.0 元",
+            "已核实可释放 0 席",
+            "单月结构营业额参考 108.0 元",
             "三锚冲突",
-            "同档口释放工时不足",
+            "经营者和厨政双确认、分档口工时待补",
             "30.0 元",
             "超过预测量一半",
             "2027-01-22",
@@ -183,6 +219,26 @@ class Quarterly(unittest.TestCase):
                 self.render(sample(), {**assumptions(), **change}, fail=True)
         self.render({**sample(), "version": 2}, fail=True)
 
+    def test_approved_replacement_is_bound_to_shift_product_and_period(self):
+        sys.path.insert(0, str(SCRIPT.parent))
+        from refresh_check import menu_plan
+        f, a = sample(), assumptions()
+        f["start"]="2026-10-01"
+        f["end"]="2026-12-31"
+        a["testAssumptions"]=False
+        a["observe"]=[]
+        a["attributes"]={k:dict(ingredient="鸡",function="主菜") for k in ("13","0")}
+        record = dict(confirmed=True, by="当班人",evidence="门店记录")
+        a["releases"]["13"].update(station="热菜",peak="晚高峰",operator=record,kitchen=record,successor="0")
+        r=menu_plan(f,a)
+        self.assertEqual(r["target"],108)
+        self.assertEqual(r["releasedSeats"],["13"])
+        self.assertIn("同档口释放工时不足",r["issues"])
+        a["candidates"][0]["peak"]="晚高峰"
+        self.assertNotIn("同档口释放工时不足",menu_plan(f,a)["issues"])
+        a["releases"]["13"]["operator"]={**record,"confirmed":False}
+        self.assertFalse(menu_plan(f,a)["releasedSeats"])
+
     def test_same_station_peak_and_quantity_constraints_are_independent(self):
         a = assumptions()
         a["releases"]["13"]["station"] = "热菜"
@@ -190,6 +246,7 @@ class Quarterly(unittest.TestCase):
         output = self.render(sample(), a)
         self.assertIn("高峰时长增幅 20.0%", output)
         self.assertIn("超过承载范围", output)
+        self.assertIn("已核实可释放 0 席",output)
         self.assertNotIn("同档口释放工时不足", output)
         a["candidates"][0]["price"] = 20
         self.assertIn("低于成本锚", self.render(sample(), a))

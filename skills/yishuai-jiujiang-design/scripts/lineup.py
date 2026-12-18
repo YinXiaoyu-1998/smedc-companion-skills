@@ -47,6 +47,7 @@ def products(facts, answers, floor):
     if len(ids) != len(source):
         raise ValueError("重复规格需要回到事实表核实")
     mapping, names = {}, {}
+    # Explicit groupings take precedence. Never use a matching name or price as a key.
     groups = answers.get("groups", {})
     if not isinstance(groups, dict):
         raise ValueError("产品归并应按名称提供规格 ID")
@@ -58,6 +59,16 @@ def products(facts, answers, floor):
                 raise ValueError("归并中存在重复或未核实规格")
             mapping[ident] = group[0]
         names[group[0]] = name
+    for product in facts.get("recognitionProducts", []):
+        members = product["members"]
+        if len(members) < 2 or any(i in mapping for i in members):
+            continue
+        if not set(members) <= ids:
+            raise ValueError("认知产品含未核实规格")
+        primary = members[0]
+        names[primary] = product["label"]
+        for key in members:
+            mapping[key] = primary
     by_group = defaultdict(list)
     for row in source:
         ident = row["id"]
@@ -117,6 +128,7 @@ def products(facts, answers, floor):
             orders=orders,
             click=click,
             band=band(price),
+            unit=next(iter(units), None),
         )
         for key in ("section", "ingredient", "flavor", "function"):
             values = {
@@ -162,7 +174,7 @@ def summarize(team, facts, baskets):
         share=div(rev, amount(full["revenue"])),
         profitShare=div(gp, amount(full["profit"])) if amount(full.get("coverage")) == 1 else None,
         margin=div(gp, rev),
-        price=div(rev, add(team, "qty")),
+        price=div(rev, add(team, "qty")) if len({p["unit"] for p in team}) == 1 else None,
         quadrants=q,
         link=div(q[0], len(baskets)) if q else None,
         passed=sum(r["score"] == 2 for r in team),
@@ -281,7 +293,14 @@ def forecasts(team, facts, growth):
 def simulate(facts, proposal):
     # Use actual table-type quantities. This is click rate × portions per
     # ordering table, without a second rounding or an invented table size.
-    avg = div(amount(facts["summary"]["revenue"]), amount(facts["summary"]["units"]))
+    # Value the remaining units at their own unit-specific average.
+    amounts, volumes = Counter(), Counter()
+    units = {}
+    for product in facts["products"]:
+        unit = product.get("unit")
+        units[product["id"]] = unit
+        amounts[unit] += amount(product["revenue"])
+        volumes[unit] += amount(product["qty"])
     unit_prices = (
         {r["id"]: amount(r["price"]) for row in proposal["team"] for r in row["members"]}
         if proposal
@@ -295,7 +314,7 @@ def simulate(facts, proposal):
         qty = add(records, "qty") if records else None
         per_table = div(qty, t["orders"])
         sales = None
-        if unit_prices and avg and qty is not None:
+        if unit_prices and qty is not None:
             parts = [p for p in records if p["id"] in unit_prices]
             if all(p.get("revenue") is not None or unit_prices[p["id"]] is not None for p in parts):
                 sales = (
@@ -307,7 +326,8 @@ def simulate(facts, proposal):
                         )
                         for p in parts
                     )
-                    + (qty - add(parts, "qty")) * avg
+                    + sum(amount(p["qty"]) * (div(amounts[units[p["id"]]], volumes[units[p["id"]]]) or 0)
+                          for p in records if p["id"] not in unit_prices)
                 )
         output.append(
             dict(
@@ -315,7 +335,7 @@ def simulate(facts, proposal):
                 tables=t["orders"],
                 share=div(t["orders"], facts["summary"]["orders"]),
                 dishes=t.get("avgDishes"),
-                qty=per_table,
+                qty=per_table if len({units[p["id"]] for p in records}) == 1 else None,
                 avg=div(sales, t["orders"]),
                 per=div(sales, t.get("people")),
             )
@@ -364,29 +384,45 @@ def plan(facts, answers):
         key=lambda r: (not r["checks"][0], r["gap"], r["id"]),
     )
     highest = sorted(pool, key=lambda r: (-r["margin"], -r["click"], r["id"]))
+    def resolve(key):
+        if not isinstance(key, str) or key not in ids:
+            raise ValueError("请核实指定帅的本店产品 ID")
+        return menu[ids[key]]
+
+    chosen = answers.get("heroPick")
+    preferred = resolve(chosen) if chosen is not None else None
+    candidates = answers.get("heroCandidates", [])
+    if not isinstance(candidates, list):
+        raise ValueError("备选帅须按产品 ID 列出")
+    named = [resolve(key) for key in candidates]
     top_ids = {r["id"] for r in highest[:3]}
     leader = next((r for r in pool[:3] if r["id"] in top_ids), None)
-    options = []
-    heads = (
-        ([current[0]] if current and current[0]["checks"] else [])
-        + ([leader] if leader else [])
-        + pool[:1]
-        + highest[:1]
-        + pool
-    )
-    for head in heads:
-        if any(alt["team"][0]["id"] == head["id"] for alt in options):
+    if preferred:
+        selected, why = preferred, "经营者指定帅"
+    elif leader:
+        selected = leader
+        why = "点击率与毛利率双第一" if leader == highest[0] == pool[0] else "双项前三中点击率最高"
+    elif pool:
+        selected, why = pool[0], "达标池点击率第一"
+    else:
+        selected, why = None, ""
+    options, best = [], None
+    heads = [(selected, why)] + [(p, "备选方案") for p in named]
+    heads += [(p, "现帅保留案") for p in current[:1]]
+    heads += [(p, "达标池点击率第一") for p in pool[:1]]
+    heads += [(p, "达标池毛利率第一") for p in highest[:1]]
+    heads += [(p, "达标池备选") for p in pool]
+    for head, reason in heads:
+        if not head or any(alt["team"][0]["id"] == head["id"] for alt in options):
             continue
         team, reasons = match_team(head, pool, reserve, slots)
-        reasons[head["id"]] = (
-            ("假设帅位测算" if answers.get("testAssumptions") else "现帅保留测算")
-            if current and head == current[0]
-            else "达标池排序"
-        )
-        options.append(dict(**summarize(team, facts, baskets), reasons=reasons))
+        reasons[head["id"]] = reason
+        option = dict(**summarize(team, facts, baskets), reasons=reasons)
+        options.append(option)
+        if head is selected:
+            best = option
         if len(options) == 3:
             break
-    best = options[0] if options else None
     for candidate in options:
         members = candidate["team"]
         q = candidate["quadrants"]
@@ -398,6 +434,7 @@ def plan(facts, answers):
             raise ValueError("席位或联动桌数未通过守恒检查")
     forecast, targets = forecasts(best, facts, growth)
     return dict(
+        selectionReason=why,
         current=current,
         actual=actual,
         options=options,

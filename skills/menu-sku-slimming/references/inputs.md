@@ -1,6 +1,6 @@
 # 本次分析的可选回答
 
-提供 JSON 对象，省略未回答项。所有标识取自本店本期的 products[].id。大小份按规格分别配置，保护一整道产品时列出对应全部 ID。附带 enterprise、store、start、end、fingerprint 时会检查与当前事实一致。下例仅演示输入格式。
+提供 JSON 对象，省略未回答项。所有标识取自本店本期的 products[].id。大小份按规格分别配置，保护一整道产品时列出对应全部 ID。必须附带与本次事实相同的 enterprise、store、start、end、fingerprint，以下仅举业务字段。下例仅演示输入格式。
 
 ```json
 {

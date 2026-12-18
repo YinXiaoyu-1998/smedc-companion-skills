@@ -115,6 +115,10 @@ class MenuInstallationTests(unittest.TestCase):
                     self.assertIn(f"skills/{name}/SKILL.md", text)
                     self.assertIn(f"skills/{name} ~/.agents/skills/{name}", text)
 
+    def test_distributed_menu_components_match(self):
+        for rel in ("scripts/report_ui.py", "assets/report.js", "assets/report.css"):
+            self.assertEqual(len({(ROOT / "skills" / name / rel).read_bytes() for name in REPORTS}), 1)
+
     def test_preparation_only_and_additive_selection(self):
         self.workbuddy("install", PREP)
         self.workbuddy("verify", PREP)
@@ -167,9 +171,42 @@ class MenuInstallationTests(unittest.TestCase):
                     html = output.read_text(encoding="utf-8")
                     self.assertEqual(html.count('<section id="p'), sections)
                     self.assertIn("演示店", html)
-                    self.assertIn("数据覆盖与剔除说明", html)
+                    self.assertEqual(html.count("<summary>数据口径与排除范围</summary>"),1)
+                    main,footer=html.split('<footer id="quality">')
+                    self.assertNotRegex(main,"不代表|不构成|不等同|仅供|仅用于|只用于|口径说明|数据覆盖与剔除|测试假设|不在此项判定|不能据|分母为|数据不可信")
+                    self.assertIn("<details><summary>",footer)
+                    self.assertNotIn("beforeprint", html)
+                    self.assertNotIn("details[open]", footer.split("<script>")[-1])
                     self.assertNotIn(str(self.home), html)
                     self.assertNotRegex(html, r'(?i)(?:src|href)=["\x27]https?://')
+
+    def test_private_handoff_binds_report_answers_and_requires_offline_receipt(self):
+        report = next(iter(REPORTS))
+        self.workbuddy("install", report)
+        path = self.prepare(self.root, "本轮材料")
+        command = (self.root / report / "scripts/build_report.py", "--facts", path)
+        facts = json.loads(path.read_text())
+        answers = {k: facts[k] for k in ("enterprise", "store", "start", "end", "fingerprint")}
+        answers["assessment"] = {
+            "judgment": "甲菜有一桌点过，先核实午市库存。",
+            "action": "按小时记录售罄时间。",
+            "basis": "本轮门店销售记录",
+            "productIds": [facts["products"][0]["id"]],
+        }
+        answer = self.home / "回答.json"
+        answer.write_text(json.dumps(answers))
+        output = self.home / "本轮.html"
+        self.run_cli(*command, "--answers", answer, "--output", output)
+        body, footer = output.read_text().split('<footer id="quality">')
+        self.assertIn(answers["assessment"]["judgment"], body)
+        self.assertNotIn(answers["assessment"]["basis"], body)
+        self.assertIn(answers["assessment"]["basis"], footer)
+        answer.write_text(json.dumps({**answers, "fingerprint": "previous"}))
+        self.run_cli(*command, "--answers", answer, "--output", self.home / "旧回答.html", ok=False)
+        path.with_name("manifest.json").unlink()
+        self.run_cli(*command, "--output", self.home / "无清单.html", ok=False)
+        path.write_text(json.dumps({k:v for k,v in facts.items() if k not in ("source", "fingerprint", "rulesVersion")}))
+        self.run_cli(*command, "--output", self.home / "去标识.html", ok=False)
 
     def test_legacy_discovery_preservation_and_path_guards(self):
         self.workbuddy("install")

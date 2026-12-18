@@ -183,6 +183,7 @@ def main():
             "prepare-workspace",
             "execution-plan",
             "menu-intent",
+            "menu-zero",
             "wecom",
         ],
     )
@@ -197,10 +198,10 @@ def main():
             from wecom import operate
 
             result = operate(value)
-        elif args.operation == "menu-intent":
+        elif args.operation in {"menu-intent","menu-zero"}:
             from menu import intent
 
-            result = intent(value)
+            result = intent(value, zero=args.operation == "menu-zero")
         elif args.operation == "execution-plan":
             from execution import plan
 

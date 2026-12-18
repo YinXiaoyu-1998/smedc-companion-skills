@@ -2190,6 +2190,24 @@ test("menu uploads bind exact actions, recover receipts and never replay a pendi
   assert.equal(uploads, 1);
 });
 
+test("reconcile a retained menu publication without downloading expired job details", async () => {
+  const session = { workflowId:"w",runId:"r",installationId:"mac",assignmentEpoch:1,controlVersion:2 };
+  const intent = {actionId:"old",identity:{kind:"upload",dataset:"item_sales"}};
+  let receipt;
+  const native = factory()({
+    mcp__smedc__record_workflow_action: async ({operation})=>{
+      if(operation.kind==="resolve_unknown") receipt=operation.receipt;
+      return {actions:[{...intent,state:"unknown",runId:"r"}]};
+    },
+    mcp__smedc__query_jobs:async ({query})=>{
+      assert.equal(query.mode,"action");
+      return {jobs:[{actionId:"old",result:"accepted",job:{kind:"partition_import",id:"saved",status:"published"}}],nextCursor:null};
+    }
+  });
+  assert.equal((await native.reconcileMenu(session,intent)).state,"confirmed");
+  assert.equal(receipt.jobId,"saved");
+});
+
 test("only an identical unresolved catalog can resume batches under a live lease", async () => {
   const session = { workflowId: "w", runId: "r", installationId: "mac", assignmentEpoch: 1, controlVersion: 2 };
   const intent = { actionId: "catalog", identity: { kind: "upload", dataset: "dish_catalog", sourceHash: "c" } };

@@ -28,6 +28,7 @@ def sample():
                 ingredient="菌菇",
                 flavor="咸鲜",
                 function="配菜",
+                unit="份",
                 price=10,
                 cost=round((1 - rate) * 10, 2),
                 revenue=sales,
@@ -70,8 +71,17 @@ def execute(facts, answers):
         isolated = folder / "独立安装"
         for src in ("scripts", "assets"):
             shutil.copytree(SKILL / src, isolated / src)
-        for k, data in (("answers", answers), ("facts", facts)):
-            (folder / (k + ".json")).write_text(json.dumps(data), encoding="utf-8")
+        import hashlib
+        facts = dict(facts, source="pos", rulesVersion="menu-facts.v2", fingerprint="test-scope")
+        file = folder / "facts.json"
+        file.write_text(json.dumps(facts), encoding="utf-8")
+        scope = {k: facts[k] for k in ("store", "enterprise", "start", "end", "source")}
+        receipt = {k: facts[k] for k in ("version", "source", "rulesVersion", "mode", "fingerprint")}
+        receipt.update(scope=scope, files={file.name: hashlib.sha256(file.read_bytes()).hexdigest()})
+        file.with_name("manifest.json").write_text(json.dumps(receipt), encoding="utf-8")
+        if answers is not None:
+            answers = {**scope, "fingerprint": facts["fingerprint"], **answers}
+        (folder / "answers.json").write_text(json.dumps(answers), encoding="utf-8")
         args = [
             sys.executable,
             str(isolated / "scripts/build_report.py"),
@@ -90,6 +100,30 @@ def execute(facts, answers):
 
 
 class SlimmingTests(unittest.TestCase):
+    def test_meal_evidence_is_order_independent_and_protection_covers_both_sizes(self):
+        f = sample()
+        f["products"][0]["recognitionId"] = f["products"][2]["recognitionId"] = "same"
+        f["sectionSamples"] = [
+            dict(name="热菜", segment="早餐", status="unknown", demandOrders=1),
+            dict(name="热菜", segment="晚餐", status="confirmed", demandOrders=12, average=1, recommendation=5),
+        ]
+        for _ in range(2):
+            result = diagnose(f, {"protected": ["0"]})
+            self.assertIsNone(result["minimum"])
+            self.assertIn("2", result["protected"])
+            f["sectionSamples"].reverse()
+
+    def test_missing_section_opportunity_and_weighted_units(self):
+        f = sample()
+        f["sectionSamples"]=[dict(name="热菜",status="unknown",eightOrders=0,average=None,recommendation=None)]
+        f["products"][4].update(unit="斤")
+        result=diagnose(f, {"protected":[]})
+        self.assertIsNone(result["minimum"])
+        self.assertFalse(result["exits"])
+        self.assertEqual(result["rows"][4]["frequency"],"按原单位跟踪")
+        f["sectionSamples"][0].update(status="unstable",recommendation=2,average=.3)
+        self.assertIsNone(diagnose(f, {})["minimum"])
+
     def test_floor_ceiling_frequency_and_protected_successor(self):
         r = diagnose(sample(), {"protected": ["3", "5"], "observe": ["7"], "threshold": 0.6})
         self.assertEqual(r["minimum"], 6)
@@ -151,7 +185,7 @@ class SlimmingTests(unittest.TestCase):
             "月度经营看板",
             "在册零销量",
             "日销不足 1 份",
-            "数据覆盖与剔除说明",
+            "数据口径与排除范围",
         ):
             self.assertIn(phrase, html)
         proc, html = execute(f, {})
