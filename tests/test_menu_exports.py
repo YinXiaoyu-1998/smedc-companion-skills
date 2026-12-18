@@ -146,6 +146,80 @@ class Exports(unittest.TestCase):
         book.save(path)
         self.verify(name, evidence, success=False)
 
+    def test_full_meituan_filters_and_narrow_or_unknown_variants(self):
+        item = (
+            f"营业日期【2026/12/17-2026/12/17】；门店【{STORE}】；加料(配菜)单独统计【未选中】；"
+            "堂食餐盒单独统计【未选中】；销售方式【销售,退菜】；品项类型【菜品(含菜品绑定的做法加料及餐盒)】；"
+            "菜品类型【单品+套餐明细】；菜品分类【全部】；菜品名称【全部】；菜品标签【全部】；订单分类【全部】；"
+            "订单来源【全部】；新订单来源【全部】；订单子来源【全部】；订单号/原单号【全部】；销售金额【--】；"
+            "点菜员【全部】；星期【全部】；标识【全部】；桌台区域【全部】"
+        )
+        coupon = (
+            f"团购平台【全部】；核销/撤销时间【2026/12/17 00:00:00-2026/12/17 23:59:59】；门店【{STORE}】；"
+            "收银项目名称【全部】；券类型【全部】；操作类型【全部】；操作人【全部】；团购券码【全部】；"
+            "订单编号【全部】；订单来源【全部】"
+        )
+        for name, filters, variants in (
+            ("item_sales", item, [
+                ("销售,退菜", "销售"), ("单品+套餐明细", "单品+单品+套餐明细"), ("未选中", "选中"),
+                ("新订单来源【全部】", "新订单来源【店内】"), ("销售金额【--】", "销售金额【50】"),
+                ("菜品(含菜品绑定的做法加料及餐盒)", "菜品"), ("星期", "其他单独统计"),
+            ]),
+            ("coupon_redemptions", coupon, [
+                ("团购平台【全部】", "团购平台【平台甲】"), ("收银项目名称【全部】", "收银项目名称【项目甲】"),
+                ("操作类型【全部】", "操作类型【消费】"), ("订单编号【全部】", "订单编号【001】"),
+                ("操作人", "未知条件"),
+            ]),
+        ):
+            path = self.folder / (name + ".xlsx")
+            book = load_workbook(path)
+            sheet = book.active
+            sheet["A2"] = filters
+            if name == "item_sales":
+                sheet["AC4"] = "2026-12-17T12:00:00"
+                sheet["AB4"] = "+10.0000000"
+            else:
+                sheet["T4"] = ".5"
+            book.save(path)
+            self.verify(name, self.evidence(name))
+            for key, replacement in variants:
+                with self.subTest(key=key):
+                    sheet["A2"] = filters.replace(key, replacement, 1)
+                    book.save(path)
+                    self.verify(name, self.evidence(name), success=False)
+            sheet["A2"] = filters + "；未知单独统计【未选中】"
+            book.save(path)
+            self.verify(name, self.evidence(name), success=False)
+
+    def test_store_export_without_query_count_requires_inventory_and_counts_both_sheets(self):
+        name = "store_dish_catalog"
+        proof = self.evidence(name)
+        del proof["rowCount"]
+        self.verify(name, proof, success=False)
+        proof["export"]["listedStores"] = ["合成二店"]
+        self.verify(name, proof, success=False)
+        proof["export"]["listedStores"] = [STORE]
+        result = self.verify(name, proof)
+        self.assertEqual(result["rowCountSource"], "workbook")
+        self.assertEqual(result["sheetRows"], {"菜品": 4, "套餐": 0})
+        path = self.folder / (name + ".xlsx")
+        book = load_workbook(path)
+        combo = book["套餐"]
+        combo.append([STORE, "15", "合成套餐", "主菜", "01", "02", "19", "固定", "固定分组",
+                      "全部", "甲", "001", "1", "0"])
+        book.save(path)
+        result = self.verify(name, proof)
+        self.assertEqual(result["sheetRows"], {"菜品": 4, "套餐": 1})
+        self.assertEqual(result["rowCount"], 5)
+        self.verify(name, {**proof, "rowCount": 4}, success=False)
+        combo["A2"] = "合成二店"
+        book.save(path)
+        self.verify(name, proof, success=False)
+        daily = self.evidence("item_sales")
+        del daily["rowCount"]
+        daily["export"]["listedStores"] = [STORE]
+        self.verify("item_sales", daily, success=False)
+
     def test_missing_combo_sheet_and_duplicate_sku(self):
         name = "store_dish_catalog"
         path = self.folder / (name + ".xlsx")

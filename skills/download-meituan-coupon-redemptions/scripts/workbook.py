@@ -23,8 +23,14 @@ def require(ok, message):
 
 
 def number(value):
-    require(re.fullmatch(r"-?\d+(?:\.\d{1,6})?", value), "Invalid decimal")
+    require(re.fullmatch(r"[+-]?(?:[0-9]+(?:\.[0-9]+)?|\.[0-9]+)", value), "Invalid decimal")
     return Decimal(value)
+
+
+def source_time(value):
+    require(re.fullmatch(r"(?:\d{8}|\d{4}-\d\d-\d\d|\d{4}/\d\d/\d\d)[T ]\d\d:\d\d:\d\d", value),
+            "Second-precision source time required")
+    return datetime.fromisoformat(value.replace("/", "-"))
 
 
 def rows(sheet, columns, *, report=None, extra=False):
@@ -53,6 +59,9 @@ def rows(sheet, columns, *, report=None, extra=False):
             continue
         require(not total and not any(values[len(header):]), "Unexpected trailing data")
         record = dict(zip(header, values + [""] * len(header)))
+        for key in ("门店名称", "收银门店名称"):
+            if key in record and record[key]:
+                require(record[key] == cells[header.index(key)].value, "Non-exact source store")
         if report and values[0] == "合计":
             for key, value in zip(header[1:], values[1:]):
                 if value not in {"", "--"}:
@@ -85,8 +94,9 @@ def verify(dataset, filters, validate, evidence_path, path):
     ) and isinstance(scope["storeNames"], list)
             and all(isinstance(name, str) and name.strip() for name in scope["storeNames"]),
             "Wrong report scope")
-    count = evidence["rowCount"]
-    require(type(count) is int and count >= 0, "Query count required")
+    count = evidence.get("rowCount")
+    inventory = dataset == "store_dish_catalog" and "rowCount" not in evidence
+    require(inventory or (type(count) is int and count >= 0), "Query count required")
     result = {"scope": scope, "observedAt": evidence["observedAt"], "rowCount": count,
               "evidenceHash": hashlib.sha256(raw).hexdigest()}
     if count == 0:
@@ -95,6 +105,8 @@ def verify(dataset, filters, validate, evidence_path, path):
         validate(None, scope, observed)
         return {**result, "status": "observed_zero"}
     export = evidence["export"]
+    if inventory or "listedStores" in export:
+        require(export["listedStores"] == scope["storeNames"], "Unverified export store inventory")
     require(export["scope"] == scope and export["status"] == "complete"
             and export["mode"] in {"direct", "async"}, "Wrong or incomplete export")
     require(observed <= timestamp(export["requestedAt"]) <= timestamp(export["downloadedAt"]),
@@ -112,7 +124,12 @@ def verify(dataset, filters, validate, evidence_path, path):
                 and archive.testzip() is None, "Invalid or excessive XLSX")
     with closing(load_workbook(path, read_only=True, keep_links=False)) as book:
         actual = validate(book, scope, observed)
-    require(actual == count, "Query/export counts differ")
+    if dataset == "store_dish_catalog":
+        result["sheetRows"] = actual
+        actual = sum(actual.values())
+        result["rowCountSource"] = "workbook" if inventory else "query"
+        result["rowCount"] = actual
+    require(inventory or actual == count, "Query/export counts differ")
     with path.open("rb") as stream:
         sha = hashlib.file_digest(stream, "sha256").hexdigest()
     after = path.stat()
