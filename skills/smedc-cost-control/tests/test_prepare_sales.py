@@ -8,7 +8,7 @@ from openpyxl import Workbook
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 
-from prepare_sales import COMBO, DISHES, match_card, prepare
+from prepare_sales import COMBO, DISHES, match_card, prepare, read_original
 
 
 def card(name, sku, spec):
@@ -60,12 +60,36 @@ class PrepareSalesTest(unittest.TestCase):
             self.assertEqual(rows[1]["candidate_specifications"], "大份、小份")
             self.assertIn("存在多个成本卡候选", rows[1]["excluded_reason"])
             self.assertEqual(rows[3]["dish"], "c")
+            cards[0].update(enterprise_name="企业甲", revision="2")
+            with self.assertRaisesRegex(ValueError, "不同企业"):
+                prepare(dishes, combo, cards, "样本店", date(2026, 1, 3))
+            for entry in cards:
+                entry["enterprise_name"] = "企业甲"
+            rows = prepare(dishes, combo, cards, "样本店", date(2026, 1, 3))
+            self.assertEqual([r["dish"] for r in rows if r.get("cost_card_id") == "a"], ["a@2", "a@2"])
 
     def test_witnessed_sku_or_exact_spec_resolves_only_an_exact_candidate(self):
         cards = {"羊锅": [card("羊锅", "b", "小份"), card("羊锅", "c", "大份")]}
         self.assertEqual(match_card(("羊锅",), "b", "", cards)[0], "b")
         self.assertEqual(match_card(("羊锅",), "", "大份", cards)[0], "c")
         self.assertIsNone(match_card(("羊锅",), "b", "大份", cards)[0])
+        cards["羊锅"][1]["source_dish_deleted"] = True
+        self.assertEqual(match_card(("羊锅",), "", "", cards)[0], "b")
+        self.assertIsNone(match_card(("羊锅",), "c", "", cards)[0])
+
+    def test_rejects_incomplete_or_ambiguous_originals(self):
+        summary = "日期【2026/01/03-2026/01/03】；门店【样本店】；订单分类【全部】；订单来源【全部】"
+        header = ["门店", "营业日", "菜品名称", "菜品销售方式名称", "菜品销售数量"]
+        sale = ["样本店", "20260103", "羊锅", "单品", 1]
+        with TemporaryDirectory() as tmp:
+            for filters, rows in [
+                (summary, [header]),
+                (summary + "；门店【其他店】", [header, sale]),
+                (summary, [header + ["SKU", "SKU"], sale + ["a", "b"]]),
+            ]:
+                with self.subTest(filters=filters, rows=rows), self.assertRaises(ValueError):
+                    path = self.workbook(Path(tmp), DISHES, filters, rows)
+                    list(read_original(path, DISHES, "样本店", date(2026, 1, 3)))
 
 
 if __name__ == "__main__":

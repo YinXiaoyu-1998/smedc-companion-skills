@@ -15,9 +15,9 @@ Each `skills/<name>/` subtree owns its guidance, references, scripts, configurat
 | [download-meituan-business-data](skills/download-meituan-business-data/SKILL.md) | Export original business XLSX files. |
 | [download-meituan-dish-sales](skills/download-meituan-dish-sales/SKILL.md) | Export original dish-sales XLSX files. |
 | [download-meituan-combo-sales](skills/download-meituan-combo-sales/SKILL.md) | Export and verify original single-day combo item sales XLSX files. |
-| [download-meituan-delivery-ledger](skills/download-meituan-delivery-ledger/SKILL.md) | Export receipt ZIP batches and validate one original XLSX per receipt. |
-| [download-meituan-inventory](skills/download-meituan-inventory/SKILL.md) | Export and verify original store inventory, transfer, receipt, and waste details. |
-| [smedc-cost-control](skills/smedc-cost-control/SKILL.md) | Calculate actual and theoretical ingredient use and variance in a local CSV. |
+| [download-meituan-delivery-ledger](skills/download-meituan-delivery-ledger/SKILL.md) | Verify one original XLSX per delivery receipt, downloaded directly or in a ZIP batch. |
+| [download-meituan-inventory](skills/download-meituan-inventory/SKILL.md) | Export inventory, transfer, receipt and waste details. Verification requires Python 3.11+ and `openpyxl`. For delivery receipts use `download-meituan-delivery-ledger`. |
+| [smedc-cost-control](skills/smedc-cost-control/SKILL.md) | Calculate ingredient use and variance locally. Requires Python 3.11+, `openpyxl`, authorized cost cards via `smedc-mcp` and verified inventory, receipt, dish and combo sales exports. |
 | [meituan-order-details-download](skills/meituan-order-details-download/SKILL.md) | Export original in-store order XLSX files by date basis, store and order status; supports asynchronous downloads and time-range splitting. |
 | [meituan-takeout-order-details-download](skills/meituan-takeout-order-details-download/SKILL.md) | Export original platform takeout order XLSX files by date basis, store and order filters; supports direct and asynchronous downloads. |
 | [reply-meituan-reviews](skills/reply-meituan-reviews/SKILL.md) | Collect reviews into a nine-column workbook, preserve existing replies, draft unanswered written reviews and publish only explicitly approved drafts. Requires this repository's customized reply writer. |

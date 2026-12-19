@@ -12,17 +12,21 @@ from verify_inventory import detail_rows
 
 
 class InventoryExportTest(unittest.TestCase):
-    def transfer(self, status, shipped, linked):
+    def transfer(self, status, shipped, linked, *, after_total=False, duplicate_store=False):
         workbook = Workbook()
         sheet = workbook.active
         sheet.append(["调拨单"])
         sheet.append(["调拨单号", "transfer-001", "调出门店", "甲店", "调出仓库", "主仓"])
         sheet.append(["调入门店", "乙店", "调入仓库", "收货仓", "单据状态", status])
+        if duplicate_store:
+            sheet.append(["调出门店", "丙店"])
         sheet.append(["调拨出库日期", "2026/01/03", "调拨入库日期", "2026/01/04", "发货时间", shipped,
                       "关联单据", linked])
         sheet.append(["序号", "物品编码", "物品名称", "基准单位", "基准单位数量", "调拨金额"])
         sheet.append(["1", "001", "羊肉", "kg", "2.5", "150.00"])
         sheet.append(["合计"])
+        if after_total:
+            sheet.append(["2", "002", "青菜", "kg", "1", "10.00"])
         sheet.append(["收货人", None, "签字"])
         data = BytesIO()
         workbook.save(data)
@@ -61,6 +65,13 @@ class InventoryExportTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "门店不一致"):
             day = date(2026, 1, 3)
             detail_rows(self.transfer("已收货", "", "DBCK01"), "transfer_out", "乙店", day, day)
+
+    def test_conflicting_store_or_details_after_total_cannot_pass_as_complete(self):
+        day = date(2026, 1, 3)
+        for store, option in [("丙店", "duplicate_store"), ("甲店", "after_total")]:
+            with self.subTest(option=option), self.assertRaises(ValueError):
+                data = self.transfer("已收货", "", "DBCK01", **{option: True})
+                detail_rows(data, "transfer_out", store, day, day)
 
 
 if __name__ == "__main__":

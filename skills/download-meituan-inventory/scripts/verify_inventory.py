@@ -7,7 +7,7 @@ from datetime import date, datetime
 from decimal import Decimal
 from io import BytesIO
 from pathlib import Path
-from zipfile import ZipFile
+from zipfile import BadZipFile, ZipFile
 
 from openpyxl import load_workbook
 
@@ -60,7 +60,13 @@ def detail_rows(stream, kind, expected_store, start, end):
             if "物品编码" in row:
                 header = row
                 break
-            metadata.update((k, row[i + 1]) for i, k in enumerate(row[:-1]) if k in labels)
+            for i, key in enumerate(row[:-1]):
+                if key is None or key not in labels:
+                    continue
+                value = row[i + 1]
+                if key in metadata and metadata[key] != value:
+                    raise ValueError(f"单据字段 {key} 前后不一致")
+                metadata[key] = value
             if line_num >= 12:
                 raise ValueError("前 12 行找不到物品明细表头")
         else:
@@ -76,6 +82,8 @@ def detail_rows(stream, kind, expected_store, start, end):
             raise ValueError("报损单标题无法证明所属门店")
 
         status = metadata.get("单据状态") or metadata.get("状态")
+        if metadata.get("状态") and metadata["状态"] != status:
+            raise ValueError("单据状态前后不一致")
         shipped = (
             kind == "transfer_out"
             and status == "待收货"
@@ -105,6 +113,8 @@ def detail_rows(stream, kind, expected_store, start, end):
             if header.count(col) != 1:
                 raise ValueError(f"{col} 列缺失或重复")
             columns[col] = header.index(col)
+        if header.count(warehouse_col) > 1:
+            raise ValueError(f"{warehouse_col} 列重复")
         warehouse_index = header.index(warehouse_col) if warehouse_col in header else None
         links = {
             key: str(metadata[key]).strip()
@@ -112,11 +122,17 @@ def detail_rows(stream, kind, expected_store, start, end):
             if metadata.get(key) and str(metadata[key]).strip() not in {"-", "--"}
         }
         found = []
+        saw_total = False
         for line_num, row in rows:
             if not row or all(value in (None, "") for value in row):
                 continue
             if str(row[0]).strip() in {"合计", "总计"}:
-                break
+                saw_total = True
+                continue
+            if saw_total:
+                if str(row[0]).strip().isdigit() or "物品编码" in row:
+                    raise ValueError(f"合计后仍有明细，第 {line_num} 行")
+                continue  # Footer signatures are not inventory rows.
             if not str(row[0]).strip().isdigit():
                 raise ValueError(f"无法识别第 {line_num} 行的明细序号")
             if len(row) <= columns["物品编码"] or row[columns["物品编码"]] in (None, ""):
@@ -171,16 +187,17 @@ def main():
     if args.end < args.start or (args.kind == "stocktake" and not args.stock_reviewed):
         parser.error("日期范围无效，或盘点选单的审核状态尚未在页面核实")
     records, seen = [], set()
-    for path in args.files:
-        for name, stream in workbooks(path):
-            try:
+    try:
+        for path in args.files:
+            name = path.name
+            for name, stream in workbooks(path):
                 doc, details = detail_rows(stream, args.kind, args.store, args.start, args.end)
                 if doc in seen:
                     raise ValueError(f"重复单据 {doc}")
-            except (ValueError, KeyError, TypeError, IndexError, ArithmeticError, StopIteration) as error:
-                parser.exit(2, f"{name} 核验失败：{error}\n")
-            seen.add(doc)
-            records.extend(details)
+                seen.add(doc)
+                records.extend(details)
+    except (BadZipFile, OSError, ValueError, KeyError, TypeError, IndexError, ArithmeticError, StopIteration) as error:
+        parser.exit(2, f"{name} 核验失败：{error}\n")
     print(json.dumps({"documents": len(seen), "rows": records}, ensure_ascii=False))
 
 

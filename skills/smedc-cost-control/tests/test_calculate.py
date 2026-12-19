@@ -1,5 +1,6 @@
 import sys
 import unittest
+from decimal import localcontext
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
@@ -87,6 +88,26 @@ class CostControlTest(unittest.TestCase):
         self.assertEqual(len(excluded), 1)
         self.assertEqual([excluded[0][k] for k in ("菜品", "销量", "候选规格", "首条证据")],
                          ["羊锅", "20", "小、中", "b:2"])
+
+    def test_exclusion_is_per_sale_and_survives_offsetting_returns(self):
+        valid = self.data["sales"][0]
+        for source, qty in [("s:1", "2"), ("r:1", "-2")]:
+            self.data["sales"].append(dict(valid, quantity=qty, source=source, excluded_reason="待核实"))
+        audit = []
+        row = dict(zip(FIELDS, next(calculate(self.data, audit))))
+        self.assertEqual(row["理论用量"], "50.0")
+        self.assertIn("差额为试算", row["状态"])
+        self.assertEqual([sale["source"] for sale in audit], ["s:1", "r:1"])
+        self.data["recipes"].clear()
+        self.data["sales"] = audit
+        self.assertEqual(self.row()["理论用量"], "")
+
+    def test_half_cent_rounding_with_recurring_unit_price(self):
+        self.data["movements"] = [dict(self.data["movements"][0], quantity="7", amount="1")]
+        self.data["snapshots"][1]["quantity"] = "26.965"
+        self.data["sales"] = []
+        with localcontext(prec=50):
+            self.assertEqual(self.row()["金额差额"], "0.01")
 
     def test_no_inbound_preserves_quantity_difference(self):
         self.data["snapshots"][0]["quantity"] = "90"

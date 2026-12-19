@@ -5,7 +5,7 @@ import argparse
 import csv
 import json
 import re
-from collections import Counter, defaultdict
+from collections import defaultdict
 from datetime import date
 from decimal import Decimal, ROUND_HALF_UP, localcontext
 from pathlib import Path
@@ -138,31 +138,32 @@ def calculate(data, excluded=None):
         key = material(store, row)
         ledger[(*key, kind)].append((quantity, amount))
 
-    sales = defaultdict(list)
-    for row in data["sales"]:
-        if not start <= date.fromisoformat(row["date"]) <= end:
-            raise ValueError("销量日期超出范围")
-        store = register(row, "sale")
-        sales[store, label(row["dish"])].append(row)
-
     recipes = defaultdict(list)
     for row in data["recipes"]:
         store = register(row, "recipe", label(row["dish"]))
         recipes[store, row["dish"]].append(row)
 
-    theory = defaultdict(lambda: ZERO)
-    missing_recipes = Counter()
-    for (store, dish), rows in sales.items():
-        sold = sum((number(row["quantity"]) for row in rows), ZERO)
-        if not sold:
+    sales = defaultdict(lambda: ZERO)
+    missing_recipes = defaultdict(set)
+    for row in data["sales"]:
+        if not start <= date.fromisoformat(row["date"]) <= end:
+            raise ValueError("销量日期超出范围")
+        store = register(row, "sale")
+        dish = label(row["dish"])
+        quantity = number(row["quantity"])
+        if not quantity:
             continue
-        recipe = recipes[store, dish]
-        if not recipe or any(row.get("excluded_reason") for row in rows):
-            missing_recipes[store] += 1
+        # Resolve each line before netting sales and returns across channels or days.
+        if row.get("excluded_reason") or (store, dish) not in recipes:
+            missing_recipes[store].add(dish)
             if excluded is not None:
-                excluded.extend(rows)
+                excluded.append(row)
             continue
-        for row in recipe:
+        sales[store, dish] += quantity
+
+    theory = defaultdict(lambda: ZERO)
+    for (store, dish), sold in sales.items():
+        for row in recipes[store, dish]:
             per_sale = number(row["quantity"])
             if per_sale < 0:
                 raise ValueError("成本卡单份用量不能为负")
@@ -198,7 +199,8 @@ def calculate(data, excluded=None):
         difference = actual - theoretical if actual is not None and theoretical is not None else None
 
         def money(quantity):
-            return output_number(price * quantity, 2) if price is not None and quantity is not None else ""
+            # Divide last so recurring unit prices cannot move a half-cent below the tie.
+            return output_number(amount * quantity / inbound, 2) if price is not None and quantity is not None else ""
 
         issues = []
         if (store, code) in name_variations:
@@ -212,7 +214,7 @@ def calculate(data, excluded=None):
         if "sales" not in complete:
             issues.append("销量取数不完整")
         if missing_recipes[store]:
-            issues.append(f"{missing_recipes[store]} 个售出菜品身份已排除")
+            issues.append(f"{len(missing_recipes[store])} 个售出菜品身份已排除")
             if theoretical is not None:
                 issues.append("理论仅含已匹配菜品，差额为试算")
         if actual is not None and actual < 0:

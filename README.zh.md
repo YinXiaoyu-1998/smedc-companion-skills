@@ -14,9 +14,9 @@
 | [download-meituan-business-data](skills/download-meituan-business-data/SKILL.md) | 导出原始营业 XLSX。 |
 | [download-meituan-dish-sales](skills/download-meituan-dish-sales/SKILL.md) | 导出原始菜品销售 XLSX。 |
 | [download-meituan-combo-sales](skills/download-meituan-combo-sales/SKILL.md) | 逐营业日导出并校验带规格的套餐子菜销售原始 XLSX。 |
-| [download-meituan-delivery-ledger](skills/download-meituan-delivery-ledger/SKILL.md) | 分批导出收货单 ZIP，验证每单一份原始 XLSX。 |
-| [download-meituan-inventory](skills/download-meituan-inventory/SKILL.md) | 导出并核对门店盘点、采购收货、调拨、其他入库和报损明细原件。 |
-| [smedc-cost-control](skills/smedc-cost-control/SKILL.md) | 在本地计算各门店各原料的实际用量、理论用量与差额，交付 CSV。 |
+| [download-meituan-delivery-ledger](skills/download-meituan-delivery-ledger/SKILL.md) | 下载配送收货单，核验单张 XLSX 或 ZIP 中的逐单原件。 |
+| [download-meituan-inventory](skills/download-meituan-inventory/SKILL.md) | 导出盘点、采购收货、调拨、其他入库和报损明细。校验需 Python 3.11+ 和 `openpyxl`。配送收货单用 `download-meituan-delivery-ledger`。 |
+| [smedc-cost-control](skills/smedc-cost-control/SKILL.md) | 在本地计算各店原料用量与差额，交付 CSV。需 Python 3.11+、`openpyxl`、`smedc-mcp` 成本卡读取权限及已核对的库存、收货、单品和套餐子菜销量。 |
 | [meituan-order-details-download](skills/meituan-order-details-download/SKILL.md) | 按日期口径、门店和订单状态导出店内订单明细原始 XLSX，处理异步下载及超量分段。 |
 | [meituan-takeout-order-details-download](skills/meituan-takeout-order-details-download/SKILL.md) | 按日期口径、门店和订单条件导出平台外卖订单明细原始 XLSX，处理直接下载与异步下载清单。 |
 | [reply-meituan-reviews](skills/reply-meituan-reviews/SKILL.md) | 采集九列评价表，保留已有回复，只为未回复且有正文的评价起草；仅发布明确获批的新稿，需要本仓库的定制回复文案 Skill。 |
