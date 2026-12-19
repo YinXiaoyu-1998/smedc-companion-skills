@@ -1,0 +1,4 @@
+interface:
+  display_name: "企业智脑美团总部菜品目录下载"
+  short_description: "按集团范围导出总部菜品和总部套餐双表，检查 SKU 及套餐父子关系"
+  default_prompt: "使用 $smedc-download-meituan-dish-catalog 下载并校验指定集团范围的美团总部菜品目录原始工作簿。"

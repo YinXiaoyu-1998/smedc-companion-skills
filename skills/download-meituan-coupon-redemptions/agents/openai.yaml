@@ -1,4 +1,0 @@
-interface:
-  display_name: "美团团购核销明细下载"
-  short_description: "按收银门店和核销时间导出全平台消费与撤销，区分完整自然日和当日跨夜尾段"
-  default_prompt: "使用 $download-meituan-coupon-redemptions 下载并校验指定门店全名的美团团购核销明细原始工作簿。"

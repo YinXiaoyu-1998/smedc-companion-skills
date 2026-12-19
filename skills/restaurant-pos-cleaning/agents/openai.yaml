@@ -1,4 +1,0 @@
-interface:
-  display_name: "企业智脑（SMEDC）菜单分析数据准备"
-  short_description: "校验门店销售、规格和配方，整理可对账的菜单标准表及报告数据"
-  default_prompt: "请用 $restaurant-pos-cleaning 按我指定的门店和期间整理店内销售，核对成本覆盖、订单及剔除原因。"

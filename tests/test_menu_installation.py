@@ -15,12 +15,12 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 BUILDER = ROOT / "workbuddy/bsk/build.py"
-PREP = "restaurant-pos-cleaning"
+PREP = "smedc-restaurant-pos-cleaning"
 REPORTS = {
-    "menu-profit-diagnosis-sop": 9,
-    "yishuai-jiujiang-design": 9,
-    "menu-sku-slimming": 11,
-    "menu-quarterly-refresh": 15,
+    "smedc-menu-profit-diagnosis-sop": 9,
+    "smedc-yishuai-jiujiang-design": 9,
+    "smedc-menu-sku-slimming": 11,
+    "smedc-menu-quarterly-refresh": 15,
 }
 
 
@@ -238,7 +238,7 @@ class MenuInstallationTests(unittest.TestCase):
         self.workbuddy("install")
         self.assertTrue((self.root / "smedc-workflows/SKILL.md").is_file())
         self.assertFalse(any((self.root / ident).exists() for ident in (PREP, *REPORTS)))
-        target = self.root / "menu-sku-slimming"
+        target = self.root / "smedc-menu-sku-slimming"
         target.mkdir()
         entry = target / "SKILL.md"
         entry.write_text("local customization", encoding="utf-8")

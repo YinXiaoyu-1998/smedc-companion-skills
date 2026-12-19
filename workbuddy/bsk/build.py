@@ -5,8 +5,8 @@
     python3 workbuddy/bsk/build.py check
     python3 workbuddy/bsk/build.py install --root ~/.workbuddy/skills
     python3 workbuddy/bsk/build.py verify --root ~/.workbuddy/skills
-    python3 workbuddy/bsk/build.py install --menu menu-sku-slimming --root ~/.workbuddy/skills
-    python3 workbuddy/bsk/build.py verify --menu menu-sku-slimming --root ~/.workbuddy/skills
+    python3 workbuddy/bsk/build.py install --menu smedc-menu-sku-slimming --root ~/.workbuddy/skills
+    python3 workbuddy/bsk/build.py verify --menu smedc-menu-sku-slimming --root ~/.workbuddy/skills
 """
 
 from __future__ import annotations
@@ -28,10 +28,10 @@ WORKBUDDY = BSK.parent
 ROOT = WORKBUDDY.parent
 SKILLS = ROOT / "skills"
 OUT = BSK / "generated"
-MENU_PREPARATION = "restaurant-pos-cleaning"
+MENU_PREPARATION = "smedc-restaurant-pos-cleaning"
 MENU_SKILLS = (
-    MENU_PREPARATION, "menu-profit-diagnosis-sop", "yishuai-jiujiang-design",
-    "menu-sku-slimming", "menu-quarterly-refresh",
+    MENU_PREPARATION, "smedc-menu-profit-diagnosis-sop", "smedc-yishuai-jiujiang-design",
+    "smedc-menu-sku-slimming", "smedc-menu-quarterly-refresh",
 )
 MANUAL = "`workbuddy/references/browser-skill.md`"
 
@@ -411,8 +411,8 @@ WorkBuddy 配套不复制批准版本号，不管理钥匙串。需要工作簿�
 
 依照 [WorkBuddy 工作流手册](../workbuddy/WORKFLOWS.md)逐项核对中央回执和本地证据。每日入库只清理已确认的对应文件，评价遵循整轮清理门槛，驾驶舱保留最终 HTML。未完成或待核对的材料留在本轮目录。
 """,
-    "reply-meituan-reviews/browser-recovery.md": HOST_REF_NOTE,
-    "reply-meituan-reviews/email-notifications.md": HOST_REF_NOTE,
+    "smedc-reply-meituan-reviews/browser-recovery.md": HOST_REF_NOTE,
+    "smedc-reply-meituan-reviews/email-notifications.md": HOST_REF_NOTE,
 }
 
 def source_names() -> list[str]:
@@ -608,10 +608,10 @@ def menu_files(selected: list[str]) -> dict[Path, InstallFile]:
             required.extend(["scripts/build_report.py", "scripts/report_ui.py", "assets/report.css",
                              "assets/report.js", "assets/smedc-seahorse.png"])
             required.extend({
-                "menu-profit-diagnosis-sop": ["scripts/profit_charts.py"],
-                "yishuai-jiujiang-design": ["scripts/lineup.py"],
-                "menu-sku-slimming": ["scripts/slimming.py"],
-                "menu-quarterly-refresh": ["scripts/quarter_charts.py", "scripts/refresh_check.py"],
+                "smedc-menu-profit-diagnosis-sop": ["scripts/profit_charts.py"],
+                "smedc-yishuai-jiujiang-design": ["scripts/lineup.py"],
+                "smedc-menu-sku-slimming": ["scripts/slimming.py"],
+                "smedc-menu-quarterly-refresh": ["scripts/quarter_charts.py", "scripts/refresh_check.py"],
             }[name])
         for rel in required:
             if Path(rel) not in package or not package[Path(rel)].contents:

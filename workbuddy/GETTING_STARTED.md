@@ -82,7 +82,7 @@ python3 workbuddy/scripts/preflight.py --verified-core "$core_checkout/skills/sm
 ## 4. 安装配套 Skills
 
 回到配套仓库根目录，按[安装与验证](INSTALL.md)运行 `check`、`install`、`verify`。
-然后开一个新 WorkBuddy 会话，加载 `smedc-workflows` 和 `download-meituan-business-data`。
+然后开一个新 WorkBuddy 会话，加载 `smedc-workflows` 和 `smedc-download-meituan-business-data`。
 再次运行本地自检修复缺项。按所选任务核对[需要另行安装的配套技能](INSTALL.md#按所选任务补齐依赖)，并在新会话中确认依赖也可加载。
 
 ## 5. 第一次下载验收

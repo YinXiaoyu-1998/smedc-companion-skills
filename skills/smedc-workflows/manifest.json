@@ -39,17 +39,17 @@
   "workflows": {
     "meituan-daily-ingestion": {
       "dependencies": [
-        "download-meituan-business-data",
-        "download-meituan-dish-sales",
-        "download-meituan-combo-sales",
-        "download-meituan-item-sales",
-        "download-meituan-coupon-redemptions",
-        "download-meituan-store-dish-catalog",
-        "download-meituan-dish-catalog",
-        "download-meituan-cost-cards",
-        "meituan-order-details-download",
-        "meituan-takeout-order-details-download",
-        "download-meituan-delivery-ledger",
+        "smedc-download-meituan-business-data",
+        "smedc-download-meituan-dish-sales",
+        "smedc-download-meituan-combo-sales",
+        "smedc-download-meituan-item-sales",
+        "smedc-download-meituan-coupon-redemptions",
+        "smedc-download-meituan-store-dish-catalog",
+        "smedc-download-meituan-dish-catalog",
+        "smedc-download-meituan-cost-cards",
+        "smedc-meituan-order-details-download",
+        "smedc-meituan-takeout-order-details-download",
+        "smedc-download-meituan-delivery-ledger",
         "smedc-delivery-ledger"
       ],
       "dependencyCompatibility": {
@@ -80,7 +80,7 @@
       ]
     },
     "meituan-review-operations": {
-      "dependencies": ["reply-meituan-reviews", "review-responder"],
+      "dependencies": ["smedc-reply-meituan-reviews", "smedc-review-responder"],
       "dependencyCompatibility": {
         "strategy": "same-immutable-source-revision-and-complete-subtree-hash",
         "workflowPackageVersion": "1.1.0"
