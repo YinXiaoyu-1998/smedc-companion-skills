@@ -140,7 +140,7 @@ cp -R /tmp/smedc-companion-skills/skills/smedc-reply-meituan-reviews ~/.agents/s
 
 用 `python3 tests/menu_fixture.py OUTPUT_DIR` 在空临时目录生成 S0 三份合成原件和带 SHA-256、独立期望值的 manifest.json。两单共 5 行、6 份、100 元，核销单独使用 009。时间和 ZIP 成员顺序固定，使用 Python 3.11+ 与 openpyxl 3.1.5。用 `python3 -m unittest discover -s tests -p test_menu_exports.py -v` 在临时安装中重放。五个独立下载目录各带同一份 scripts/workbook.py，修改时同步五份，回归检查逐字节一致。合成回放不代表真实美团或宿主登录验收。
 
-三条下载技能另支持独立手动批量核验：evidence 顶层写 `menuSourceVersion: 2`，范围用 `startDate`／`endDate` 代替 `date`，最多 31 个连续完整日、10000 门店日、1–1000 个唯一门店；`store_dish_catalog` 仅限观测日。v1 定时任务和单店单日证据不变，v2 不支持成本卡、核销临时段和自动任务绑定。成功摘要的 `menuSource` 可直接用于上传，但需要 launcher 0.33.0（尚未发行）。细则见各 Skill 的「独立手动批量补采」。
+品项销售、团购核销和门店菜单可独立手动批量核验。证据文件顶层写 `menuSourceVersion: 2`，用 `startDate`、`endDate` 代替 `date`。销售和核销最多连续 31 个完整日、10,000 个门店日。门店菜单只限实际观测日。定时任务、门店成本卡和核销临时段继续用 v1。批量上传须等 0.33.0 发行、服务支持并批准升级，详见三个技能的「独立手动批量补采」。
 
 ## 开发
 

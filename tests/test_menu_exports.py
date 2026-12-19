@@ -607,16 +607,16 @@ class BulkExports(unittest.TestCase):
         at_limit = self.change_scope(proof, storeNames=boundary, startDate="2026-12-01",
                                     endDate="2026-12-10")
         at_limit["observedAt"] = "2026-12-11T06:00:00+08:00"
-        for key in ("expected", "before", "after", "export"):
-            if key == "export":
-                at_limit[key]["requestedAt"] = "2026-12-11T06:01:00+08:00"
-                at_limit[key]["downloadedAt"] = "2026-12-11T06:02:00+08:00"
+        at_limit["export"].update(requestedAt="2026-12-11T06:01:00+08:00",
+                                  downloadedAt="2026-12-11T06:02:00+08:00")
         result = self.check("item_sales", at_limit, path, success=False)
         self.assertNotIn("10000 store-days", result.stderr)
         over_limit = self.change_scope(at_limit, endDate="2026-12-11")
         over_limit["observedAt"] = "2026-12-12T06:00:00+08:00"
         result = self.check("item_sales", over_limit, path, success=False)
         self.assertIn("10000 store-days", result.stderr)
+        for field in ("workflowAction", "emptyResult"):
+            self.check("item_sales", {**proof, field: True}, path, success=False)
         for value in (3, "2", True):
             bad = json.loads(json.dumps(proof))
             bad["menuSourceVersion"] = value

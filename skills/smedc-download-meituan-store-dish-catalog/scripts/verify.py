@@ -8,40 +8,11 @@ COMBO = "门店名称|套餐编码|套餐名称|基础分类|一级分类编码|
 
 
 def validate(book, scope, observed):
-    require(len(scope["storeNames"]) == 1 and date.fromisoformat(scope["date"]) == observed.date()
-            and set(book.sheetnames) == {"菜品", "套餐"}, "Store observation needs both sheets")
-    skus = set()
-    for row in rows(book["菜品"], DISH):
-        sku = row["菜品编码（SKUID）"]
-        require([row["门店名称"]] == scope["storeNames"] and sku not in skus
-                and all(row[k] not in {"", "--"} for k in (
-                    "菜品编码（SPUID）", "菜品编码（SKUID）", "菜品名称", "当前售卖状态")),
-                "Store, SKU or sale status conflict")
-        number(row["售卖价"])
-        if row["预估成本"] not in {"", "--"}:
-            number(row["预估成本"])
-        for key in ("创建时间", "修改时间"):
-            if row[key] not in {"", "--"}:
-                source_time(row[key])
-        skus.add(sku)
-    require(skus, "Empty store menu")
-    combos = 0
-    for row in rows(book["套餐"], COMBO):
-        require([row["门店名称"]] == scope["storeNames"] and number(row["菜品数量"]) > 0
-                and all(row[k] not in {"", "--"} for k in ("套餐编码", "套餐名称", "分组名称", "菜品名称")),
-                "Invalid store combo")
-        require(row["分组可选份数"] in {"", "--", "全部"} or
-                re.fullmatch(r"[1-9]\d*(?:\.0+)?", row["分组可选份数"]), "Invalid group quantity")
-        number(row["售卖价"])
-        number(row["菜品加价"])
-        combos += 1
-    return {"菜品": len(skus), "套餐": combos}
-
-
-def validate_bulk(book, scope, observed):
     stores = scope["storeNames"]
-    require(scope["startDate"] == scope["endDate"] == observed.date().isoformat()
-            and set(book.sheetnames) == {"菜品", "套餐"},
+    if "date" in scope:
+        require(len(stores) == 1 and date.fromisoformat(scope["date"]) == observed.date(),
+                "Single store observation required")
+    require(set(book.sheetnames) == {"菜品", "套餐"},
             "Store observation needs both sheets on its one observation day")
     skus = set()
     dish_counts = Counter()
@@ -72,6 +43,8 @@ def validate_bulk(book, scope, observed):
         number(row["菜品加价"])
         combo_counts[store] += 1
     dish_total, combo_total = sum(dish_counts.values()), sum(combo_counts.values())
+    if "date" in scope:
+        return {"菜品": dish_total, "套餐": combo_total}
     return {"rowCount": dish_total + combo_total,
             "sheetRows": {"菜品": dish_total, "套餐": combo_total},
             "storeRows": [{"storeName": name, "菜品": dish_counts[name], "套餐": combo_counts[name]}
@@ -79,4 +52,4 @@ def validate_bulk(book, scope, observed):
 
 
 if __name__ == "__main__":
-    run("store_dish_catalog", "all_store_dishes_and_combos", validate, validate_bulk)
+    run("store_dish_catalog", "all_store_dishes_and_combos", validate)

@@ -102,51 +102,34 @@ BULK_MAX_STORE_DAYS = 10000
 
 
 def report_stores_match(text, store_names):
-    """Match Meituan's multi-store filter, shown as 已选N个 or an explicit list."""
-    counted = re.fullmatch(r"已选\s*(\d+)\s*个(?:门店|店)?", text)
-    if counted:
-        return int(counted.group(1)) == len(store_names)
-    listed = [name.strip() for name in re.split(r"[,，、]", text)]
+    if len(store_names) == 1 and text == store_names[0]:
+        return True
+    if text == f"已选{len(store_names)}个":
+        return True
+    listed = re.split(r"[,，、]", text)
     return len(listed) == len(store_names) and set(listed) == set(store_names)
-
-
-def report_window_match(text, start, end):
-    """Match an inclusive complete-day range, optionally with full-day times."""
-    text = text.replace("/", "-")
-    separator = r"\s*(?:至|-|~)\s*"
-    return bool(re.fullmatch(rf"{start}{separator}{end}", text)
-                or re.fullmatch(rf"{start} 00:00:00{separator}{end} 23:59:59", text))
 
 
 def store_day_summary(counts, store_names, start, end):
     """Keep actual detail rows per store-day; never turn an absent pair into zero."""
+    require({store for store, _ in counts} == set(store_names),
+            "Declared store set missing from report details")
     present, missing = [], []
     for store in store_names:
-        day = start
-        while day <= end:
+        for offset in range((end - start).days + 1):
+            day = start + timedelta(days=offset)
             count = counts.get((store, day.isoformat()), 0)
             pair = {"storeName": store, "date": day.isoformat()}
             if count:
                 present.append({**pair, "rowCount": count})
             else:
                 missing.append(pair)
-            day += timedelta(days=1)
     return {"rowCount": sum(counts.values()), "storeDayRows": present,
             "missingStoreDays": missing, "expectedStoreDays": len(store_names) * ((end - start).days + 1),
-            "observedStoreDays": len(present)}
+            "observedStoreDays": len(present), "completeStoreDays": not missing}
 
 
-def verify_bulk(dataset, filters, validate, evidence, raw, path):
-    scope = evidence["expected"]
-    observed = timestamp(evidence["observedAt"])
-    allowed = {"dataset", "filters", "accountRef", "group", "storeNames", "startDate", "endDate"}
-    if dataset == "coupon_redemptions":
-        allowed.add("partial")
-    require(set(scope) == allowed, "Unexpected v2 scope fields or date")
-    require(scope == evidence["before"] == evidence["after"], "Stale report filters")
-    require(scope["dataset"] == dataset and scope["filters"] == filters and all(
-        isinstance(scope[k], str) and scope[k].strip() for k in ("group", "accountRef")),
-        "Wrong report scope")
+def check_bulk_scope(dataset, scope, observed):
     require(all(isinstance(scope[k], str) and re.fullmatch(r"\d{4}-\d\d-\d\d", scope[k])
                 for k in ("startDate", "endDate")), "ISO startDate and endDate required")
     try:
@@ -169,70 +152,30 @@ def verify_bulk(dataset, filters, validate, evidence, raw, path):
         require(start == end == observed.date(), "Store observation requires its single observation day")
     else:
         require(end < observed.date(), "Bulk days must precede the Shanghai observation day")
-    count = evidence.get("rowCount")
-    inventory = dataset == "store_dish_catalog" and "rowCount" not in evidence
-    require(not ({"pageSkuCount", "pageSpuCount"} & evidence.keys()), "Wrong page count unit")
-    require(inventory or (type(count) is int and count > 0), "Positive v2 query count required")
-    export = evidence["export"]
-    if inventory or "listedStores" in export:
-        require(export["listedStores"] == stores, "Unverified export store inventory")
-    require(export["scope"] == scope and export["status"] == "complete"
-            and export["mode"] in {"direct", "async"}, "Wrong or incomplete export")
-    require(observed <= timestamp(export["requestedAt"]) <= timestamp(export["downloadedAt"]),
-            "Stale export")
-    if export["mode"] == "async":
-        require(export["taskId"] and export["taskId"] == export["downloadTaskId"]
-                and timestamp(export["requestedAt"]) == timestamp(export["taskRequestedAt"]),
-                "Different asynchronous task")
-    require(path and path.is_file() and not path.is_symlink() and path.suffix.lower() == ".xlsx",
-            "Original XLSX required")
-    stat = path.stat()
-    with ZipFile(path) as archive:
-        require(len(archive.filelist) == len(set(archive.namelist())) <= 4096
-                and sum(entry.file_size for entry in archive.filelist) <= 1024**3
-                and archive.testzip() is None, "Invalid or excessive XLSX")
-    with closing(load_workbook(path, read_only=True, keep_links=False)) as book:
-        actual = validate(book, scope, observed)
-    result = {"scope": scope, "observedAt": evidence["observedAt"], "rowCount": actual["rowCount"],
-              "evidenceHash": hashlib.sha256(raw).hexdigest()}
-    if dataset == "store_dish_catalog":
-        result["sheetRows"] = actual["sheetRows"]
-        result["storeRows"] = actual["storeRows"]
-        result["rowCountSource"] = "workbook" if inventory else "query"
-    else:
-        for key in ("storeDayRows", "missingStoreDays", "expectedStoreDays", "observedStoreDays"):
-            result[key] = actual[key]
-        result["completeStoreDays"] = not actual["missingStoreDays"]
-    require(count is None or actual["rowCount"] == count, "Query/export counts differ")
-    with path.open("rb") as stream:
-        sha = hashlib.file_digest(stream, "sha256").hexdigest()
-    after = path.stat()
-    require((stat.st_ino, stat.st_size, stat.st_mtime_ns) ==
-            (after.st_ino, after.st_size, after.st_mtime_ns), "Source changed")
-    result["menuSource"] = {"version": 2, "storeNames": list(stores), "rowCount": result["rowCount"],
-                             "observedAt": evidence["observedAt"], "filters": scope["filters"]}
-    return {**result, "status": "verified", "filePath": str(path.resolve()), "sha256": sha,
-            "byteSize": stat.st_size}
 
 
-def verify(dataset, filters, validate, evidence_path, path, validate_bulk=None):
+def verify(dataset, filters, validate, evidence_path, path):
     raw = evidence_path.read_bytes()
     evidence = json.loads(raw)
     version = evidence.get("menuSourceVersion", 1)
     require(type(version) is int and version in (1, 2), "Unsupported menuSourceVersion")
-    if version == 2:
-        require(dataset in BULK_DATASETS and validate_bulk is not None,
-                "menuSourceVersion 2 is for independent manual bulk menu downloads only")
-        return verify_bulk(dataset, filters, validate_bulk, evidence, raw, path)
+    bulk = version == 2
+    if bulk:
+        require(dataset in BULK_DATASETS and "workflowAction" not in evidence
+                and "emptyResult" not in evidence, "Expected a manual nonempty batch")
     scope = evidence["expected"]
     observed = timestamp(evidence["observedAt"])
     if dataset == "cost_cards" and scope["dataset"] == "store_cost_cards":
         dataset, filters = "store_cost_cards", "all_store_cost_cards"
-    allowed = {"dataset", "filters", "accountRef", "group", "storeNames", "date"}
+    allowed = {"dataset", "filters", "accountRef", "group", "storeNames"}
+    allowed.update({"startDate", "endDate"} if bulk else {"date"})
     if dataset == "coupon_redemptions":
         allowed.add("partial")
-    require(set(scope) == allowed and re.fullmatch(r"\d{4}-\d\d-\d\d", scope["date"]),
-            "Unexpected scope fields or date")
+    require(set(scope) == allowed, "Unexpected scope fields")
+    if bulk:
+        check_bulk_scope(dataset, scope, observed)
+    else:
+        require(re.fullmatch(r"\d{4}-\d\d-\d\d", scope["date"]), "Expected one date")
     require(scope == evidence["before"] == evidence["after"], "Stale report filters")
     require(scope["dataset"] == dataset and scope["filters"] == filters and all(
         isinstance(scope[k], str) and scope[k].strip() for k in ("group", "accountRef")
@@ -257,11 +200,13 @@ def verify(dataset, filters, validate, evidence_path, path, validate_bulk=None):
     result = {"scope": scope, "observedAt": evidence["observedAt"], "rowCount": count,
               "evidenceHash": hashlib.sha256(raw).hexdigest()}
     if count == 0:
-        require(path is None and evidence.get("emptyResult") is True
+        require(not bulk and path is None and evidence.get("emptyResult") is True
                 and dataset in {"item_sales", "coupon_redemptions"}, "Unproven empty result")
         validate(None, scope, observed)
         return {**result, "status": "observed_zero"}
     export = evidence["export"]
+    if bulk:
+        require("workflowAction" not in export, "Workflow uploads use v1")
     if inventory or "listedStores" in export:
         require(export["listedStores"] == scope["storeNames"], "Unverified export store inventory")
     require(export["scope"] == scope and export["status"] == "complete"
@@ -275,13 +220,26 @@ def verify(dataset, filters, validate, evidence_path, path, validate_bulk=None):
     require(path and path.is_file() and not path.is_symlink() and path.suffix.lower() == ".xlsx",
             "Original XLSX required")
     stat = path.stat()
+    # A single full month may exceed 1 GiB of worksheet XML. Preserve the
+    # existing archive bound for v1 and keep all non-worksheet entries bounded.
     with ZipFile(path) as archive:
         require(len(archive.filelist) == len(set(archive.namelist())) <= 4096
-                and sum(entry.file_size for entry in archive.filelist) <= 1024**3
+                and sum(entry.file_size for entry in archive.filelist) <= (4 if bulk else 1) * 1024**3
+                and (not bulk or all(entry.file_size <= 1024**3 or
+                                     re.fullmatch(r"xl/worksheets/sheet[0-9]+\.xml", entry.filename)
+                                     for entry in archive.filelist))
                 and archive.testzip() is None, "Invalid or excessive XLSX")
     with closing(load_workbook(path, read_only=True, keep_links=False)) as book:
         actual = validate(book, scope, observed)
-    if dataset == "store_dish_catalog":
+    if bulk:
+        result.update(actual)
+        actual = result["rowCount"]
+        if dataset == "store_dish_catalog":
+            result["rowCountSource"] = "workbook" if inventory else "query"
+        result["menuSource"] = {"version": 2, "storeNames": scope["storeNames"],
+                                "rowCount": actual, "observedAt": evidence["observedAt"],
+                                "filters": filters}
+    elif dataset == "store_dish_catalog":
         result["sheetRows"] = actual
         actual = sum(actual.values())
         result["rowCountSource"] = "workbook" if inventory else "query"
@@ -305,13 +263,13 @@ def verify(dataset, filters, validate, evidence_path, path, validate_bulk=None):
             "byteSize": stat.st_size}
 
 
-def run(dataset, filters, validate, validate_bulk=None):
+def run(dataset, filters, validate):
     parser = argparse.ArgumentParser()
     parser.add_argument("file", type=Path, nargs="?")
     parser.add_argument("--evidence", type=Path, required=True)
     args = parser.parse_args()
     try:
-        summary = verify(dataset, filters, validate, args.evidence, args.file, validate_bulk)
+        summary = verify(dataset, filters, validate, args.evidence, args.file)
     except Exception as exc:
         # Never echo vendor cell contents (especially coupon codes or customer data).
         reason = str(exc) if isinstance(exc, Rejected) else "Check source, scope and original XLSX"
