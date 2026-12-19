@@ -1,4 +1,4 @@
 interface:
-  display_name: "企业智脑菜单 SKU 精简"
+  display_name: "企业智脑-菜单 SKU 精简"
   short_description: "用企业智脑（SMEDC）核对菜单道数、低频菜和可承接品项，比较静态调整前后指标"
   default_prompt: "使用 $smedc-menu-sku-slimming 逐规格核对菜单，先明确保护菜和待复评新品，再出一份离线 HTML。保留历史贡献和缺失证据。"

@@ -22,7 +22,7 @@ class RepositoryInstallGuidanceTests(unittest.TestCase):
                 self.assertEqual(yaml.safe_load(front)["name"], name)
                 config = yaml.safe_load((skill / "agents/openai.yaml").read_text(encoding="utf-8"))
                 alias = config["interface"]["display_name"]
-                self.assertRegex(alias, r"^企业智脑.+")
+                self.assertRegex(alias, r"^企业智脑-[^\s-]")
                 self.assertNotIn("SMEDC", alias.upper())
                 self.assertNotIn(alias, aliases)
                 aliases.add(alias)

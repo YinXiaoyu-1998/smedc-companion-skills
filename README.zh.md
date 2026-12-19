@@ -7,28 +7,28 @@
 
 | Skill | 中文别名 | 用途与前置条件 |
 | --- | --- | --- |
-| [smedc-workflows](skills/smedc-workflows/SKILL.md) | 企业智脑工作流 | 分别选择每日入库、评价或自然周驾驶舱；包含版本化 Codex／Gmail 适配、准备检查、完整分批迁移与恢复。需要兼容服务与 launcher 已发布；安装不会启用任务。 |
-| [smedc-business-analysis](skills/smedc-business-analysis/SKILL.md) | 企业智脑全景驾驶舱 | 基于受权的企业智脑数据生成经营诊断和企业全景驾驶舱 HTML（自然周或自然月）；需要核心 Skill 和已认证会话。 |
-| [smedc-delivery-ledger](skills/smedc-delivery-ledger/SKILL.md) | 企业智脑配送台账 | 原始收货单上传、关联检疫照片、服务端每日 PDF／ZIP 交付；需要核心 Skill 及归档交付启用，不在本地生成台账。 |
-| [smedc-inspection](skills/smedc-inspection/SKILL.md) | 企业智脑门店巡检 | 读取和填报授权巡检卷、附现场照片、创建生效模板或保存草稿。按实际动作核对所需工具，以及当前门店填写或模板管理权限。 |
-| [smedc-restaurant-pos-cleaning](skills/smedc-restaurant-pos-cleaning/SKILL.md) | 企业智脑菜单分析数据准备 | 菜单分析数据准备。核对用户指定的 POS 附件或企业智脑授权下载，生成单店事实。单独整理时交付 Excel。 |
-| [smedc-menu-profit-diagnosis-sop](skills/smedc-menu-profit-diagnosis-sop/SKILL.md) | 企业智脑菜单盈利结构诊断 | 菜单盈利结构诊断。按营业额、毛利额、点单与价格带分析产品和板块。 |
-| [smedc-yishuai-jiujiang-design](skills/smedc-yishuai-jiujiang-design/SKILL.md) | 企业智脑一帅九将产品结构设计 | 一帅九将。比较核心菜品组合、同桌联动、桌型消费与日销目标。 |
-| [smedc-menu-sku-slimming](skills/smedc-menu-sku-slimming/SKILL.md) | 企业智脑菜单 SKU 精简 | 菜单 SKU 精简。区分零销量和低频菜，检查保护名单、承接关系和静态调整结果。 |
-| [smedc-menu-quarterly-refresh](skills/smedc-menu-quarterly-refresh/SKILL.md) | 企业智脑菜单季度上新 | 菜单季度上新。核对替换席位、试菜、价格、供应、产能及待签核事项。 |
-| [smedc-download-meituan-business-data](skills/smedc-download-meituan-business-data/SKILL.md) | 企业智脑美团营业数据下载 | 导出原始营业 XLSX。 |
-| [smedc-download-meituan-dish-sales](skills/smedc-download-meituan-dish-sales/SKILL.md) | 企业智脑美团菜品销售下载 | 导出原始菜品销售 XLSX。 |
-| [smedc-download-meituan-combo-sales](skills/smedc-download-meituan-combo-sales/SKILL.md) | 企业智脑美团套餐销售统计下载 | 逐营业日导出并校验带规格的套餐子菜销售原始 XLSX。 |
-| [smedc-download-meituan-item-sales](skills/smedc-download-meituan-item-sales/SKILL.md) | 企业智脑美团品项销售明细下载 | 按完整营业日逐店核对单品与套餐明细、销售与退菜，保留同单加菜行。 |
-| [smedc-download-meituan-coupon-redemptions](skills/smedc-download-meituan-coupon-redemptions/SKILL.md) | 企业智脑美团团购核销明细下载 | 按收银门店和核销时间导出全平台消费与撤销，区分完整自然日和当日跨夜尾段。 |
-| [smedc-download-meituan-store-dish-catalog](skills/smedc-download-meituan-store-dish-catalog/SKILL.md) | 企业智脑美团门店菜单下载 | 从门店数据导出获取含售卖状态、预估成本和套餐组成的门店双表。 |
-| [smedc-download-meituan-dish-catalog](skills/smedc-download-meituan-dish-catalog/SKILL.md) | 企业智脑美团总部菜品目录下载 | 按集团范围导出总部菜品和总部套餐双表，检查 SKU 及套餐父子关系。 |
-| [smedc-download-meituan-cost-cards](skills/smedc-download-meituan-cost-cards/SKILL.md) | 企业智脑美团成本卡下载 | 分别校验集团完整成本卡或指定门店的堂食成本卡原件，单店按 SKU 总数和文件名核对范围。 |
-| [smedc-download-meituan-delivery-ledger](skills/smedc-download-meituan-delivery-ledger/SKILL.md) | 企业智脑美团收货单下载 | 分批导出收货单 ZIP，验证每单一份原始 XLSX。 |
-| [smedc-meituan-order-details-download](skills/smedc-meituan-order-details-download/SKILL.md) | 企业智脑美团店内订单明细下载 | 按日期口径、门店和订单状态导出店内订单明细原始 XLSX，处理异步下载及超量分段。 |
-| [smedc-meituan-takeout-order-details-download](skills/smedc-meituan-takeout-order-details-download/SKILL.md) | 企业智脑美团平台外卖订单明细下载 | 按日期口径、门店和订单条件导出平台外卖订单明细原始 XLSX，处理直接下载与异步下载清单。 |
-| [smedc-reply-meituan-reviews](skills/smedc-reply-meituan-reviews/SKILL.md) | 企业智脑美团评价回复 | 采集九列评价表，保留已有回复，只为未回复且有正文的评价起草；仅发布明确获批的新稿，需要本仓库的定制回复文案 Skill。 |
-| [smedc-review-responder](skills/smedc-review-responder/SKILL.md) | 企业智脑商家评价回复文案 | 定制中文餐饮商家回复文案；原始归属信息保留在 Skill 内。 |
+| [smedc-workflows](skills/smedc-workflows/SKILL.md) | 企业智脑-工作流 | 分别选择每日入库、评价或自然周驾驶舱；包含版本化 Codex／Gmail 适配、准备检查、完整分批迁移与恢复。需要兼容服务与 launcher 已发布；安装不会启用任务。 |
+| [smedc-business-analysis](skills/smedc-business-analysis/SKILL.md) | 企业智脑-全景驾驶舱 | 基于受权的企业智脑数据生成经营诊断和企业全景驾驶舱 HTML（自然周或自然月）；需要核心 Skill 和已认证会话。 |
+| [smedc-delivery-ledger](skills/smedc-delivery-ledger/SKILL.md) | 企业智脑-配送台账 | 原始收货单上传、关联检疫照片、服务端每日 PDF／ZIP 交付；需要核心 Skill 及归档交付启用，不在本地生成台账。 |
+| [smedc-inspection](skills/smedc-inspection/SKILL.md) | 企业智脑-门店巡检 | 读取和填报授权巡检卷、附现场照片、创建生效模板或保存草稿。按实际动作核对所需工具，以及当前门店填写或模板管理权限。 |
+| [smedc-restaurant-pos-cleaning](skills/smedc-restaurant-pos-cleaning/SKILL.md) | 企业智脑-菜单分析数据准备 | 菜单分析数据准备。核对用户指定的 POS 附件或企业智脑授权下载，生成单店事实。单独整理时交付 Excel。 |
+| [smedc-menu-profit-diagnosis-sop](skills/smedc-menu-profit-diagnosis-sop/SKILL.md) | 企业智脑-菜单盈利结构诊断 | 菜单盈利结构诊断。按营业额、毛利额、点单与价格带分析产品和板块。 |
+| [smedc-yishuai-jiujiang-design](skills/smedc-yishuai-jiujiang-design/SKILL.md) | 企业智脑-一帅九将产品结构设计 | 一帅九将。比较核心菜品组合、同桌联动、桌型消费与日销目标。 |
+| [smedc-menu-sku-slimming](skills/smedc-menu-sku-slimming/SKILL.md) | 企业智脑-菜单 SKU 精简 | 菜单 SKU 精简。区分零销量和低频菜，检查保护名单、承接关系和静态调整结果。 |
+| [smedc-menu-quarterly-refresh](skills/smedc-menu-quarterly-refresh/SKILL.md) | 企业智脑-菜单季度上新 | 菜单季度上新。核对替换席位、试菜、价格、供应、产能及待签核事项。 |
+| [smedc-download-meituan-business-data](skills/smedc-download-meituan-business-data/SKILL.md) | 企业智脑-美团营业数据下载 | 导出原始营业 XLSX。 |
+| [smedc-download-meituan-dish-sales](skills/smedc-download-meituan-dish-sales/SKILL.md) | 企业智脑-美团菜品销售下载 | 导出原始菜品销售 XLSX。 |
+| [smedc-download-meituan-combo-sales](skills/smedc-download-meituan-combo-sales/SKILL.md) | 企业智脑-美团套餐销售统计下载 | 逐营业日导出并校验带规格的套餐子菜销售原始 XLSX。 |
+| [smedc-download-meituan-item-sales](skills/smedc-download-meituan-item-sales/SKILL.md) | 企业智脑-美团品项销售明细下载 | 按完整营业日逐店核对单品与套餐明细、销售与退菜，保留同单加菜行。 |
+| [smedc-download-meituan-coupon-redemptions](skills/smedc-download-meituan-coupon-redemptions/SKILL.md) | 企业智脑-美团团购核销明细下载 | 按收银门店和核销时间导出全平台消费与撤销，区分完整自然日和当日跨夜尾段。 |
+| [smedc-download-meituan-store-dish-catalog](skills/smedc-download-meituan-store-dish-catalog/SKILL.md) | 企业智脑-美团门店菜单下载 | 从门店数据导出获取含售卖状态、预估成本和套餐组成的门店双表。 |
+| [smedc-download-meituan-dish-catalog](skills/smedc-download-meituan-dish-catalog/SKILL.md) | 企业智脑-美团总部菜品目录下载 | 按集团范围导出总部菜品和总部套餐双表，检查 SKU 及套餐父子关系。 |
+| [smedc-download-meituan-cost-cards](skills/smedc-download-meituan-cost-cards/SKILL.md) | 企业智脑-美团成本卡下载 | 分别校验集团完整成本卡或指定门店的堂食成本卡原件，单店按 SKU 总数和文件名核对范围。 |
+| [smedc-download-meituan-delivery-ledger](skills/smedc-download-meituan-delivery-ledger/SKILL.md) | 企业智脑-美团收货单下载 | 分批导出收货单 ZIP，验证每单一份原始 XLSX。 |
+| [smedc-meituan-order-details-download](skills/smedc-meituan-order-details-download/SKILL.md) | 企业智脑-美团店内订单明细下载 | 按日期口径、门店和订单状态导出店内订单明细原始 XLSX，处理异步下载及超量分段。 |
+| [smedc-meituan-takeout-order-details-download](skills/smedc-meituan-takeout-order-details-download/SKILL.md) | 企业智脑-美团平台外卖订单明细下载 | 按日期口径、门店和订单条件导出平台外卖订单明细原始 XLSX，处理直接下载与异步下载清单。 |
+| [smedc-reply-meituan-reviews](skills/smedc-reply-meituan-reviews/SKILL.md) | 企业智脑-美团评价回复 | 采集九列评价表，保留已有回复，只为未回复且有正文的评价起草；仅发布明确获批的新稿，需要本仓库的定制回复文案 Skill。 |
+| [smedc-review-responder](skills/smedc-review-responder/SKILL.md) | 企业智脑-商家评价回复文案 | 定制中文餐饮商家回复文案；原始归属信息保留在 Skill 内。 |
 
 仅操作美团需要浏览器能力及用户自行完成的美团登录，不需要企业智脑账号。
 上传结构化数据另需用户明确要求、核心 Skill 及已认证的管理员。上传巡检照片需要当前门店的填写权限。
