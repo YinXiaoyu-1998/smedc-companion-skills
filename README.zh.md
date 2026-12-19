@@ -24,7 +24,9 @@
 | [download-meituan-store-dish-catalog](skills/download-meituan-store-dish-catalog/SKILL.md) | 从门店数据导出获取含售卖状态、预估成本和套餐组成的门店双表。 |
 | [download-meituan-dish-catalog](skills/download-meituan-dish-catalog/SKILL.md) | 按集团范围导出总部菜品和总部套餐双表，检查 SKU 及套餐父子关系。 |
 | [download-meituan-cost-cards](skills/download-meituan-cost-cards/SKILL.md) | 分别校验集团完整成本卡或指定门店的堂食成本卡原件，单店按 SKU 总数和文件名核对范围。 |
-| [download-meituan-delivery-ledger](skills/download-meituan-delivery-ledger/SKILL.md) | 分批导出收货单 ZIP，验证每单一份原始 XLSX。 |
+| [download-meituan-delivery-ledger](skills/download-meituan-delivery-ledger/SKILL.md) | 下载配送收货单，核验单张 XLSX 或 ZIP 中的逐单原件。 |
+| [download-meituan-inventory](skills/download-meituan-inventory/SKILL.md) | 导出盘点、采购收货、调拨、其他入库和报损明细。校验需 Python 3.11+ 和 `openpyxl`。配送收货单用 `download-meituan-delivery-ledger`。 |
+| [smedc-cost-control](skills/smedc-cost-control/SKILL.md) | 在本地计算各店原料用量与差额，交付 CSV。需 Python 3.11+、`openpyxl`、`smedc-mcp` 成本卡读取权限及已核对的库存、收货、单品和套餐子菜销量。 |
 | [meituan-order-details-download](skills/meituan-order-details-download/SKILL.md) | 按日期口径、门店和订单状态导出店内订单明细原始 XLSX，处理异步下载及超量分段。 |
 | [meituan-takeout-order-details-download](skills/meituan-takeout-order-details-download/SKILL.md) | 按日期口径、门店和订单条件导出平台外卖订单明细原始 XLSX，处理直接下载与异步下载清单。 |
 | [reply-meituan-reviews](skills/reply-meituan-reviews/SKILL.md) | 采集九列评价表，保留已有回复，只为未回复且有正文的评价起草；仅发布明确获批的新稿，需要本仓库的定制回复文案 Skill。 |
@@ -106,6 +108,8 @@ cp -R /tmp/smedc-companion-skills/skills/download-meituan-store-dish-catalog ~/.
 cp -R /tmp/smedc-companion-skills/skills/download-meituan-dish-catalog ~/.agents/skills/download-meituan-dish-catalog
 cp -R /tmp/smedc-companion-skills/skills/download-meituan-cost-cards ~/.agents/skills/download-meituan-cost-cards
 cp -R /tmp/smedc-companion-skills/skills/download-meituan-delivery-ledger ~/.agents/skills/download-meituan-delivery-ledger
+cp -R /tmp/smedc-companion-skills/skills/download-meituan-inventory ~/.agents/skills/download-meituan-inventory
+cp -R /tmp/smedc-companion-skills/skills/smedc-cost-control ~/.agents/skills/smedc-cost-control
 cp -R /tmp/smedc-companion-skills/skills/meituan-order-details-download ~/.agents/skills/meituan-order-details-download
 cp -R /tmp/smedc-companion-skills/skills/meituan-takeout-order-details-download ~/.agents/skills/meituan-takeout-order-details-download
 cp -R /tmp/smedc-companion-skills/skills/review-responder ~/.agents/skills/review-responder

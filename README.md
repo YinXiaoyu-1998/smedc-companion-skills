@@ -25,7 +25,9 @@ Each `skills/<name>/` subtree owns its guidance, references, scripts, configurat
 | [download-meituan-store-dish-catalog](skills/download-meituan-store-dish-catalog/SKILL.md) | Export each store’s complete dish and combo sheets. |
 | [download-meituan-dish-catalog](skills/download-meituan-dish-catalog/SKILL.md) | Export the headquarters dish and combo workbook. |
 | [download-meituan-cost-cards](skills/download-meituan-cost-cards/SKILL.md) | Export group cost cards or separately selected store cost cards. Verify the store filename and SKU count. |
-| [download-meituan-delivery-ledger](skills/download-meituan-delivery-ledger/SKILL.md) | Export receipt ZIP batches and validate one original XLSX per receipt. |
+| [download-meituan-delivery-ledger](skills/download-meituan-delivery-ledger/SKILL.md) | Verify one original XLSX per delivery receipt, downloaded directly or in a ZIP batch. |
+| [download-meituan-inventory](skills/download-meituan-inventory/SKILL.md) | Export inventory, transfer, receipt and waste details. Verification requires Python 3.11+ and `openpyxl`. For delivery receipts use `download-meituan-delivery-ledger`. |
+| [smedc-cost-control](skills/smedc-cost-control/SKILL.md) | Calculate ingredient use and variance locally. Requires Python 3.11+, `openpyxl`, authorized cost cards via `smedc-mcp` and verified inventory, receipt, dish and combo sales exports. |
 | [meituan-order-details-download](skills/meituan-order-details-download/SKILL.md) | Export original in-store order XLSX files by date basis, store and order status; supports asynchronous downloads and time-range splitting. |
 | [meituan-takeout-order-details-download](skills/meituan-takeout-order-details-download/SKILL.md) | Export original platform takeout order XLSX files by date basis, store and order filters; supports direct and asynchronous downloads. |
 | [reply-meituan-reviews](skills/reply-meituan-reviews/SKILL.md) | Collect reviews into a nine-column workbook, preserve existing replies, draft unanswered written reviews and publish only explicitly approved drafts. Requires this repository's customized reply writer. |
@@ -113,6 +115,8 @@ cp -R /tmp/smedc-companion-skills/skills/download-meituan-store-dish-catalog ~/.
 cp -R /tmp/smedc-companion-skills/skills/download-meituan-dish-catalog ~/.agents/skills/download-meituan-dish-catalog
 cp -R /tmp/smedc-companion-skills/skills/download-meituan-cost-cards ~/.agents/skills/download-meituan-cost-cards
 cp -R /tmp/smedc-companion-skills/skills/download-meituan-delivery-ledger ~/.agents/skills/download-meituan-delivery-ledger
+cp -R /tmp/smedc-companion-skills/skills/download-meituan-inventory ~/.agents/skills/download-meituan-inventory
+cp -R /tmp/smedc-companion-skills/skills/smedc-cost-control ~/.agents/skills/smedc-cost-control
 cp -R /tmp/smedc-companion-skills/skills/meituan-order-details-download ~/.agents/skills/meituan-order-details-download
 cp -R /tmp/smedc-companion-skills/skills/meituan-takeout-order-details-download ~/.agents/skills/meituan-takeout-order-details-download
 cp -R /tmp/smedc-companion-skills/skills/review-responder ~/.agents/skills/review-responder
