@@ -61,6 +61,31 @@ Window: previous complete business day. Only the datasets enabled in
 - Zero-result is recorded as `observed_zero` with evidence; it is distinct from
   a missing source, a failed download or a missing column.
 
+### Menu sources in the daily run
+
+Use the installed workflow’s source mapping and recovery steps in `references/execution.md`
+and the same `workflow.py execution-plan`, `menu-intent` and `menu-zero` as Codex. Keep a conflicting zero query open until the operator checks the actual scope and explicitly confirms replacement. Run them from the workflow
+skill root. Fetch `get_workflow_status` with workflowId and runId before each weekly step.
+Check the execution date in Asia/Shanghai, independently of the previous business day.
+Only collect `due` or conclusively `failed` weekly scopes. Reconcile `pending` by action ID.
+Do not start another schedule, assume Monday succeeded, or issue an additional group check per store.
+Keep one original per store and day for item sales, two complete event days and a separate
+exclusive-cutoff file for redemptions. Use the group account for headquarters and group cost cards. The separate weekly
+`store_cost_cards` source uses the cost-card skill’s single-store mode. Verify the exact ERP
+store, original filename, observation date and full SKU count. Use the partition receipt
+for this source, keeping the group `cost_cards` row-import receipt separate.
+
+Use the BrowserSkill procedures in the installed export skill, then run its verifier.
+On WorkBuddy call the native SMEDC tools directly with the prepared intent and live lease binding.
+The Codex adapter functions in the upstream reference describe the sequence only.
+Keep the returned action/job IDs and minimal evidence in `wb_state.py` progress.
+A group catalog is complete only after all batches and central confirmation. After checking
+the original action, only a pending headquarters workbook may resume in place using the same
+run, action, unchanged original and a fresh lease check. The service verifies prior batches.
+For WorkBuddy readiness pass `host=workbuddy`, record the actual task ID, workspace reference,
+RRULE, Asia/Shanghai timezone, state and verification time. Omit unavailable model fields.
+An unresolved branch must not prevent other sources from continuing.
+
 ## 2. Meituan / Dianping review operations
 
 Window: previous day + today. Read `executionPolicy` and the review skill's

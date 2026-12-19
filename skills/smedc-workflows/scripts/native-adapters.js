@@ -12,7 +12,7 @@
   };
   const now = () => new Date().toISOString();
   const pythonExecutable = options.pythonExecutable ?? "python3";
-  const configurationBasedPackageVersion = "1.0.20";
+  const menuPackageVersion = "1.1.0";
   function unwrap(result) {
     if (!result) throw new Error("TOOL_UNAVAILABLE");
     if (result.isError) {
@@ -599,7 +599,7 @@
     const c = data.capability;
     if (
       c?.id !== "enterprise-workflows-v1" ||
-      c.version !== "1.1.0" ||
+      c.version !== "1.2.0" ||
       c.configurationSchemaVersion !== 1 ||
       c.minimumLauncherVersion !== "0.29.0"
     )
@@ -644,6 +644,10 @@
     );
     if (installation?.state !== "enabled" || !installation.hostSnapshot)
       throw new Error("Enabled installation with recorded host required");
+    const launcher = /^(\d+)\.(\d+)\.(\d+)$/.exec(installation.launcherVersion ?? "");
+    if (packageVersion === menuPackageVersion &&
+        (!launcher || (Number(launcher[1]) === 0 && Number(launcher[2]) < 32)))
+      throw new Error("WORKFLOW_VERSION_INCOMPATIBLE: launcher 0.32.0 or later required");
     if (packageVersion && installation.workflowPackageVersion !== packageVersion)
       throw new Error("Readiness package binding mismatch");
 
@@ -793,6 +797,7 @@
         if (
           !latestForWindow &&
           input.window &&
+          run.mode !== "backfill" && !run.snapshot?.refreshId &&
           run.snapshot?.workflowType === input.workflowType &&
           run.snapshot.window.startDate === input.window.startDate &&
           run.snapshot.window.endDate === input.window.endDate &&
@@ -834,8 +839,8 @@
       run?.workflowPackageVersion ?? run?.snapshot?.workflowPackageVersion;
     // A pre-cutover snapshot can resume after the compatible installation is upgraded.
     const upgradingLegacyRun =
-      input.packageVersion === configurationBasedPackageVersion &&
-      /^1\.0\.(?:[0-9]|1[0-8])$/.test(pinnedVersion ?? "");
+      input.packageVersion === menuPackageVersion &&
+      /^1\.0\.(?:0|[1-9][0-9]*)$/.test(pinnedVersion ?? "");
     if (run && pinnedVersion && input.packageVersion !== pinnedVersion && !upgradingLegacyRun)
       throw new Error(
         "Resume requires original package version " + pinnedVersion,
@@ -1121,12 +1126,91 @@
     return response;
   }
   function linkedUploadArgs(session, intent, input) {
-    if (intent.identity?.kind !== "upload" || intent.identity.dataset !== input.dataset || !intent.actionId)
+    const catalog = intent.identity?.dataset === "dish_catalog";
+    if (intent.identity?.kind !== "upload" || !intent.actionId ||
+        (catalog ? !input.workbookPath || input.dataset !== undefined : intent.identity.dataset !== input.dataset))
       throw new Error("Claimed upload identity required");
     return {
       ...input,
       workflowAction: { workflowId: session.workflowId, ...bind(session), actionId: intent.actionId },
     };
+  }
+  const menuSources = new Set(["item_sales", "coupon_redemptions", "coupon_redemptions_partial",
+    "dish_catalog", "store_dish_catalog", "store_cost_cards", "cost_cards"]);
+  async function submitMenu(session, enterpriseName, prepared) {
+    const { intent, args } = prepared;
+    const { actionId, identity } = intent;
+    const catalog = identity.dataset === "dish_catalog";
+    if (!menuSources.has(identity.dataset) || !enterpriseName || identity.kind !== "upload" ||
+        (catalog && Object.keys(args).join() !== "workbookPath"))
+      throw new Error("Expected a checked menu original");
+    if (!catalog && args.dataset !== identity.dataset)
+      throw new Error("Menu dataset differs from intent");
+    const action = await claim(session, intent);
+    if (!action.permitted) return { state: action.state, reconcile: true, actionId: action.actionId };
+    if (action.actionId !== actionId || action.identityHash !== sha256(utf8(canonical(identity))))
+      throw new Error("Menu action changed; reconcile before continuing");
+    return dispatchMenu(session, enterpriseName, prepared);
+  }
+
+  async function dispatchMenu(session, enterpriseName, { intent, args }) {
+    const { actionId, identity } = intent;
+    const catalog = identity.dataset === "dish_catalog";
+    const input = linkedUploadArgs(session, intent, { ...args, enterpriseName });
+    const result = await withLease(session, { stage: "menu_upload", effect: "external_write", actionId },
+      async () => {
+        await check(session, intent);
+        return mcp(catalog ? "upsert_dish_catalog" : "upload_structured_dataset", input);
+      });
+    return { actionId, state: "pending", jobRef: result.jobRef, reconcile: true };
+  }
+
+  // Only the catalog launcher supports resuming batches of an interrupted original.
+  async function resumeCatalog(session, enterpriseName, prepared) {
+    if (!enterpriseName || prepared.intent.identity.dataset !== "dish_catalog" ||
+        Object.keys(prepared.args).join() !== "workbookPath")
+      throw new Error("Expected the same catalog workbook");
+    const prior = await reconcileMenu(session, prepared.intent);
+    if (!prior.resumable) return prior;
+    return dispatchMenu(session, enterpriseName, prepared);
+  }
+
+  // Read before any retry, including after a lost response or a machine change.
+  async function reconcileMenu(session, intent) {
+    const { actionId, identity } = intent;
+    const result = await mcp("record_workflow_action", {
+      workflowId: session.workflowId, operation: { kind: "get", actionIds: [actionId] },
+    });
+    const original = firstAction(result, actionId);
+    if (original.actionId !== actionId || !menuSources.has(identity.dataset) ||
+        identity.kind !== "upload" || canonical(original.identity) !== canonical(identity))
+      throw new Error("Unbound menu action");
+    if (["confirmed", "failed"].includes(original.state))
+      return { state: original.state, actionId, receipt: original.receipt };
+    if (identity.dataset === "dish_catalog" || original.runId !== session.runId)
+      return { state: original.state, actionId, reconcile: true,
+        resumable: original.runId === session.runId && ["intent", "unknown"].includes(original.state) };
+    const link = await findUploadJob(session, actionId);
+    if (link?.result !== "accepted" || !link.job)
+      return { state: "unknown", actionId, reconcile: true };
+    const row = identity.dataset === "cost_cards";
+    if (link.job.kind !== (row ? "row_import" : "partition_import"))
+      throw new Error("Unexpected menu job type");
+    // The action lookup can carry a durable publication proof after the job
+    // details have expired. The server checks this proof again when recording.
+    if (typeof link.job.id !== "string" || !link.job.id) throw new Error("Missing menu job ID");
+    let status = link.job.status;
+    if (status !== (row ? "applied" : "published")) {
+      const proof = await queryImportReceipt(link.job);
+      status = row ? proof.importBatch.status : proof.status;
+    }
+    const success = status === (row ? "applied" : "published");
+    if (!success && !["failed", "rejected", "cancelled", "expired"].includes(status))
+      return { state: "pending", actionId, reconcile: true };
+    const receipt = { actionId, evidence: "service_status", state: success ? "confirmed" : "failed",
+      jobId: link.job.id, verifiedAt: now() };
+    await record(session, receipt, original.state === "unknown");
+    return { state: receipt.state, actionId, receipt };
   }
   async function findUploadJob(session, actionId) {
     const { jobs, nextCursor } = await queryJobHistory({
@@ -2577,6 +2661,9 @@
     queryJobHistory,
     queryImportReceipt,
     linkedUploadArgs,
+    submitMenu,
+    resumeCatalog,
+    reconcileMenu,
     findUploadJob,
     syncJobHistory,
     sendEmail,

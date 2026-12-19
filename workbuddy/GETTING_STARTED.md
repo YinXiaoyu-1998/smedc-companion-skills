@@ -1,5 +1,7 @@
 # 在 WorkBuddy 安装企业智脑（SMEDC）配套 Skills
 
+**仅分析菜单或整理表格**时，先按[本地菜单分析](INSTALL.md#本地菜单分析)安装所需技能。使用现成的本地附件可直接开始。读取企业智脑（SMEDC）时另做第 2 步，核对身份、工具能力和本次授权。只有采集美团网页原件才需要连接浏览器。
+
 以下是同一台电脑上的 WorkBuddy、Chrome 和 BrowserSkill 本地连接流程。需要 Git、Python 3.11+
 运行配套安装和只读预检。企业智脑（SMEDC）基础接入不需要预装全局 Node.js 或 npm：官方核心
 Skill 负责安装并管理 SMEDC 专属 Node 运行时、批准的 Launcher 和启动配置。需要工作簿或文档

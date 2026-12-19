@@ -11,9 +11,19 @@
 | [smedc-business-analysis](skills/smedc-business-analysis/SKILL.md) | 基于受权的企业智脑数据生成经营诊断和企业全景驾驶舱 HTML（自然周或自然月）；需要核心 Skill 和已认证会话。 |
 | [smedc-delivery-ledger](skills/smedc-delivery-ledger/SKILL.md) | 原始收货单上传、关联检疫照片、服务端每日 PDF／ZIP 交付；需要核心 Skill 及归档交付启用，不在本地生成台账。 |
 | [smedc-inspection](skills/smedc-inspection/SKILL.md) | 读取和填报授权巡检卷、附现场照片、创建生效模板或保存草稿。按实际动作核对所需工具，以及当前门店填写或模板管理权限。 |
+| [restaurant-pos-cleaning](skills/restaurant-pos-cleaning/SKILL.md) | 菜单分析数据准备。核对用户指定的 POS 附件或企业智脑授权下载，生成单店事实。单独整理时交付 Excel。 |
+| [menu-profit-diagnosis-sop](skills/menu-profit-diagnosis-sop/SKILL.md) | 菜单盈利结构诊断。按营业额、毛利额、点单与价格带分析产品和板块。 |
+| [yishuai-jiujiang-design](skills/yishuai-jiujiang-design/SKILL.md) | 一帅九将。比较核心菜品组合、同桌联动、桌型消费与日销目标。 |
+| [menu-sku-slimming](skills/menu-sku-slimming/SKILL.md) | 菜单 SKU 精简。区分零销量和低频菜，检查保护名单、承接关系和静态调整结果。 |
+| [menu-quarterly-refresh](skills/menu-quarterly-refresh/SKILL.md) | 菜单季度上新。核对替换席位、试菜、价格、供应、产能及待签核事项。 |
 | [download-meituan-business-data](skills/download-meituan-business-data/SKILL.md) | 导出原始营业 XLSX。 |
 | [download-meituan-dish-sales](skills/download-meituan-dish-sales/SKILL.md) | 导出原始菜品销售 XLSX。 |
 | [download-meituan-combo-sales](skills/download-meituan-combo-sales/SKILL.md) | 逐营业日导出并校验带规格的套餐子菜销售原始 XLSX。 |
+| [download-meituan-item-sales](skills/download-meituan-item-sales/SKILL.md) | 按完整营业日逐店核对单品与套餐明细、销售与退菜，保留同单加菜行。 |
+| [download-meituan-coupon-redemptions](skills/download-meituan-coupon-redemptions/SKILL.md) | 按收银门店和核销时间导出全平台消费与撤销，区分完整自然日和当日跨夜尾段。 |
+| [download-meituan-store-dish-catalog](skills/download-meituan-store-dish-catalog/SKILL.md) | 从门店数据导出获取含售卖状态、预估成本和套餐组成的门店双表。 |
+| [download-meituan-dish-catalog](skills/download-meituan-dish-catalog/SKILL.md) | 按集团范围导出总部菜品和总部套餐双表，检查 SKU 及套餐父子关系。 |
+| [download-meituan-cost-cards](skills/download-meituan-cost-cards/SKILL.md) | 分别校验集团完整成本卡或指定门店的堂食成本卡原件，单店按 SKU 总数和文件名核对范围。 |
 | [download-meituan-delivery-ledger](skills/download-meituan-delivery-ledger/SKILL.md) | 分批导出收货单 ZIP，验证每单一份原始 XLSX。 |
 | [meituan-order-details-download](skills/meituan-order-details-download/SKILL.md) | 按日期口径、门店和订单状态导出店内订单明细原始 XLSX，处理异步下载及超量分段。 |
 | [meituan-takeout-order-details-download](skills/meituan-takeout-order-details-download/SKILL.md) | 按日期口径、门店和订单条件导出平台外卖订单明细原始 XLSX，处理直接下载与异步下载清单。 |
@@ -25,6 +35,21 @@
 浏览器选择、下载处理和回复审批细则只在所链接的 Skills 中维护，README 不重复操作手册。
 
 说“给我升级一下 SMEDC”即可刷新这台电脑上所有已安装的官方配套 Skill。代理按[已安装配套 Skill 更新流程](README.md#refresh-installed-companions-during-a-general-upgrade)核验来源、替换并验证宿主加载。WorkBuddy 按同一来源提交同步适用的覆盖文件。
+
+## 本地菜单分析
+
+只整理资料时安装 `restaurant-pos-cleaning`。出报告时再选表中的一个专业技能。使用同一提交的完整目录，保留技能 ID、脚本、说明和本地样式。已有同名技能时，先核实来源与实际加载路径，保留用户定制，避免覆盖或误用旧副本。[WorkBuddy 按需安装](workbuddy/INSTALL.md#本地菜单分析)沿用相同的五个 ID。
+
+按准备技能说明检查 Python 3.11+ 及[表格依赖](skills/restaurant-pos-cleaning/requirements.txt)。用户指定附件时直接核对本地 Excel 或 CSV。读取企业智脑资料时需官方核心技能、已发布且支持菜单关联的客户端，以及本次账号对相关门店与类别的有效权限。切换报告时先核对店期、权限和版本，只有仍适用的资料才可复用。缺少成本或经营决定时，报告标明可核实范围与待确认项。
+
+在相应技能目录执行公开命令。配置与输出放在私有工作目录，用绝对路径替换下列参数。单独交付 Excel 时为首条命令添加 `--excel`，生成所选报告时可为第二条命令添加 `--answers ANSWERS.json`。
+
+```sh
+python3 scripts/prepare.py --config CONFIG.json --output NEW_DIR
+python3 scripts/build_report.py --facts NEW_DIR/facts.json --output REPORT.html
+```
+
+四份报告中的每一份都独立生成一份离线 HTML。按用户请求交付，不自动上传或发送。实际经营目标、保护名单和历史成本模拟选择仅用于本次分析。
 
 ## 通用流程与企业配置
 
@@ -67,9 +92,19 @@ cp -R /tmp/smedc-companion-skills/skills/smedc-workflows ~/.agents/skills/smedc-
 cp -R /tmp/smedc-companion-skills/skills/smedc-business-analysis ~/.agents/skills/smedc-business-analysis
 cp -R /tmp/smedc-companion-skills/skills/smedc-delivery-ledger ~/.agents/skills/smedc-delivery-ledger
 cp -R /tmp/smedc-companion-skills/skills/smedc-inspection ~/.agents/skills/smedc-inspection
+cp -R /tmp/smedc-companion-skills/skills/restaurant-pos-cleaning ~/.agents/skills/restaurant-pos-cleaning
+cp -R /tmp/smedc-companion-skills/skills/menu-profit-diagnosis-sop ~/.agents/skills/menu-profit-diagnosis-sop
+cp -R /tmp/smedc-companion-skills/skills/yishuai-jiujiang-design ~/.agents/skills/yishuai-jiujiang-design
+cp -R /tmp/smedc-companion-skills/skills/menu-sku-slimming ~/.agents/skills/menu-sku-slimming
+cp -R /tmp/smedc-companion-skills/skills/menu-quarterly-refresh ~/.agents/skills/menu-quarterly-refresh
 cp -R /tmp/smedc-companion-skills/skills/download-meituan-business-data ~/.agents/skills/download-meituan-business-data
 cp -R /tmp/smedc-companion-skills/skills/download-meituan-dish-sales ~/.agents/skills/download-meituan-dish-sales
 cp -R /tmp/smedc-companion-skills/skills/download-meituan-combo-sales ~/.agents/skills/download-meituan-combo-sales
+cp -R /tmp/smedc-companion-skills/skills/download-meituan-item-sales ~/.agents/skills/download-meituan-item-sales
+cp -R /tmp/smedc-companion-skills/skills/download-meituan-coupon-redemptions ~/.agents/skills/download-meituan-coupon-redemptions
+cp -R /tmp/smedc-companion-skills/skills/download-meituan-store-dish-catalog ~/.agents/skills/download-meituan-store-dish-catalog
+cp -R /tmp/smedc-companion-skills/skills/download-meituan-dish-catalog ~/.agents/skills/download-meituan-dish-catalog
+cp -R /tmp/smedc-companion-skills/skills/download-meituan-cost-cards ~/.agents/skills/download-meituan-cost-cards
 cp -R /tmp/smedc-companion-skills/skills/download-meituan-delivery-ledger ~/.agents/skills/download-meituan-delivery-ledger
 cp -R /tmp/smedc-companion-skills/skills/meituan-order-details-download ~/.agents/skills/meituan-order-details-download
 cp -R /tmp/smedc-companion-skills/skills/meituan-takeout-order-details-download ~/.agents/skills/meituan-takeout-order-details-download
@@ -97,6 +132,12 @@ cp -R /tmp/smedc-companion-skills/skills/reply-meituan-reviews ~/.agents/skills/
 
 主题资源随技能本地分发，避免从相邻仓或在线地址临时取样式。品牌升级时按[资源说明](https://github.com/YinXiaoyu-1998/SMEDC_FRONTEND/blob/main/design/README.md)核对版本与文件摘要。检查受影响的宿主副本，公开样例交给官网仓用模拟输入打包。更新代码不等于更新用户安装或定时任务。
 
+## 菜单来源验证
+
+工作流包 1.1.0 需要服务能力 1.2.0 和已批准、满足最低版本的 launcher。六项来源仅按明确配置加入[同一每日任务](skills/smedc-workflows/references/execution.md#菜单来源与每周检查)，旧任务不自动采集。升级前保留原安装锁和未决动作。回退时先暂停并核对在途回执，关闭新来源后再使用旧包。独立下载只取得原件。
+
+用 `python3 tests/menu_fixture.py OUTPUT_DIR` 在空临时目录生成 S0 三份合成原件和带 SHA-256、独立期望值的 manifest.json。两单共 5 行、6 份、100 元，核销单独使用 009。时间和 ZIP 成员顺序固定，使用 Python 3.11+ 与 openpyxl 3.1.5。用 `python3 -m unittest discover -s tests -p test_menu_exports.py -v` 在临时安装中重放。五个独立下载目录各带同一份 scripts/workbook.py，修改时同步五份，回归检查逐字节一致。合成回放不代表真实美团或宿主登录验收。
+
 ## 开发
 
 ```bash
@@ -109,12 +150,15 @@ python3 scripts/validate_all_skills.py
 ```bash
 python3 -m unittest discover -s skills/smedc-business-analysis/tests -v
 python3 -m unittest discover -s skills/smedc-delivery-ledger/tests -v
+python3 -m unittest discover -s tests -p test_menu_installation.py -v
 ```
 
 Delivery-ledger 测试仅使用 Python 标准库；business-analysis 元数据测试另用 PyYAML。
 运行和数据清理要求由各 Skill 维护。临时报表、下载数据和执行流水账不放入本仓库。
 
 ## WorkBuddy 宿主支持
+
+使用现成附件分析菜单可直接按[本地菜单分析](workbuddy/INSTALL.md#本地菜单分析)安装和验证。以下浏览器步骤用于采集网页资料。
 
 WorkBuddy 通过 BrowserSkill（`bsk` CLI 和 Chrome 扩展）采集网页来源。配套 Skills 安装
 到 WorkBuddy 的发现目录，从同一份 Codex `skills/` 源码生成。
