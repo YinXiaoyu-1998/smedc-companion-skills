@@ -12,9 +12,19 @@ Each `skills/<name>/` subtree owns its guidance, references, scripts, configurat
 | [smedc-business-analysis](skills/smedc-business-analysis/SKILL.md) | Operating diagnosis and the weekly or monthly Enterprise Cockpit in offline HTML from authorized SMEDC data; requires the core Skill and an authenticated session. |
 | [smedc-delivery-ledger](skills/smedc-delivery-ledger/SKILL.md) | Original receipt uploads, linked quarantine photos and service-generated daily PDF/ZIP delivery; requires the core Skill and enabled archive delivery. No local ledger generation. |
 | [smedc-inspection](skills/smedc-inspection/SKILL.md) | Read and fill authorized inspection sheets, attach photos, and create active or draft templates. Check the tools required for the requested action and the current store or template permission. |
+| [restaurant-pos-cleaning](skills/restaurant-pos-cleaning/SKILL.md) | Prepare one store’s menu facts from selected POS files or authorized SMEDC downloads. Export Excel for standalone data preparation. |
+| [menu-profit-diagnosis-sop](skills/menu-profit-diagnosis-sop/SKILL.md) | Diagnose revenue, gross profit, ordering patterns and price bands by product and section. |
+| [yishuai-jiujiang-design](skills/yishuai-jiujiang-design/SKILL.md) | Compare lead dishes and supporting lineups, order overlap, party sizes and daily volume targets. |
+| [menu-sku-slimming](skills/menu-sku-slimming/SKILL.md) | Review menu size, slow sellers, protected items, substitutes and a static removal scenario. |
+| [menu-quarterly-refresh](skills/menu-quarterly-refresh/SKILL.md) | Plan a quarterly menu refresh with replacement slots, tasting, pricing, sourcing, capacity and sign-off checks. |
 | [download-meituan-business-data](skills/download-meituan-business-data/SKILL.md) | Export original business XLSX files. |
 | [download-meituan-dish-sales](skills/download-meituan-dish-sales/SKILL.md) | Export original dish-sales XLSX files. |
 | [download-meituan-combo-sales](skills/download-meituan-combo-sales/SKILL.md) | Export and verify original single-day combo item sales XLSX files. |
+| [download-meituan-item-sales](skills/download-meituan-item-sales/SKILL.md) | Export all item sales and returns per store and business day. |
+| [download-meituan-coupon-redemptions](skills/download-meituan-coupon-redemptions/SKILL.md) | Export redemptions and reversals by cashier store and event time. |
+| [download-meituan-store-dish-catalog](skills/download-meituan-store-dish-catalog/SKILL.md) | Export each store’s complete dish and combo sheets. |
+| [download-meituan-dish-catalog](skills/download-meituan-dish-catalog/SKILL.md) | Export the headquarters dish and combo workbook. |
+| [download-meituan-cost-cards](skills/download-meituan-cost-cards/SKILL.md) | Export group cost cards or separately selected store cost cards. Verify the store filename and SKU count. |
 | [download-meituan-delivery-ledger](skills/download-meituan-delivery-ledger/SKILL.md) | Verify one original XLSX per delivery receipt, downloaded directly or in a ZIP batch. |
 | [download-meituan-inventory](skills/download-meituan-inventory/SKILL.md) | Export inventory, transfer, receipt and waste details. Verification requires Python 3.11+ and `openpyxl`. For delivery receipts use `download-meituan-delivery-ledger`. |
 | [smedc-cost-control](skills/smedc-cost-control/SKILL.md) | Calculate ingredient use and variance locally. Requires Python 3.11+, `openpyxl`, authorized cost cards via `smedc-mcp` and verified inventory, receipt, dish and combo sales exports. |
@@ -30,6 +40,21 @@ permission. Browser selection, export handling and reply approval rules live in 
 not in a second copy here.
 
 Ask your agent to “Upgrade SMEDC” to refresh all official companion Skills already installed on this computer.
+
+## Local menu analysis
+
+Install `restaurant-pos-cleaning` for data preparation. For one report add just the corresponding report skill from the table. Use complete subtrees from one revision, including local assets. Verify the effective discovery path and provenance before updating a same-named installation. Preserve any local customization. [WorkBuddy menu installation](workbuddy/INSTALL.md#本地菜单分析) uses the same five IDs.
+
+Check Python 3.11+ and [the spreadsheet prerequisites](skills/restaurant-pos-cleaning/requirements.txt). Use the local Excel or CSV files the user specifies. Reading SMEDC data requires the official core skill, a released launcher supporting menu evidence and current store and category permissions. Recheck permissions, scope and versions before reusing this session’s facts across reports. Missing costs and unanswered business questions limit the conclusions.
+
+Run each public command from its own skill directory. Substitute absolute paths in a private workspace. Add `--excel` to the first command for standalone Excel delivery and optionally pass `--answers ANSWERS.json` to the selected report.
+
+```sh
+python3 scripts/prepare.py --config CONFIG.json --output NEW_DIR
+python3 scripts/build_report.py --facts NEW_DIR/facts.json --output REPORT.html
+```
+
+Each report produces one offline HTML file. Deliver only the requested output locally. Goals, protected items and cost simulation choices apply to this analysis only.
 
 ## Shared workflows and enterprise settings
 
@@ -76,9 +101,19 @@ cp -R /tmp/smedc-companion-skills/skills/smedc-workflows ~/.agents/skills/smedc-
 cp -R /tmp/smedc-companion-skills/skills/smedc-business-analysis ~/.agents/skills/smedc-business-analysis
 cp -R /tmp/smedc-companion-skills/skills/smedc-delivery-ledger ~/.agents/skills/smedc-delivery-ledger
 cp -R /tmp/smedc-companion-skills/skills/smedc-inspection ~/.agents/skills/smedc-inspection
+cp -R /tmp/smedc-companion-skills/skills/restaurant-pos-cleaning ~/.agents/skills/restaurant-pos-cleaning
+cp -R /tmp/smedc-companion-skills/skills/menu-profit-diagnosis-sop ~/.agents/skills/menu-profit-diagnosis-sop
+cp -R /tmp/smedc-companion-skills/skills/yishuai-jiujiang-design ~/.agents/skills/yishuai-jiujiang-design
+cp -R /tmp/smedc-companion-skills/skills/menu-sku-slimming ~/.agents/skills/menu-sku-slimming
+cp -R /tmp/smedc-companion-skills/skills/menu-quarterly-refresh ~/.agents/skills/menu-quarterly-refresh
 cp -R /tmp/smedc-companion-skills/skills/download-meituan-business-data ~/.agents/skills/download-meituan-business-data
 cp -R /tmp/smedc-companion-skills/skills/download-meituan-dish-sales ~/.agents/skills/download-meituan-dish-sales
 cp -R /tmp/smedc-companion-skills/skills/download-meituan-combo-sales ~/.agents/skills/download-meituan-combo-sales
+cp -R /tmp/smedc-companion-skills/skills/download-meituan-item-sales ~/.agents/skills/download-meituan-item-sales
+cp -R /tmp/smedc-companion-skills/skills/download-meituan-coupon-redemptions ~/.agents/skills/download-meituan-coupon-redemptions
+cp -R /tmp/smedc-companion-skills/skills/download-meituan-store-dish-catalog ~/.agents/skills/download-meituan-store-dish-catalog
+cp -R /tmp/smedc-companion-skills/skills/download-meituan-dish-catalog ~/.agents/skills/download-meituan-dish-catalog
+cp -R /tmp/smedc-companion-skills/skills/download-meituan-cost-cards ~/.agents/skills/download-meituan-cost-cards
 cp -R /tmp/smedc-companion-skills/skills/download-meituan-delivery-ledger ~/.agents/skills/download-meituan-delivery-ledger
 cp -R /tmp/smedc-companion-skills/skills/download-meituan-inventory ~/.agents/skills/download-meituan-inventory
 cp -R /tmp/smedc-companion-skills/skills/smedc-cost-control ~/.agents/skills/smedc-cost-control
@@ -101,9 +136,18 @@ The core Skill has its own [replacement procedure](https://github.com/YinXiaoyu-
 1. Fetch the default branch of [the official companion repository](https://github.com/YinXiaoyu-1998/smedc-companion-skills) into a temporary checkout and record its exact commit. Use this revision for all companion copies and any existing scheduled workflows in the same upgrade.
 2. Inventory the current user's effective companion copies in the hosts' actual discovery roots. Match each installed Skill ID and complete subtree to the official checkout and verify its provenance using its installed source record or a known official revision. Exclude source checkouts, backups, uninstalled Skills and unrelated Skills. Report ambiguous origins or conflicting local changes and continue with the verified copies. Refresh host-managed copies through their supported update mechanism. Resolve path aliases to avoid updating a physical directory twice.
 3. Finish or reconcile any active work that needs the old files. Update verified scheduled tasks and their selected dependencies through the [task upgrade procedure](skills/smedc-workflows/references/installation.md#升级本机定时任务). Refresh the remaining installed companions per target discovery root with the official checkout's `python3 skills/smedc-workflows/scripts/workflow.py refresh-installed --input <request.json>`. Use the platform's equivalent Python 3.11+ invocation if needed. If Python is unavailable, apply the same verified whole-directory replacement and readback through the host's supported Skill update mechanism.
-4. Supply `sourceRevision` (the recorded Git SHA), `sourceSkillsRoot` (the checkout's absolute `skills/` directory), `destinationRoot` (the absolute physical discovery root), `installedSkillIds` (the verified names already present there) and a private absolute `recoveryRoot` outside all discovery roots. For WorkBuddy, run the [WorkBuddy installer and verifier](workbuddy/INSTALL.md) from that revision with `--root` pointing to an empty private staging directory outside discovery. This creates complete trees with host overlays, adapter scripts and manifests. For each installed source-only dependency, stage its complete `skills/<id>/` subtree from the same checkout alongside them. Use the staged directory as `sourceSkillsRoot` and continue running the refresh helper from the official checkout.
+4. Supply `sourceRevision` (the recorded Git SHA), `sourceSkillsRoot` (the checkout's absolute `skills/` directory), `destinationRoot` (the absolute physical discovery root), `installedSkillIds` (the verified names already present there) and a private absolute `recoveryRoot` outside all discovery roots. For WorkBuddy, run the [WorkBuddy installer and verifier](workbuddy/INSTALL.md) from that revision with `--root` pointing to an empty private staging directory outside discovery. Use the default profile for browser workflows and `--menu <id>` for each selected menu entry. The menu profile stages complete source directories directly. The browser profile also includes host overlays, adapter scripts and manifests. For each installed source-only dependency, stage its complete `skills/<id>/` subtree from the same checkout alongside them. Use the staged directory as `sourceSkillsRoot` and continue running the refresh helper from the official checkout.
 5. Run with `planOnly: true` to obtain `toReplace` and `currentSkillHashes`. Compare each changed installed tree with its known official source to preserve local customizations. For verified copies covered by the upgrade request, supply their observed hashes in `expectedInstalledHashes` and run without `planOnly`. The command rejects missing targets and verifies complete replacements. It does not write task installation locks. If a multi-Skill refresh stops partway, rerun the preview to reconcile the actual installed trees and retained recovery copies before retrying.
 6. Verify the installed bytes and loaded path for each updated or already-current copy in its host. Record revision, loaded paths, and any blocked or pending reload. Keep recovery copies outside discovery until reload succeeds.
+
+## Menu ingestion
+
+Workflow 1.1.0 checks service capability 1.2.0 and the approved launcher against the manifest.
+Enable new datasets explicitly in the [existing daily workflow](skills/smedc-workflows/references/execution.md).
+Standalone exports only download and verify files. Run `python3 tests/menu_fixture.py OUTPUT_DIR`
+in a fresh temporary directory to build the S0 originals and checksum manifest, then run
+`python3 -m unittest discover -s tests -p test_menu_exports.py -v` to replay synthetic exports
+in isolated installations. Keep the five standalone copies of scripts/workbook.py identical.
 
 ## Development
 
@@ -117,6 +161,7 @@ Focused checks:
 ```bash
 python3 -m unittest discover -s skills/smedc-business-analysis/tests -v
 python3 -m unittest discover -s skills/smedc-delivery-ledger/tests -v
+python3 -m unittest discover -s tests -p test_menu_installation.py -v
 ```
 
 Delivery-ledger tests use the Python standard library; business-analysis metadata tests also use
@@ -124,6 +169,8 @@ PyYAML. Runtime instructions and data-cleanup requirements belong to each Skill.
 reports, downloaded data and execution transcripts outside this repository.
 
 ## WorkBuddy host support
+
+For menu analysis on existing attachments, follow the [local menu instructions](workbuddy/INSTALL.md#本地菜单分析). Browser setup below applies to web collection.
 
 WorkBuddy uses BrowserSkill (`bsk` and the Chrome extension) for browser
 collection. The companion skills are generated from the same `skills/` sources
@@ -134,6 +181,19 @@ official SMEDC launcher and connect BrowserSkill. Run
 `python3 workbuddy/scripts/preflight.py` to check local prerequisites and the
 installed files. The [browser guide](workbuddy/references/browser-skill.md)
 covers the Meituan report iframe export and local download verification.
+
+The official core Skill owns the dedicated SMEDC Node runtime, approved launcher
+configuration and login flow, so WorkBuddy base access does not require a system
+Node.js or npm. Workbooks and documents in selected workflows still use the
+host-provided Node.js and libraries; never substitute the SMEDC dedicated Node or
+add it to PATH. The companion preflight is read-only and local: it verifies the
+user-level installed core Skill source before running that Skill's local
+`preflight` and `config` bootstrap operations, never installs, uses the network
+or reads credentials, and reports that core verification is required otherwise.
+It does not copy launcher versions or manage the OS keychain. WorkBuddy
+user-level vs project-level effective configuration, the host's first-use trust
+prompt, macOS keychain authorization and actual `mcp__smedc__*` tool calls are
+separate checks.
 
 WorkBuddy uses native MCP calls for central workflow operations and a local
 state file for continuation. Mail stages are blocked with local handoff.

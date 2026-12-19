@@ -695,7 +695,7 @@ class WorkflowCliTests(unittest.TestCase):
         }
         result, task = self.run_cli("review-task", value)
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(task["draftStoreNames"], ["Demo"])
+        self.assertEqual(task["draftStoreNames"], [])
         self.assertEqual(task["replyWhitelist"], [])
         self.assertEqual(task["ignoredReviewIdentities"], [ignored])
         self.assertEqual(

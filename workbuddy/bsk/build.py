@@ -5,6 +5,8 @@
     python3 workbuddy/bsk/build.py check
     python3 workbuddy/bsk/build.py install --root ~/.workbuddy/skills
     python3 workbuddy/bsk/build.py verify --root ~/.workbuddy/skills
+    python3 workbuddy/bsk/build.py install --menu menu-sku-slimming --root ~/.workbuddy/skills
+    python3 workbuddy/bsk/build.py verify --menu menu-sku-slimming --root ~/.workbuddy/skills
 """
 
 from __future__ import annotations
@@ -26,6 +28,11 @@ WORKBUDDY = BSK.parent
 ROOT = WORKBUDDY.parent
 SKILLS = ROOT / "skills"
 OUT = BSK / "generated"
+MENU_PREPARATION = "restaurant-pos-cleaning"
+MENU_SKILLS = (
+    MENU_PREPARATION, "menu-profit-diagnosis-sop", "yishuai-jiujiang-design",
+    "menu-sku-slimming", "menu-quarterly-refresh",
+)
 MANUAL = "`workbuddy/references/browser-skill.md`"
 
 HOST_MARKERS = (
@@ -183,6 +190,9 @@ HOST_NOTE = f"""## WorkBuddy 宿主适配 · browser-skill profile（最高优�
 - 邮件：宿主邮件身份与中央冻结的 `allowedSender` 不一致，且缺原生读回能力，按官方降级
   记为 blocked + 本地交付，见 `workbuddy/scripts/wb_mail.py`；不换发件人、不发信。
 - 中央动作仍只通过原生 `mcp__smedc__*` 工具完成；不另写 HTTP、JSON-RPC 或私有客户端。
+- 运行时：SMEDC 基础接入使用核心 Skill 管理的专属 Node 运行时、批准 Launcher 配置与登录，
+  不要求系统 Node/npm；工作簿或文档任务仍用宿主提供的 Node.js 和库，不得调用专属 Node
+  代替或加入 PATH。配套不复制批准版本号，也不管理钥匙串。
 - **全新用户**：先读 `workbuddy/GETTING_STARTED.md`（含 `bsk` CLI、Chrome 扩展、
   配对与美团登录的完整步骤），并运行 `python3 workbuddy/scripts/preflight.py`
   探测当前环境还缺哪些依赖与配置；它只读、不安装，会给出逐项修复命令。
@@ -210,6 +220,9 @@ description: >-
 # 企业智脑工作流（WorkBuddy · browser-skill profile）
 
 1. 按 `workbuddy/GETTING_STARTED.md` 完成上手，并运行 `python3 workbuddy/scripts/preflight.py`。
+   基础接入使用核心 Skill 管理的专属 Node 运行时与批准配置，不要求系统 Node/npm；工作簿或
+   文档任务仍用宿主提供的 Node.js 和库，不能用专属 Node 代替或加入 PATH。预检只读本地，
+   核验用户级核心 Skill 来源后才运行其本地引导，不安装、不联网、不读取凭据。
 2. 读取 `workbuddy/HOST_MAP.md`、`workbuddy/WORKFLOWS.md` 与
    `workbuddy/references/browser-skill.md`，确认所选工作流与浏览器步骤。
 3. 中央配置、身份、指定安装、claim/check/record 全部通过原生 `mcp__smedc__*` 工具读取和提交；
@@ -221,7 +234,7 @@ description: >-
    先选定触发方式再执行。美团「自助营业取数」iframe 使用 `evaluate --expect` 和 Chrome 临时文件
    校验落地，不借用员工标签页、不改扩展 Automation 设置。
 6. 邮件阶段按官方降级：`workbuddy/scripts/wb_mail.py plan` 记录 blocked 并本地交付，不发信。
-7. 自动任务按中央业务设置运行。按采集范围为有效评价起草，自动发布仅处理开启后的已选门店，并由中央实时核验。
+7. 自动任务按中央业务设置运行。按采集范围入库。只有启用自动回复的白名单门店可拟稿、列入新稿通知和自动发布，其他门店不提醒审批。
 
 正常完成只留简短结果；需要人工处理时指出精确缺项。
 """
@@ -379,6 +392,14 @@ FULL_FILE_REPLACEMENTS = {
 """,
     "smedc-workflows/installation.md": """# WorkBuddy 安装与升级
 
+## 运行组件归属
+
+SMEDC 基础接入的专属 Node 运行时、批准的 Launcher 和启动配置只由官方核心 Skill 安装与管理；
+WorkBuddy 配套不复制批准版本号，不管理钥匙串。需要工作簿或文档的任务仍使用 WorkBuddy 宿主
+提供的 Node.js 和库，不得调用 SMEDC 专属 Node 代替或加入 PATH；缺少宿主依赖只阻塞对应任务。
+预检只读本地，核验当前用户 WorkBuddy 用户级发现目录中的核心 Skill 来源后才调用其本地
+`preflight`/`config`；无法核验时报告需由核心 Skill 核验，不从项目级、仓库或未核验目录执行程序。
+
 ## 升级本机定时任务
 
 安装文件与宿主任务分别核对。按[安装与验证](../workbuddy/INSTALL.md)核对适配文件和所选业务依赖，再读回任务的包版本、指定安装与中央登记。缺少宿主读回时登记为待核实，保留原任务状态。
@@ -462,6 +483,9 @@ def adapt_skill_md(name: str, source: str) -> str:
 def generate() -> dict[str, dict[str, str]]:
     result: dict[str, dict[str, str]] = {}
     for name in source_names():
+        # These host-neutral skills never acquire a browser or scheduling requirement.
+        if name in MENU_SKILLS:
+            continue
         skill_dir = SKILLS / name
         files: dict[str, str] = {}
         skill_text = (skill_dir / "SKILL.md").read_text(encoding="utf-8")
@@ -555,6 +579,50 @@ class InstallFile(NamedTuple):
     mode: int = 0o644
 
 
+def source_files(name: str) -> dict[Path, InstallFile]:
+    source = SKILLS / name
+    return {
+        path.relative_to(source): InstallFile(path.read_bytes(), stat.S_IMODE(path.stat().st_mode) & 0o777)
+        for path in source.rglob("*")
+        if path.is_file() and path.suffix != ".pyc"
+        and not SKIP_PARTS.intersection(path.relative_to(source).parts)
+    }
+
+
+def menu_files(selected: list[str]) -> dict[Path, InstallFile]:
+    """Copy complete, independently executable skills without the browser overlay."""
+    files = {}
+    for name in dict.fromkeys([MENU_PREPARATION, *selected]):
+        if name not in MENU_SKILLS:
+            raise ValueError("Unknown menu skill")
+        source = SKILLS / name
+        if source.is_symlink() or any(path.is_symlink() for path in source.rglob("*")):
+            raise ValueError(f"Unexpected link in menu source: {name}")
+        package = source_files(name)
+        required = ["SKILL.md", "agents/openai.yaml"]
+        required.extend(["scripts/trace_graph.py","assets/trace.css","assets/trace.js"])
+        if name == MENU_PREPARATION:
+            required.extend(["requirements.txt", "scripts/prepare.py", "scripts/metrics.py", "scripts/read_pos.py",
+                             "scripts/read_smedc.py", "scripts/workbook.py", "scripts/policy.py"])
+        else:
+            required.extend(["scripts/build_report.py", "scripts/report_ui.py", "assets/report.css",
+                             "assets/report.js", "assets/smedc-seahorse.png"])
+            required.extend({
+                "menu-profit-diagnosis-sop": ["scripts/profit_charts.py"],
+                "yishuai-jiujiang-design": ["scripts/lineup.py"],
+                "menu-sku-slimming": ["scripts/slimming.py"],
+                "menu-quarterly-refresh": ["scripts/quarter_charts.py", "scripts/refresh_check.py"],
+            }[name])
+        for rel in required:
+            if Path(rel) not in package or not package[Path(rel)].contents:
+                raise ValueError(f"Missing menu skill file: {name}/{rel}")
+        front = package[Path("SKILL.md")].contents.decode("utf-8").split("---", 2)
+        if len(front) != 3 or front[0] or f"name: {name}" not in front[1].splitlines():
+            raise ValueError(f"Menu discovery ID mismatch: {name}")
+        files.update({Path(name) / rel: data for rel, data in package.items()})
+    return files
+
+
 def installation_files() -> dict[Path, InstallFile]:
     """Resolve the final bytes once for both install and verify."""
     files = {}
@@ -564,13 +632,7 @@ def installation_files() -> dict[Path, InstallFile]:
         raise ValueError("generated overlays contain unsupported instructions:\n" + "\n".join(problems))
 
     for name, overlay in overlays.items():
-        source = SKILLS / name
-        skill_files = {
-            path.relative_to(source): InstallFile(path.read_bytes(), stat.S_IMODE(path.stat().st_mode) & 0o777)
-            for path in source.rglob("*")
-            if path.is_file() and path.suffix != ".pyc"
-            and not SKIP_PARTS.intersection(path.relative_to(source).parts)
-        }
+        skill_files = source_files(name)
         skill_files.update({Path(rel): InstallFile(text.encode("utf-8")) for rel, text in overlay.items()})
         skill_files.update({
             Path("workbuddy") / rel: InstallFile(path.read_bytes()) for rel, path in ADAPTER_FILES.items()
@@ -616,11 +678,36 @@ def validate_destination(root: Path, relative: Path) -> Path:
     return target
 
 
+def check_menu_tree(root: Path, files: dict[Path, InstallFile], name: str) -> None:
+    target = root / name
+    expected = {path.relative_to(name) for path in files if path.parts[0] == name}
+    # Do not open unrecognized local files, or merge an old implementation with this one.
+    for path in target.rglob("*"):
+        relative = path.relative_to(target)
+        if path.is_symlink() or (not path.is_dir() and not SKIP_PARTS.intersection(relative.parts)
+                                and path.suffix != ".pyc" and relative not in expected):
+            raise ValueError(f"Unexpected file or link in existing menu skill: {name}")
+
+
 def cmd_install(args: argparse.Namespace) -> int:
     root = destination_root(args.root)
-    files = installation_files()
+    files = menu_files(args.menu) if args.menu else installation_files()
+    package_count = len({path.parts[0] for path in files})
     for relative in files:
         validate_destination(root, relative)
+    if args.menu:
+        # Share identical dependencies across reports, but refuse to overwrite
+        # a same-named local installation before the whole batch is checked.
+        existing = {path.parts[0] for path in files if (root / path.parts[0]).exists()}
+        for name in existing:
+            check_menu_tree(root, files, name)
+        for relative, file in files.items():
+            if relative.parts[0] in existing:
+                target = validate_destination(root, relative)
+                if (not target.is_file() or target.read_bytes() != file.contents
+                        or (os.name != "nt" and (target.stat().st_mode & 0o111) != (file.mode & 0o111))):
+                    raise ValueError(f"Existing menu skill differs: {relative}. Stage a complete replacement separately.")
+        files = {path: data for path, data in files.items() if path.parts[0] not in existing}
     # Write the discovery entry point last so it never advertises an overlay
     # before the support files are in place.
     for relative in sorted(files, key=lambda path: path.name == "SKILL.md"):
@@ -635,14 +722,18 @@ def cmd_install(args: argparse.Namespace) -> int:
                 os.replace(staged, target)
             finally:
                 staged.unlink(missing_ok=True)
-    print(f"ok: {len({path.parts[0] for path in files})} WorkBuddy skills installed under {root}")
+    print(f"ok: {package_count} WorkBuddy skills installed under {root}")
     return 0
 
 
 def cmd_verify(args: argparse.Namespace) -> int:
     root = destination_root(args.root)
     problems = []
-    files = installation_files()
+    files = menu_files(args.menu) if args.menu else installation_files()
+    if args.menu:
+        for name in {path.parts[0] for path in files}:
+            validate_destination(root, Path(name) / "SKILL.md")
+            check_menu_tree(root, files, name)
     for relative, file in sorted(files.items()):
         try:
             target = validate_destination(root, relative)
@@ -669,6 +760,8 @@ def main(argv: list[str] | None = None) -> int:
         entry = sub.add_parser(name)
         if name in {"install", "verify"}:
             entry.add_argument("--root", default="~/.workbuddy/skills")
+            entry.add_argument("--menu", action="append", choices=MENU_SKILLS,
+                               help="Only menu preparation plus the named report. Repeat to select more.")
         entry.set_defaults(command_handler=command)
     args = parser.parse_args(argv)
     try:

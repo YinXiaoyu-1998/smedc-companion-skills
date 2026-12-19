@@ -105,6 +105,8 @@ def task(value):
                 for m in mappings
             ):
                 raise ValueError("Selected review store/channel has no source mapping")
+    publication = config["publication"]
+    reply_stores = publication["storeNames"] if publication["enabled"] else []
     grouped = {}
     for mapping in mappings:
         # The legacy display view has no channel; the scoped list below keeps every identity.
@@ -132,10 +134,8 @@ def task(value):
             for name, names in grouped.items()
         ],
         "sourceIdentityMappings": mappings,
-        "draftStoreNames": config["storeNames"],
-        "replyWhitelist": (
-            config["publication"]["storeNames"] if config["publication"]["enabled"] else []
-        ),
+        "draftStoreNames": reply_stores,
+        "replyWhitelist": reply_stores,
         "ignoredRecords": [],
         "ignoredReviewIdentities": config.get("ignoredReviewIdentities", []),
         "executionPolicy": PRESET,

@@ -22,7 +22,7 @@
 
 按各技能原有筛选回读、异步导出 ID、分段与有界等待规则取得原件。上传前核对实际列、行数、筛选证据、SHA 和原始来源门店；原文件不改字节、不按映射重写门店。ERP 名称与已配置来源店不一致时阻塞该类上传并校正配置，不能本地改表绕过。
 
-套餐销售按「每日美团入库」选定的采集范围执行。确认已选 `combo_sales` 和准确门店。官方 launcher 与服务能力版本见 [manifest.json](../manifest.json)，安装版本以核心 Skill 为准。按来源账号、实际门店和每个冻结营业日导出一份原始 XLSX。先从工作簿内核对单日营业日期、筛选、规格列及实际门店。默认文件名的日期是导出时间。用已核对门店及同一天的起止日期构建上传动作；向 `combo_sales` 上传的 `startDate` 和 `endDate` 取该营业日。用官方 Job 回读确认 `published` 后才完成动作和清理该份文件。
+套餐销售按冻结的每日采集范围逐日导出。上传前运行下载技能的 `scripts/verify_combo_sales.py`，按冻结名单传 `--store`，明确全店才用 `--all-stores`。使用成功回执的文件、营业日和实际门店，单列缺少明细的门店。同日作为上传起止日期；官方 Job 确认 `published` 后才结束并清理原件。
 
 新工作流的店内订单只有在实际 launcher／服务支持 orderScope 且首个发布版本已验证时才上传 settled_only；仅安装新 skill 或旧路径允许省略参数都不算兼容。原30列契约缺结账时间整列仍拒绝，不补造。不同／unknown 来源范围替换须服务受控预览和明确确认，ORDER_SCOPE_CONFLICT 时不强行上传或改键。历史未知口径继续 unknown。
 
@@ -41,6 +41,25 @@ ID 时，可用已知导入类型与原 ID 重建同一引用。仅有当前工�
 允许披露的状态。找不到可信关联的未知动作保留 unknown，避免重复上传。
 
 已关联的 Job 达到 published/applied 时登记 `confirmed/service_status`；达到 failed/rejected/cancelled/expired 时登记 `failed/service_status`，传真实 jobId。两类回执均写中央。未创建 Job 的明确请求拒绝仍登记 `failed/request_rejected`。换机读取成功和失败历史即可定位待核对动作。
+
+### 菜单来源与每周检查
+
+同一个每日任务按明确选择展开。工作流包 1.1.0 需要服务能力 1.2.0 和已批准的 launcher 0.32.0 或更新兼容版。新来源必须有 `menuVersion:1`。旧配置保留原选项。所有采集范围需与冻结的 ERP 账号、集团／企业和门店完全一致，停用、收权或映射冲突后立即停止相应范围。
+
+| 选择 | 独立采集入口 | 一份原件对应的范围与终态 |
+| --- | --- | --- |
+| item_sales | `download-meituan-item-sales` | 每店前一完整营业日，分区 published |
+| coupon_redemptions | `download-meituan-coupon-redemptions` | 每收银店分别取前日、昨日完整自然日，及今日零点至采集时刻前的 coupon_redemptions_partial。逐份核对 published，尾段只证明临时覆盖 |
+| store_dish_catalog | `download-meituan-store-dish-catalog` | 每周每店一份双表，分区 published 后核对周检 |
+| dish_catalog | `download-meituan-dish-catalog` | 每周按 hqAccountRef 对应总部取一份双表，目录所有批次确认后核对周检 |
+| store_cost_cards | `download-meituan-cost-cards` | 每周每店独立导出 33 列门店成本卡，按观测日提交分区，published 后核对周检 |
+| cost_cards | `download-meituan-cost-cards` | 每周按 hqAccountRef 对应总部取完整配方，行导入 applied 后核对周检 |
+
+1. 先恢复未结束轮及原动作。用 `get_workflow_status({workflowId,runId})` 的新读回作为 `workflow.py execution-plan` 的 `status` 输入，和 `run`、可选 `progress` 一起传入。按上海实际执行日 executionDate 与本周周一 weekStart 检查 weeklyUpdates。周一优先，漏跑在本周下次运行补做。总部不按门店数展开。换机、新店或配置变化后仍按来源、账号、范围和周一核对。confirmed 不重做，pending 仅核对原动作，due 和明确 failed 才采集。缺少读回不新增周动作。旧轮跨日后不得把今天的菜单或当前尾段补到昨天，未决先查回执。保留遗漏范围，结束原轮后新轮按真实时刻检查。
+2. 查询和下载执行各入口 SKILL.md。从任务的 sourceStoreNames 取来源店名，正式店名 storeNames 用于中央动作；若映射后不同，保留原件里的来源名。每份运行 `scripts/verify.py`，保存原件、筛选和 JSON。observed_zero 使用同一轮的 `{run,status,scopeId,verified}` 运行 `workflow.py menu-zero`，把返回的 observation 原样放入本轮摘要，不上传空表。zeroSource 绑定实际账号、来源店、筛选、上海查询时刻和零行证据。尾段只覆盖当日截止前。若返回 needs_attention 与 zeroConflicts，保留原件和查询证据，不关轮、不清理。先复核原正数来源、日期与查询。只有负责人明确核定完整零条可替代该版本时，才在原 observation.zeroSource 增加对应的 confirmConflictHash，值来自同范围冲突回执，原 evidenceHash 和查询信息不变。禁止自动回填冲突摘要。历史补采仅按原授权的完整日期，不额外前推或收集周资料。用户明确要求单次周刷新时，用 `manage_workflow_run` 的 prepare_backfill、昨日窗口与 refreshWeekly=true，确认预览后启动 backfill；保留返回的 refreshId，只检查该刷新范围，不抵消普通周检。
+3. 对核验成功的非空原件调用 `workflow.py menu-intent`。输入 `{run,status,scopeId,verified}`，scopeId 取任务 id 去掉末尾斜线及阶段名，verified 是本份校验 JSON。重新核对原件哈希与周状态后保存返回的 prepared。原宿主 调用 `native.submitMenu(session,enterpriseName,prepared)`，仅传已核验的业务企业名。该入口执行 claim、租约和派发前复查。WorkBuddy 用相同 prepared.intent，经原生工具按相同步骤取得许可，将 enterpriseName 和当前 workflowAction 绑定加到 prepared.args 后提交。目录只用 `upsert_dish_catalog` 的 workbookPath，禁止删除与任意行写入；其余只用 `upload_structured_dataset`。集团成本卡 `cost_cards` 不传日期。门店成本卡 `store_cost_cards` 单独勾选，用一个来源店名、实际观测日、含明确未配置行的全部明细数和 `all_store_cost_cards` 提交。原文件名必须保留完整店名和观测月日，不用集团原件替代。日期分区原件的 menuSource 绑定真实检查时刻、行数、范围及筛选，不按页面日期推测采集时刻。
+4. 持久保存 jobRef 和 actionId。原宿主 使用 `native.reconcileMenu(session,prepared.intent)`。两宿主均先通过 `record_workflow_action` 的 get 读原动作，结果未知、失租、超时或接管时不重发。分区与成本卡按原动作查关联 Job，若已带 published 或 applied 的发布证明则直接登记 service_status，其他情况再核对 import_receipt 终态。目录由服务核对分批并确认。仅当原轮目录仍为 intent 或 unknown，且当天仍获准续传时，复核原件哈希后用 `native.resumeCatalog(session,enterpriseName,prepared)` 沿用同一动作与原件；已处理批次仅核对摘要，不能另建动作或重传其他未决来源。明确失败的周检沿用原 actionId，重新 claim 后只续传服务允许的部分。工作流控制、权限、指定设备或租约不符时停止新派发。每次重新读取 weeklyUpdates，检查成功与内容变化分别报告。
+5. 按逐文件哈希和本轮 confirmed 回执清理，换机后只处理有本机归属证据的文件。保留无法核对的原件。失败只阻塞该项，其他来源继续。资料首次观察前、漏周、归档冲突与生效时间不明单列，不把当前版本复制到过去。来源成功不代表关联数据已齐。
 
 ### 收货单逐单对账
 
@@ -62,9 +81,11 @@ ID 时，可用已知导入类型与原 ID 重建同一引用。仅有当前工�
 
 严格保留：已回复文字不改写，评分无正文不生成／发布，图形文字无法识别按已有技能省略并记录，状态不明的行待核对；九列交付、精确时间／分数、源回复和 feedbackId 保持。sync 前读当前权限和存量，保护新旧时间；写后逐条／分页完整字段读回。只读请求最多3个并发并逐结果保存，失败和限流独立恢复；写操作未知先核对。
 
-先冻结已核验的九列审阅表、文件版本与逐条发布清单，再按 [原生邮件](gmail.md) 通知本轮有效新稿。按 `task.json` 的 `draftStoreNames` 为采集范围内所有符合条件的门店和渠道起草。`draftNotification` 启用时，使用其发件人及显式收件人通知，按每评价×收件人去重。已回复、无正文或仅采集行不混入新稿。无合格新稿时记录不适用。通知失败或结果未知独立记录，先读回再恢复，继续其他已授权阶段。
+采集、核验、九列审阅表和同步覆盖全部选定门店及渠道。仅当 `publication.enabled` 开启时，`task.json` 的 `draftStoreNames` 与 `replyWhitelist` 才取 `publication.storeNames`，否则均为空。起草前复核当前设置，只为仍在白名单内、已核验且未回复有正文的评价拟稿。名单外或关闭自动回复时，未回复有正文的行标为“未回复有正文（仅采集）”，第三列留空。包括续跑和页面补采在内，这些行不拟稿、不发邮件、不发布，也不在总结或其他渠道请求审批。
 
-随后处理回复发布。自动发布按 `publication.enabled`、`publication.storeNames` 和采集渠道筛选有效新稿。关闭开关或白名单为空时跳过自动发布，审阅表与邮件流程照常执行。白名单之外的稿件沿用具体版本／行批准。发布前核对来源账号、POI、feedbackId、当前未回复状态和准确稿件，claim/check 后才点发布，发布后完整真实回复读回并按 intent artifactHash 提交 provider_readback。correlationMarker 仅在本地绑定该动作。已确认或 unknown 的发布身份不可重放。同步仅使用实际已观察并验证的原评与回复；全部现行门槛成功才整轮归档／清理，保留原忽略项和各自状态的历史事项。
+冻结已核验的九列审阅表、文件版本与逐条发布清单，再按 [原生邮件](gmail.md) 通知本轮有效新稿。`draftNotification` 启用时，使用其发件人及显式收件人通知，按每评价×收件人去重。已回复、无正文或仅采集行不混入新稿。无合格新稿时记录不适用。通知失败或结果未知独立记录，先读回再恢复，继续其他已授权阶段。
+
+随后处理回复发布。自动发布按 `publication.enabled`、`publication.storeNames` 和采集渠道筛选有效新稿。发布前核对来源账号、POI、feedbackId、当前未回复状态和准确稿件，claim/check 后才点发布，发布后完整真实回复读回并按 intent artifactHash 提交 provider_readback。correlationMarker 仅在本地绑定该动作。已确认或 unknown 的发布身份不可重放。同步仅使用实际已观察并验证的原评与回复；全部现行门槛成功才整轮归档／清理，保留原忽略项和各自状态的历史事项。
 
 ### 评价原件留存
 

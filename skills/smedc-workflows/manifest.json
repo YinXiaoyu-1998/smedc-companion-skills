@@ -1,8 +1,8 @@
 {
   "schemaVersion": 1,
-  "packageVersion": "1.0.19",
+  "packageVersion": "1.1.0",
   "minimumServiceCapability": "enterprise-workflows-v1",
-  "minimumLauncherVersion": "0.29.0",
+  "minimumLauncherVersion": "0.32.0",
   "launcherInstallationOwner": "smedc-mcp",
   "hosts": {
     "codex": {
@@ -11,6 +11,12 @@
       "timezone": "Asia/Shanghai",
       "browser": "iab",
       "browserFallback": ["chrome"]
+    },
+    "workbuddy": {
+      "platforms": ["macos", "windows"],
+      "schedule": "automation_update",
+      "timezone": "Asia/Shanghai",
+      "browser": "browser-skill"
     }
   },
   "mailAdapters": ["gmail"],
@@ -36,6 +42,11 @@
         "download-meituan-business-data",
         "download-meituan-dish-sales",
         "download-meituan-combo-sales",
+        "download-meituan-item-sales",
+        "download-meituan-coupon-redemptions",
+        "download-meituan-store-dish-catalog",
+        "download-meituan-dish-catalog",
+        "download-meituan-cost-cards",
         "meituan-order-details-download",
         "meituan-takeout-order-details-download",
         "download-meituan-delivery-ledger",
@@ -43,7 +54,7 @@
       ],
       "dependencyCompatibility": {
         "strategy": "same-immutable-source-revision-and-complete-subtree-hash",
-        "workflowPackageVersion": "1.0.19"
+        "workflowPackageVersion": "1.1.0"
       },
       "window": "previous-complete-business-day",
       "capabilities": [
@@ -72,7 +83,7 @@
       "dependencies": ["reply-meituan-reviews", "review-responder"],
       "dependencyCompatibility": {
         "strategy": "same-immutable-source-revision-and-complete-subtree-hash",
-        "workflowPackageVersion": "1.0.19"
+        "workflowPackageVersion": "1.1.0"
       },
       "window": "previous-day-and-today",
       "capabilities": [
@@ -109,7 +120,7 @@
       "dependencies": ["smedc-business-analysis"],
       "dependencyCompatibility": {
         "strategy": "same-immutable-source-revision-and-complete-subtree-hash",
-        "workflowPackageVersion": "1.0.19"
+        "workflowPackageVersion": "1.1.0"
       },
       "window": "previous-natural-week",
       "capabilities": [
@@ -143,10 +154,11 @@
       "version": 1
     }
   ],
-  "capabilityVersion": "1.1.0",
+  "capabilityVersion": "1.2.0",
   "runtimeRequirements": {
     "python": ">=3.11",
     "node": ">=22",
+    "menuPythonPackages": ["openpyxl>=3.1.5,<4"],
     "reviewPythonPackages": ["openpyxl>=3.1.5,<4"],
     "reviewNodePackages": ["@oai/artifact-tool"],
     "discovery": "invoking host load_workspace_dependencies"

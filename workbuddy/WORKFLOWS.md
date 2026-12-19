@@ -48,6 +48,7 @@ Window: previous complete business day. Only the datasets enabled in
   `combo_sales` / `delivery_ledger` map to the same source skills as upstream. Use `settled_only` for in-store orders. For takeaway, select valid orders across all platforms and statuses. Preserve the
   `全量数据` / `全量菜品` selections, full result
   exports, async export IDs, bounded waits and per-page reconciliation.
+- For `combo_sales`, run the installed download skill’s workbook verifier with the frozen day and store scope. Report requested stores without rows separately.
 - Verify exact columns, row counts, filter evidence, SHA-256 and original
   source store before upload. Never rewrite store names from a mapping.
 - Upload only through the core skill's contract; only `published`/`applied`
@@ -60,6 +61,31 @@ Window: previous complete business day. Only the datasets enabled in
 - Zero-result is recorded as `observed_zero` with evidence; it is distinct from
   a missing source, a failed download or a missing column.
 
+### Menu sources in the daily run
+
+Use the installed workflow’s source mapping and recovery steps in `references/execution.md`
+and the same `workflow.py execution-plan`, `menu-intent` and `menu-zero` as Codex. Keep a conflicting zero query open until the operator checks the actual scope and explicitly confirms replacement. Run them from the workflow
+skill root. Fetch `get_workflow_status` with workflowId and runId before each weekly step.
+Check the execution date in Asia/Shanghai, independently of the previous business day.
+Only collect `due` or conclusively `failed` weekly scopes. Reconcile `pending` by action ID.
+Do not start another schedule, assume Monday succeeded, or issue an additional group check per store.
+Keep one original per store and day for item sales, two complete event days and a separate
+exclusive-cutoff file for redemptions. Use the group account for headquarters and group cost cards. The separate weekly
+`store_cost_cards` source uses the cost-card skill’s single-store mode. Verify the exact ERP
+store, original filename, observation date and full SKU count. Use the partition receipt
+for this source, keeping the group `cost_cards` row-import receipt separate.
+
+Use the BrowserSkill procedures in the installed export skill, then run its verifier.
+On WorkBuddy call the native SMEDC tools directly with the prepared intent and live lease binding.
+The Codex adapter functions in the upstream reference describe the sequence only.
+Keep the returned action/job IDs and minimal evidence in `wb_state.py` progress.
+A group catalog is complete only after all batches and central confirmation. After checking
+the original action, only a pending headquarters workbook may resume in place using the same
+run, action, unchanged original and a fresh lease check. The service verifies prior batches.
+For WorkBuddy readiness pass `host=workbuddy`, record the actual task ID, workspace reference,
+RRULE, Asia/Shanghai timezone, state and verification time. Omit unavailable model fields.
+An unresolved branch must not prevent other sources from continuing.
+
 ## 2. Meituan / Dianping review operations
 
 Window: previous day + today. Read `executionPolicy` and the review skill's
@@ -68,11 +94,12 @@ scheduled-run reference before collecting.
 - Generate the round `task.json` from the frozen snapshot; iterate the exact
   `sourceIdentityMappings` (account, POI, channel). Do not cross-expand by
   channel. Preserve existing replies, skip rating-only rows, keep the nine
-  columns, exact time/score, source reply and feedbackId. Draft for eligible
-  rows across all collection stores and channels.
+  columns, exact time/score, source reply and feedbackId. Sync all collection stores and channels.
+  Draft only for eligible rows when automatic replies are enabled and the
+  store is on the reply whitelist. Never request approval for collection-only rows.
 - `review_sync`: freeze the complete identity, payload and existingId; claim,
   then read back every page and compare full fields before recording.
-- If new-draft notification is enabled, record it as **blocked** on this host.
+- If notification is enabled and eligible drafts exist, record it as **blocked** on this host.
   `wb_mail.py plan` writes a
   hash-bound local delivery record; no mail is sent and no `email` intent is
   claimed. The frozen workbook and the new-draft list are retained.

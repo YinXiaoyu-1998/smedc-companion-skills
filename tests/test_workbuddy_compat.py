@@ -14,8 +14,10 @@ import hashlib
 import importlib.util
 import io
 import json
+import os
 import re
 import shlex
+import shutil
 import subprocess
 import tempfile
 import unittest
@@ -353,6 +355,13 @@ class ScheduleTests(unittest.TestCase):
 
 
 class OverlayTests(unittest.TestCase):
+    def test_combo_export_scope_is_shared_with_upstream(self):
+        relative = Path("download-meituan-combo-sales/SKILL.md")
+        def scope(root):
+            text = (root / relative).read_text(encoding="utf-8")
+            return text.split("## 确定本次范围\n", 1)[1].split("\n## ", 1)[0].strip()
+        self.assertEqual(scope(ROOT / "skills"), scope(ROOT / "workbuddy/bsk/generated"))
+
     def test_generated_overlays_match_sources(self) -> None:
         generated = committed_overlays()
         expected = {(name, rel): text
@@ -414,6 +423,40 @@ class NewUserOnboardingTests(unittest.TestCase):
         self.assertIn("official-install-or-update", text)
         self.assertIn("WorkBuddy 的 MCP 指南", text)
 
+    def test_guide_and_references_distinguish_runtime_trust_and_host_node(self) -> None:
+        guide = (WORKBUDDY / "GETTING_STARTED.md").read_text(encoding="utf-8")
+        for marker in (
+            "不需要预装全局 Node.js 或 npm", "宿主提供的 Node.js", "专属 Node",
+            "不复制 Launcher 批准版本号", "不要求管理钥匙串",
+            "用户级", "项目级", "首次使用/连接时的信任确认", "审批数据库",
+            "macOS 钥匙串授权", "mcp__smedc__*", "实际调用",
+            "不读取凭据", "需由核心 Skill 核验",
+        ):
+            with self.subTest(marker=marker):
+                self.assertIn(marker, guide)
+
+        installation = (ROOT / "skills/smedc-workflows/references/installation.md").read_text(encoding="utf-8")
+        for marker in (
+            "运行组件归属与预检", "不复制、固定或自行安装这些版本", "不管理钥匙串",
+            "配套预检不调用安装、联网、登录或凭据检查", "未核验来源",
+            "报告需由核心 Skill 核验", "宿主提供的 Node.js",
+            "禁止调用 SMEDC 专属 Node 代替宿主 Node", "不得把专属 Node 加入 PATH",
+        ):
+            with self.subTest(installation_marker=marker):
+                self.assertIn(marker, installation)
+
+        generated_installation = (GENERATED / "smedc-workflows/references/installation.md").read_text(encoding="utf-8")
+        for marker in (
+            "运行组件归属", "专属 Node 运行时", "不复制批准版本号", "不管理钥匙串",
+            "宿主", "提供的 Node.js", "无法核验时报告需由核心 Skill 核验",
+        ):
+            with self.subTest(generated_marker=marker):
+                self.assertIn(marker, generated_installation)
+
+        generated_skill = (GENERATED / "smedc-workflows/SKILL.md").read_text(encoding="utf-8")
+        self.assertIn("不要求系统 Node/npm", generated_skill)
+        self.assertIn("预检只读本地", generated_skill)
+
 
 class InstallerTests(unittest.TestCase):
     def setUp(self) -> None:
@@ -428,9 +471,114 @@ class InstallerTests(unittest.TestCase):
             with mock.patch.object(Path, "home", return_value=self.home):
                 return wb_overlays.main([verb, "--root", str(root or self.root)])
 
+    @property
+    def core_platform(self) -> str:
+        return "nt" if os.name == "nt" else "posix"
+
+    def write_core_fixture(
+        self,
+        *,
+        root: Path | None = None,
+        repository: str = "https://github.com/YinXiaoyu-1998/smedc-mcp-skill",
+        source_path: str = "skills/smedc-mcp",
+        name: str = "smedc-mcp",
+    ) -> Path:
+        core = (root or self.root) / "smedc-mcp"
+        (core / "scripts").mkdir(parents=True, exist_ok=True)
+        (core / "SKILL.md").write_text(
+            "---\n"
+            f"name: {name}\n"
+            "metadata:\n"
+            "  launcher-package: smedc-mcp-launcher@fixture\n"
+            f"  source-repository: {repository}\n"
+            f"  source-path: {source_path}\n"
+            "---\n# synthetic core fixture\n",
+            encoding="utf-8",
+        )
+        for filename in ("bootstrap.sh", "bootstrap.ps1"):
+            script = core / "scripts" / filename
+            script.write_text("#!/bin/sh\nexit 1\n", encoding="utf-8")
+            if os.name == "posix":
+                script.chmod(0o755)
+        (core / "scripts/launcher-install").mkdir(exist_ok=True)
+        for rel in ("launcher-config.mjs", "node-runtime.tsv", "launcher-install/package.json",
+                    "launcher-install/package-lock.json"):
+            (core / "scripts" / rel).write_text("fixture")
+        if root is None:
+            shutil.copytree(core, self.home / "independent", dirs_exist_ok=True)
+        return core
+
+    def write_browser_fixture(self, root: Path | None = None) -> None:
+        target = (root or self.root) / "browser-skill" / "SKILL.md"
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text("fixture", encoding="utf-8")
+
+    def core_bootstrap_commands(self, preflight):
+        script = self.root / "smedc-mcp/scripts" / (
+            "bootstrap.ps1" if os.name == "nt" else "bootstrap.sh"
+        )
+        return (
+            preflight.bootstrap_command(script, "preflight", self.core_platform),
+            preflight.bootstrap_command(script, "config", self.core_platform),
+            script,
+        )
+
+    def preflight_config(self) -> dict:
+        runtime = self.home / "smedc-runtime"
+        return {
+            "command": str(runtime / "bin" / ("node.exe" if os.name == "nt" else "node")),
+            "args": [str(runtime / "launcher" / "index.js"), "serve"],
+            "env": {"SMEDC_BASE_URL": "https://api.smedatacenter.xyz"},
+        }
+
+    def standard_responses(
+        self, preflight, *, node_available: bool = True,
+        bootstrap_preflight: str = '{"ok": true}', bootstrap_config: object | None = None,
+    ) -> dict:
+        boot_preflight, boot_config, _ = self.core_bootstrap_commands(preflight)
+        config = self.preflight_config() if bootstrap_config is None else bootstrap_config
+        config_text = config if isinstance(config, str) else json.dumps(config)
+        return {
+            ("/node", "--version"): (0, "v22.9.0", "") if node_available else (1, "", "not found"),
+            ("/bsk", "--version"): (0, "bsk 0.4.2", ""),
+            ("/bsk", "status", "--json"): (
+                0, '{"pid": 42, "browsers": [{"browser_name": "Chrome"}]}', "",
+            ),
+            tuple(boot_preflight): (0, bootstrap_preflight, ""),
+            tuple(boot_config): (0, config_text, ""),
+        }
+
+    def run_installed_preflight(self, preflight, responses: dict, *, root: Path | None = None):
+        def run(command):
+            response = responses.get(tuple(command))
+            if response is None:
+                return subprocess.CompletedProcess(command, 1, "", f"unexpected command: {command!r}")
+            return subprocess.CompletedProcess(command, *response)
+
+        which_calls = []
+
+        def which(name):
+            which_calls.append(name)
+            return "/" + name
+
+        with mock.patch.object(Path, "home", return_value=self.home), \
+                mock.patch.object(preflight, "run", side_effect=run) as runner, \
+                mock.patch.object(preflight.shutil, "which", side_effect=which):
+            with contextlib.redirect_stdout(io.StringIO()) as output:
+                code = preflight.main(["--json", "--root", str(root or self.root),
+                                       "--verified-core", str(self.home / "independent")])
+        calls = [call.args[0] for call in runner.call_args_list]
+        return code, json.loads(output.getvalue()), calls, which_calls
+
+    def loaded_preflight(self):
+        path = self.root / "smedc-workflows/workbuddy/scripts/preflight.py"
+        return load_module("wb_preflight_installed", path)
+
     def test_installs_then_checks_all_shipped_files(self) -> None:
         self.assertEqual(self.command("install"), 0, self.output.getvalue())
         self.assertEqual(self.command("verify"), 0, self.output.getvalue())
+        verifier = Path("download-meituan-combo-sales/scripts/verify_combo_sales.py")
+        self.assertEqual((self.root / verifier).read_bytes(), (ROOT / "skills" / verifier).read_bytes())
         skill = self.root / "smedc-workflows"
         state = skill / "workbuddy/scripts/wb_state.py"
         state.unlink()
@@ -465,45 +613,188 @@ class InstallerTests(unittest.TestCase):
         self.assertEqual(other.read_text(encoding="utf-8"), "Codex original")
         self.assertEqual(list(destination.iterdir()), [destination / "SKILL.md"])
 
-    def test_installed_preflight_runs_without_a_checkout_or_writing_diagnostics(self) -> None:
+    def test_installed_preflight_uses_verified_core_bootstrap_without_system_node_or_npm(self) -> None:
         self.assertEqual(self.command("install"), 0, self.output.getvalue())
-        for skill_name in ("smedc-mcp", "browser-skill"):
-            target = self.root / skill_name / "SKILL.md"
-            target.parent.mkdir()
-            target.write_text("fixture", encoding="utf-8")
-        path = self.root / "smedc-workflows/workbuddy/scripts/preflight.py"
-        preflight = load_module("wb_preflight_installed", path)
-        good = {
-            ("node", "--version"): "v22.3.0",
-            ("/bsk", "--version"): "bsk 0.4.2",
-            ("/bsk", "status", "--json"): '{"pid": 42, "browsers": [{"browser_name": "Chrome"}]}',
+        self.write_browser_fixture()
+        self.write_core_fixture()
+        preflight = self.loaded_preflight()
+        responses = self.standard_responses(preflight, node_available=False)
+        code, result, calls, which_calls = self.run_installed_preflight(preflight, responses)
+        self.assertEqual(code, 0, result)
+        self.assertEqual(result["mode"], "installed")
+        self.assertEqual(result["root"], str(self.root))
+        self.assertTrue(result["ok"])
+        self.assertEqual(result["missing"], 0)
+        items = {row["item"]: row for row in result["results"]}
+        self.assertEqual(items["SMEDC 核心 Skill 来源"]["status"], "OK")
+        self.assertEqual(items["SMEDC 核心 Skill 本地预检"]["status"], "OK")
+        self.assertEqual(items["SMEDC MCP 启动配置"]["status"], "OK")
+        self.assertEqual(items["工作簿等工作流依赖的宿主 Node.js 22+"]["status"], "WARN")
+        self.assertIn("不影响 SMEDC 基础接入", items["工作簿等工作流依赖的宿主 Node.js 22+"]["detail"])
+        self.assertNotIn("npm", which_calls)
+        self.assertFalse(any("SMEDC launcher 所需的 Node.js 22+ 和 npm" in row["item"]
+                             for row in result["results"]))
+        _, _, script = self.core_bootstrap_commands(preflight)
+        bootstrap_calls = [command[-1] for command in calls if str(script) in command]
+        self.assertEqual(sorted(bootstrap_calls), ["config", "preflight"])
+        for command in calls:
+            for forbidden in ("install", "self-check", "login", "logout"):
+                self.assertNotIn(forbidden, command)
+
+    def test_preflight_requires_unverified_core_source_without_executing_it(self) -> None:
+        self.assertEqual(self.command("install"), 0, self.output.getvalue())
+        untrusted = self.home / "project" / "skills"
+        self.write_core_fixture(root=untrusted)
+        preflight = self.loaded_preflight()
+        responses = self.standard_responses(preflight)
+        code, result, calls, _ = self.run_installed_preflight(preflight, responses, root=untrusted)
+        self.assertEqual(code, 1)
+        row = next(row for row in result["results"] if row["item"] == "SMEDC 核心 Skill 来源")
+        self.assertEqual(row["status"], "MISSING")
+        self.assertIn("需由核心 Skill 核验", row["detail"])
+        self.assertIn("仅核验当前用户的 WorkBuddy 用户级发现目录", row["detail"])
+        self.assertFalse(any("bootstrap." in part for command in calls for part in command))
+
+        self.write_core_fixture(repository="https://example.invalid/core")
+        responses = self.standard_responses(preflight)
+        code, result, calls, _ = self.run_installed_preflight(preflight, responses)
+        self.assertEqual(code, 1)
+        row = next(row for row in result["results"] if row["item"] == "SMEDC 核心 Skill 来源")
+        self.assertEqual(row["status"], "MISSING")
+        self.assertIn("source-repository", row["detail"])
+        self.assertFalse(any("bootstrap." in part for command in calls for part in command))
+
+    @unittest.skipIf(os.name == "nt", "symlink fixture uses POSIX permissions")
+    def test_preflight_rejects_linked_core_bootstrap(self) -> None:
+        self.assertEqual(self.command("install"), 0, self.output.getvalue())
+        self.write_core_fixture()
+        _, _, script = self.core_bootstrap_commands(self.loaded_preflight())
+        outside = self.home / "outside-bootstrap.sh"
+        outside.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+        script.unlink()
+        script.symlink_to(outside)
+        preflight = self.loaded_preflight()
+        responses = self.standard_responses(preflight)
+        code, result, calls, _ = self.run_installed_preflight(preflight, responses)
+        self.assertEqual(code, 1)
+        row = next(row for row in result["results"] if row["item"] == "SMEDC 核心 Skill 来源")
+        self.assertEqual(row["status"], "MISSING")
+        self.assertIn("链接", row["detail"])
+        self.assertFalse(any(str(script) in command for command in calls))
+
+    def test_core_metadata_alone_cannot_authorize_a_changed_script(self) -> None:
+        self.assertEqual(self.command("install"), 0)
+        core = self.write_core_fixture()
+        preflight = self.loaded_preflight()
+        self.assertIsNotNone(preflight.core_source_problem(self.root, self.core_platform, None))
+        (core / "scripts/launcher-config.mjs").write_text("changed")
+        code, _, calls, _ = self.run_installed_preflight(preflight, self.standard_responses(preflight))
+        self.assertEqual(code, 1)
+        self.assertFalse(any("bootstrap." in arg for call in calls for arg in call))
+
+    def test_preflight_reports_bootstrap_failures_and_invalid_config(self) -> None:
+        self.assertEqual(self.command("install"), 0, self.output.getvalue())
+        self.write_browser_fixture()
+        self.write_core_fixture()
+        preflight = self.loaded_preflight()
+
+        responses = self.standard_responses(preflight, bootstrap_preflight='{"ok": false}')
+        code, result, calls, _ = self.run_installed_preflight(preflight, responses)
+        self.assertEqual(code, 1)
+        items = {row["item"]: row for row in result["results"]}
+        self.assertEqual(items["SMEDC 核心 Skill 本地预检"]["status"], "MISSING")
+        self.assertEqual(items["SMEDC MCP 启动配置"]["status"], "OK")
+        boot_preflight, boot_config, script = self.core_bootstrap_commands(preflight)
+        self.assertEqual([command for command in calls if str(script) in command],
+                         [boot_preflight, boot_config])
+
+        bad_config = self.preflight_config()
+        bad_config["args"] = [bad_config["args"][0], "self-check"]
+        responses = self.standard_responses(preflight, bootstrap_config=bad_config)
+        code, result, _, _ = self.run_installed_preflight(preflight, responses)
+        self.assertEqual(code, 1)
+        items = {row["item"]: row for row in result["results"]}
+        self.assertEqual(items["SMEDC 核心 Skill 本地预检"]["status"], "OK")
+        self.assertEqual(items["SMEDC MCP 启动配置"]["status"], "MISSING")
+        self.assertIn("serve", items["SMEDC MCP 启动配置"]["detail"])
+
+        responses = self.standard_responses(preflight, bootstrap_config="not json")
+        code, result, _, _ = self.run_installed_preflight(preflight, responses)
+        self.assertEqual(code, 1)
+        items = {row["item"]: row for row in result["results"]}
+        self.assertEqual(items["SMEDC MCP 启动配置"]["status"], "MISSING")
+
+        good = self.standard_responses(preflight)
+        status_key = ("/bsk", "status", "--json")
+        good[status_key] = (1, "", "status could not run")
+        code, result, _, _ = self.run_installed_preflight(preflight, good)
+        self.assertEqual(code, 1)
+        self.assertEqual([row["item"] for row in result["results"]
+                          if row["status"] == "MISSING"], ["bsk daemon"])
+        doctor = next(row for row in result["results"] if row["item"] == "bsk doctor")
+        self.assertEqual(doctor["status"], "WARN")
+
+    def test_core_bootstrap_commands_are_fixed_and_platform_specific(self) -> None:
+        preflight = load_module("wb_preflight_contract", SCRIPTS / "preflight.py")
+        root = Path("/synthetic/root")
+        self.assertEqual(preflight.bootstrap_script(root, "posix").name, "bootstrap.sh")
+        self.assertEqual(preflight.bootstrap_script(root, "nt").name, "bootstrap.ps1")
+        posix_script = preflight.bootstrap_script(root, "posix")
+        windows_script = Path(r"C:\Users\Demo\bootstrap.ps1")
+        self.assertEqual(preflight.bootstrap_command(posix_script, "config", "posix"),
+                         ["/bin/sh", str(posix_script), "config"])
+        self.assertEqual(
+            preflight.bootstrap_command(windows_script, "preflight", "nt"),
+            ["powershell.exe", "-NoProfile", "-NonInteractive", "-File", str(windows_script), "preflight"],
+        )
+        for operation in ("install", "self-check", "login", "logout", "--help", ""):
+            with self.subTest(operation=operation), self.assertRaises(ValueError):
+                preflight.bootstrap_command(posix_script, operation, "posix")
+
+    def test_core_config_contract_is_strict(self) -> None:
+        preflight = load_module("wb_preflight_config", SCRIPTS / "preflight.py")
+        posix_js = "/opt/smedc/launcher/index.js"
+        posix = {
+            "command": "/opt/smedc/runtime/bin/node",
+            "args": [posix_js, "serve"],
+            "env": {"SMEDC_BASE_URL": "https://api.smedatacenter.xyz"},
         }
+        self.assertIsNone(preflight.valid_config(posix, "posix"))
+        windows = {
+            "command": r"C:\Users\Demo\SMEDC\runtime\node.exe",
+            "args": [r"C:\Users\Demo\SMEDC\launcher\index.js", "serve"],
+            "env": {"SMEDC_BASE_URL": "https://api.smedatacenter.xyz"},
+        }
+        self.assertIsNone(preflight.valid_config(windows, "nt"))
 
-        def run(command):
-            response = good[tuple(command)]
-            if response is None:
-                return subprocess.CompletedProcess(command, 1, "", "status could not run")
-            return subprocess.CompletedProcess(command, 0, response, "")
+        def payload(**overrides):
+            value = {"command": posix["command"], "args": list(posix["args"]),
+                     "env": dict(posix["env"])}
+            value.update(overrides)
+            return value
 
-        def probe() -> tuple[int, dict]:
-            with contextlib.redirect_stdout(io.StringIO()) as stdout:
-                code = preflight.main(["--json"])
-            return code, json.loads(stdout.getvalue())
-
-        with mock.patch.object(preflight, "run", side_effect=run):
-            with mock.patch.object(preflight.shutil, "which", side_effect=lambda name: "/" + name):
-                code, result = probe()
-                self.assertEqual(code, 0, result)
-                self.assertEqual(result["mode"], "installed")
-                self.assertEqual(result["root"], str(self.root))
-                self.assertEqual(result["missing"], 0)
-                good[("/bsk", "status", "--json")] = None
-                code, result = probe()
-                self.assertEqual(code, 1)
-                self.assertEqual([row["item"] for row in result["results"]
-                                  if row["status"] == "MISSING"], ["bsk daemon"])
-                doctor = next(row for row in result["results"] if row["item"] == "bsk doctor")
-                self.assertEqual(doctor["status"], "WARN")
+        bad = (
+            payload(extra=True),
+            payload(command="node"),
+            payload(command="/opt/../smedc/node"),
+            payload(command="C:\\smedc\\node.exe"),
+            payload(args=["serve"]),
+            payload(args=[posix_js, "self-check"]),
+            payload(args=[posix_js, "serve", "--inspect"]),
+            payload(args=["index.js", "serve"]),
+            payload(env={}),
+            payload(env={"SMEDC_BASE_URL": "https://api.smedatacenter.xyz",
+                         "NODE_OPTIONS": "--require /tmp/x.js"}),
+            payload(env={"SMEDC_BASE_URL": "http://api.smedatacenter.xyz"}),
+            payload(env={"SMEDC_BASE_URL": "https://other.invalid"}),
+            payload(env={"SMEDC_BASE_URL": "https://user:pass@api.smedatacenter.xyz"}),
+            payload(env={"SMEDC_BASE_URL": "https://api.smedatacenter.xyz/?x=1"}),
+            payload(env={"SMEDC_BASE_URL": "https://api.smedatacenter.xyz/#fragment"}),
+            payload(args=None),
+        )
+        for value in bad:
+            with self.subTest(value=value):
+                self.assertIsNotNone(preflight.valid_config(value, "posix"))
 
 
 class IframeExportTests(unittest.TestCase):

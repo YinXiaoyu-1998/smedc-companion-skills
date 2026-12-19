@@ -10,6 +10,9 @@ description: >-
 # 企业智脑工作流（WorkBuddy · browser-skill profile）
 
 1. 按 `workbuddy/GETTING_STARTED.md` 完成上手，并运行 `python3 workbuddy/scripts/preflight.py`。
+   基础接入使用核心 Skill 管理的专属 Node 运行时与批准配置，不要求系统 Node/npm；工作簿或
+   文档任务仍用宿主提供的 Node.js 和库，不能用专属 Node 代替或加入 PATH。预检只读本地，
+   核验用户级核心 Skill 来源后才运行其本地引导，不安装、不联网、不读取凭据。
 2. 读取 `workbuddy/HOST_MAP.md`、`workbuddy/WORKFLOWS.md` 与
    `workbuddy/references/browser-skill.md`，确认所选工作流与浏览器步骤。
 3. 中央配置、身份、指定安装、claim/check/record 全部通过原生 `mcp__smedc__*` 工具读取和提交；
@@ -21,6 +24,6 @@ description: >-
    先选定触发方式再执行。美团「自助营业取数」iframe 使用 `evaluate --expect` 和 Chrome 临时文件
    校验落地，不借用员工标签页、不改扩展 Automation 设置。
 6. 邮件阶段按官方降级：`workbuddy/scripts/wb_mail.py plan` 记录 blocked 并本地交付，不发信。
-7. 自动任务按中央业务设置运行。按采集范围为有效评价起草，自动发布仅处理开启后的已选门店，并由中央实时核验。
+7. 自动任务按中央业务设置运行。按采集范围入库。只有启用自动回复的白名单门店可拟稿、列入新稿通知和自动发布，其他门店不提醒审批。
 
 正常完成只留简短结果；需要人工处理时指出精确缺项。

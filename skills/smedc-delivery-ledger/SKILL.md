@@ -50,6 +50,16 @@ Read the core Skill's `references/ledger-pdf-tools.md` for strict inputs and err
 - Ordinary supplier-catalog updates do not trigger historical PDF refresh. Internal operator
   regeneration uses the then-current catalog; employee agents must not request historical refresh.
 
+## Shelf-life changes
+
+Use the core Skill's shelf-life catalog workflow for `query_shelf_life_catalog` (all active
+employees) and `upload_shelf_life_catalog` (admin only). Confirm the matching tools and service
+before use. Administrators can also edit or delete entries in 供应链 → 保质期管理.
+Changes update matching active rows for today in Shanghai and the preceding 29 purchase dates.
+Deletion clears those values. The service queues only affected daily PDFs automatically.
+A successful catalog update confirms the changes and queue counts. Check authorized coverage
+before claiming an updated PDF is ready. Original receipts and earlier dates remain unchanged.
+
 ## Upload, Refresh And Download
 
 1. Confirm the authenticated session and current admin role before reading files for upload.

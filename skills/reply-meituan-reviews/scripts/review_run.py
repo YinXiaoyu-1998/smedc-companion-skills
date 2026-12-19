@@ -149,6 +149,10 @@ def parse_exports(a):
 
     directory, run = run_info(a.run_dir)
     task, records, errors, provenance = read(a.task), [], [], []
+    # Old enterprise task files could include collection-only stores in draftStoreNames.
+    draft_stores = task.get("draftStoreNames", task["replyWhitelist"])
+    if run.get("workflowBinding") or task.get("executionPolicy"):
+        draft_stores = set(draft_stores).intersection(task["replyWhitelist"])
     mapping = {}
     for m in [] if task.get("sourceIdentityMappings") is not None else task["mappings"]:
         for name in [
@@ -390,7 +394,7 @@ def parse_exports(a):
                     issues.append("商家状态与完整回复待核对")
                 r["whiteListed"] = r["storeName"] in task["replyWhitelist"]
                 r["needsDraft"] = (
-                    r["storeName"] in task.get("draftStoreNames", task["replyWhitelist"])
+                    r["storeName"] in draft_stores
                     and r.get("replyStatus") == "unreplied_with_content"
                     and not issues
                 )

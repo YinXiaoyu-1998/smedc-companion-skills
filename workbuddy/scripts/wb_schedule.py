@@ -45,7 +45,9 @@ def prompt_for(workflow: str, workspace: str) -> str:
         "中央 claim/check/record 等动作只通过原生 mcp__smedc__* 工具完成，"
         "不自行写 HTTP、JSON-RPC 或私有调度客户端。\n"
         "运行前确认本轮宿主会话确实暴露了 mcp__smedc__* 工具；拿不到则如实报阻塞，不空跑。\n"
-        "浏览器来源使用 BrowserSkill，按 workbuddy/references/browser-skill.md 确认 daemon、扩展和登录态。"
+        + ("菜单来源按本轮 get_workflow_status 及 workflow.py execution-plan 核对日更、周更与未决回执。\n"
+           if workflow == "meituan-daily-ingestion" else "")
+        + "浏览器来源使用 BrowserSkill，按 workbuddy/references/browser-skill.md 确认 daemon、扩展和登录态。"
         "美团「自助营业取数」iframe 按手册第 6 节执行一次、校验落地；"
         "前置条件不满足时来源阶段记为 blocked、整轮 partial，如实报告，不空跑、不重放。\n"
         "邮件阶段按官方降级处理：wb_mail.py plan 记录 blocked 并本地交付，不换发件人。\n"

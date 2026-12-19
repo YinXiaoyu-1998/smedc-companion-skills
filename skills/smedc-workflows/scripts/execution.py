@@ -9,6 +9,9 @@ import re
 from workflow import digest, manifest, regular
 
 
+REPLY_STAGES = {"draft", "notify_new_drafts", "publish_authorized"}
+
+
 def plan(value):
     run = value["run"]
     snapshot = run["snapshot"]
@@ -24,6 +27,7 @@ def plan(value):
     if progress and (progress.get("runId") != run_id or progress.get("bindingHash") != binding):
         raise ValueError("Progress belongs to another frozen run")
     tasks = []
+    central_blocks = {}
 
     def add(task_id, stage, scope, dependencies=(), applicable=True):
         tasks.append({"id": task_id, "stage": stage, "scope": scope,
@@ -33,11 +37,24 @@ def plan(value):
     base = {"storeNames": config["storeNames"], "window": snapshot["window"]}
     stages = manifest()["workflows"][kind]["stages"]
     if kind == "meituan-daily-ingestion":
-        for dataset in config["datasets"]:
+        from menu import daily_scopes, weekly_index, weekly_state
+
+        updates = weekly_index(value)
+        for key, scope in daily_scopes(snapshot):
+            state, update = weekly_state(value, scope, updates) if "weekStart" in scope else ("due", None)
             previous = []
             for stage in stages:
-                task_id = dataset + "/" + stage
-                add(task_id, stage, {**base, "dataset": dataset}, previous)
+                task_id = key + "/" + stage
+                # A takeover checks the original job before considering any new export.
+                applicable = state != "confirmed" and (
+                    state != "pending" or stage in {"verify_published", "cleanup_confirmed_files"})
+                if state == "confirmed" and update.get("runId") == run_id:
+                    applicable = stage == "cleanup_confirmed_files"
+                add(task_id, stage, scope, previous, applicable)
+                if "weekStart" in scope:
+                    tasks[-1]["weeklyUpdate"] = update
+                if state not in {"due", "failed", "pending", "confirmed"}:
+                    central_blocks[task_id] = "Reconcile weekly status: " + state
                 previous = [task_id]
     elif kind == "meituan-review-operations":
         from review_policy import task
@@ -54,14 +71,14 @@ def plan(value):
             dependencies = previous
             applicable = True
             scope = base
-            if stage == "notify_new_drafts":
-                applicable = config.get("draftNotification", {}).get("enabled", False)
-            elif stage == "publish_authorized":
-                # An unavailable mail provider does not block configured publication.
-                dependencies = ["workbook"]
-                publication_stores = source_task["replyWhitelist"]
-                applicable = bool(publication_stores)
-                scope = {**base, "storeNames": publication_stores}
+            if stage in REPLY_STAGES:
+                scope = {**base, "storeNames": source_task["replyWhitelist"]}
+                applicable = bool(scope["storeNames"])
+                if stage == "notify_new_drafts":
+                    applicable = applicable and config.get("draftNotification", {}).get("enabled", False)
+                elif stage == "publish_authorized":
+                    # Mail failure must not block publication or synchronization.
+                    dependencies = ["workbook"]
             elif stage == "archive_complete_run":
                 dependencies = ["sync_and_readback", "notify_new_drafts"]
             add(stage, stage, scope, dependencies, applicable)
@@ -81,19 +98,25 @@ def plan(value):
             previous = [stage]
 
     completed = progress.get("completed", {})
-    blocked = progress.get("blocked", {})
+    blocked = {**progress.get("blocked", {}), **central_blocks}
     known = {t["id"] for t in tasks}
-    if (set(completed) | set(blocked)) - known or set(completed) & set(blocked):
+    if (set(completed) | set(blocked)) - known or set(completed) & set(progress.get("blocked", {})):
         raise ValueError("Unknown or contradictory work item")
     states = {}
     for item in tasks:
         key = item["id"]
         if not item["applicable"]:
             states[key] = "not_applicable"
+        elif key in central_blocks:
+            states[key] = "blocked"
         elif key in completed:
+            if "weeklyUpdate" in item and item["stage"] in {"verify_published", "cleanup_confirmed_files"} and (
+                item["weeklyUpdate"]["status"] != "confirmed"
+            ):
+                raise ValueError("Weekly completion requires a central confirmation")
             record = completed[key]
             scope_matches = record.get("scopeHash") == item["scopeHash"]
-            if key == "publish_authorized" and re.fullmatch(
+            if key in REPLY_STAGES and re.fullmatch(
                 r"1\.0\.(?:[0-9]|1[0-8])", snapshot.get("workflowPackageVersion", "")
             ):
                 # Earlier planners recorded all collection stores on this work item.
