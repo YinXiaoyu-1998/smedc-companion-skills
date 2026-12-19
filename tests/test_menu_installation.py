@@ -119,6 +119,32 @@ class MenuInstallationTests(unittest.TestCase):
         for rel in ("scripts/report_ui.py", "assets/report.js", "assets/report.css"):
             self.assertEqual(len({(ROOT / "skills" / name / rel).read_bytes() for name in REPORTS}), 1)
 
+    def test_trace_is_portable_and_bound_to_verified_lines(self):
+        for rel in ("scripts/trace_graph.py","assets/trace.css","assets/trace.js"):
+            copies = [(ROOT / "skills" / n / rel).read_bytes() for n in (PREP,*REPORTS)]
+            self.assertEqual(len(set(copies)),1)
+        self.workbuddy("install",*REPORTS)
+        path=self.prepare(self.root,"匿名档案",excel=True)
+        directory=path.parent
+        index=directory/"trace.json"
+        facts=json.loads(path.read_text())
+        self.assertEqual(facts["traceHash"],hashlib.sha256(index.read_bytes()).hexdigest())
+        snapshot=json.loads(index.read_text())
+        self.assertEqual(len(snapshot["orders"]),2)
+        self.assertEqual(len(snapshot["lines"]),3)
+        self.assertTrue((directory/"菜单数据核对.html").is_file())
+        self.assertEqual(len({r[1] for r in snapshot["lines"]}),2)
+        for n in REPORTS:
+            out=self.home/(n+".html")
+            self.run_cli(self.root/n/"scripts/build_report.py","--facts",path,"--output",out)
+            doc=out.read_text()
+            self.assertIn('data-trace="index"',doc)
+            self.assertIn('id="trace-panel"',doc)
+            self.assertNotIn(str(self.home),doc)
+        index.write_bytes(index.read_bytes()+b" ")
+        for n in REPORTS:
+            self.run_cli(self.root/n/"scripts/build_report.py","--facts",path,"--output",self.home/(n+"-bad.html"),ok=False)
+
     def test_preparation_only_and_additive_selection(self):
         self.workbuddy("install", PREP)
         self.workbuddy("verify", PREP)

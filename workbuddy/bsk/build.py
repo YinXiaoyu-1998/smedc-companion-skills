@@ -600,6 +600,7 @@ def menu_files(selected: list[str]) -> dict[Path, InstallFile]:
             raise ValueError(f"Unexpected link in menu source: {name}")
         package = source_files(name)
         required = ["SKILL.md", "agents/openai.yaml"]
+        required.extend(["scripts/trace_graph.py","assets/trace.css","assets/trace.js"])
         if name == MENU_PREPARATION:
             required.extend(["requirements.txt", "scripts/prepare.py", "scripts/metrics.py", "scripts/read_pos.py",
                              "scripts/read_smedc.py", "scripts/workbook.py", "scripts/policy.py"])

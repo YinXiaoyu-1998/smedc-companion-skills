@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+from report_ui import linked, detail_link
 from collections import Counter
 from decimal import Decimal, InvalidOperation
 
@@ -54,13 +55,13 @@ def detail(rows):
         ["菜品与规格", "板块", "销量", "日销", "结构营业额", "毛利额", "ABC"],
         [
             [
-                r["label"],
+                detail_link(r,r["label"],"review"),
                 r["section"],
                 unit_label(r),
-                unit_label(r,"daily"),
-                money(r["revenue"]),
+                detail_link(r,unit_label(r,"daily"),"daily"),
+                detail_link(r,money(r["revenue"]),"amount"),
                 money(r["profit"] if r["complete"] else None),
-                r["abc"] or "待核",
+                detail_link(r,r["abc"] or "待核","grade"),
             ]
             for r in rows
         ],
@@ -182,7 +183,7 @@ def render(facts, answers):
             ["板块", "实际", "八人桌均道数", "建议最少", "差额", "判断", "复核次序"],
             [
                 [
-                    p["name"],
+                    linked(p["name"],"meals"),
                     p["n"],
                     num(p["points"], 2),
                     num(p["minimum"], 0),
@@ -247,7 +248,7 @@ def render(facts, answers):
     weighted = [r for r in rows if r["frequency"]=="按原单位跟踪"]
     if weighted:
         body += sub("分单位跟踪", table(["规格","日销量","点单桌数","点单天数","每点单桌营业额"],
-            [[r["label"],unit_label(r,"daily"),r.get("orders"),r.get("orderDays"),money(r.get("revenuePerOrder"))] for r in weighted],
+            [[detail_link(r,r["label"],"review"),detail_link(r,unit_label(r,"daily"),"daily"),r.get("orders"),r.get("orderDays"),money(r.get("revenuePerOrder"))] for r in weighted],
             numeric=(1,2,3,4)))
     page(body,f"{sporadic} 个正销量规格日均不足一个销售单位。")
 
@@ -327,8 +328,8 @@ def render(facts, answers):
                     ["拟退出", "日销", "毛利额", "承接菜", "承接销量", "承接毛利额", "退出理由"],
                     [
                         [
-                            r["label"],
-                            unit_label(r,"daily"),
+                            detail_link(r,r["label"],"review"),
+                            detail_link(r,unit_label(r,"daily"),"daily"),
                             money(r["profit"]),
                             exits[r["id"]]["successor"]["label"],
                             unit_label(exits[r["id"]]["successor"]),
@@ -347,7 +348,7 @@ def render(facts, answers):
             "复核顺序",
             table(
                 ["菜品与规格", "先核对"],
-                [[r["label"], review[r["id"]]] for r in rows if r["id"] in review],
+                [[detail_link(r,r["label"],"review"), review[r["id"]]] for r in rows if r["id"] in review],
             ),
         )
     page(body, "按板块列出拟退出产品和承接菜。")
@@ -377,8 +378,8 @@ def render(facts, answers):
             ["菜品与规格", "日销", "单价", "有效单位成本", "毛利率", "核对事项"],
             [
                 [
-                    r["label"],
-                    unit_label(r,"daily"),
+                    detail_link(r,r["label"],"review"),
+                    detail_link(r,unit_label(r,"daily"),"daily"),
                     money(r["price"]),
                     money(r["cost"]),
                     pct(r["margin"]),
@@ -456,15 +457,15 @@ def render(facts, answers):
             ],
             [
                 [
-                    r["label"],
+                    detail_link(r,r["label"],"review"),
                     r["section"],
                     r["ingredient"],
                     r["flavor"],
                     r["function"],
                     r["station"],
                     r["minutes"],
-                    r["abc"] or "待核",
-                    unit_label(r,"daily"),
+                    detail_link(r,r["abc"] or "待核","grade"),
+                    detail_link(r,unit_label(r,"daily"),"daily"),
                     pct(r["margin"]),
                     "保护"
                     if r["id"] in protected
@@ -486,6 +487,10 @@ def render(facts, answers):
         )
     body += board()
     page(body,f"逐项复查 {count} 个规格。")
+    facts["_decision"]=dict(title="精简、承接与保护",note="结合原单位日销、贡献、可售餐段及承接证据复核。",
+        groups=[["拟退出",list(exits)],["保护",sorted(protected)],["观察",sorted(observing)],["需复核",list(review)]],
+        reasons={str(i):[r["frequency"],r["level"],review.get(r["id"],""),
+                  ("承接菜 "+exits[r["id"]]["successor"]["label"]) if r["id"] in exits else ""] for i,r in enumerate(rows)})
     return document(facts, "菜单 SKU 精简", overview, pages, notes=notes)
 
 
@@ -494,9 +499,10 @@ def main():
     cli.add_argument("--facts", required=True)
     cli.add_argument("--answers")
     cli.add_argument("--output", required=True)
+    cli.add_argument("--archive-control", action="store_true", help="仅本次已授权的离线旧档模拟")
     args = cli.parse_args()
     try:
-        facts, answers = load_inputs(args.facts, args.answers)
+        facts, answers = load_inputs(args.facts, args.answers,args.archive_control)
         html = render(facts, answers)
         if html.count('<section id="p') != len(CHAPTERS) or any(
             f"</b>{e(t)}</h2>" not in html for t in CHAPTERS

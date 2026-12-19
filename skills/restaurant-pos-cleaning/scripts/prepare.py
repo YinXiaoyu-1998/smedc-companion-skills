@@ -82,7 +82,7 @@ def simulation_index(snapshot, hq):
             menuSection=menu.get("基础分类"),
             menuUnit=menu.get("菜品单位") or menu.get("单位") or menu.get("销售单位") or r.get("menuUnit"),
             preparationTime=menu.get("制作时间") or r.get("preparationTime"),
-            matchedBy="snapshot",
+            matchedBy="snapshot", menuRow=menu.get("原始行号"),
         )
         materials = cards.get((spu, sku))
         if materials:
@@ -90,7 +90,9 @@ def simulation_index(snapshot, hq):
             ingredients = [
                 dict(name=material["物品名称"], main=material.get("是否主料") == "是",
                      sourceRow=material["原始行号"], unit=material.get("成本单位"),
-                     quantity=material.get("净料量"))
+                     quantity=material.get("净料量"),code=material.get("物品编码"),gross=material.get("毛料量"),
+                     baseUnit=material.get("基准单位"),baseGross=material.get("基准单位毛料量"),
+                     amount=material.get("消耗金额(含税)"))
                 for material in materials if material.get("物品名称")
             ]
             r["ingredient"] = "、".join(dict.fromkeys(
@@ -107,7 +109,7 @@ def simulation_index(snapshot, hq):
                 outputUnit=row.get("产出单位") or (
                     r.get("menuUnit") if row.get("菜品规格") == menu.get("规格名称") else None
                 ),
-                portions=row.get("加工份数"),
+                portions=row.get("加工份数"),total=row.get("合计成本(含税)"),other=row.get("其他成本"),
                 ingredients=ingredients,
             )
             r["alternativeConflict"] = bool(
@@ -631,6 +633,16 @@ def run(config, output, excel=False):
     with tempfile.TemporaryDirectory(dir=output.parent) as root:
         out = Path(root) / "ready"
         out.mkdir()
+        from trace_graph import compact, standalone
+
+        index = compact(data, facts)
+        trace = serialize(index).encode()
+        facts["traceHash"] = hashlib.sha256(trace).hexdigest()
+        (out / "trace.json").write_bytes(trace)
+        if scope.get("legacyControl"):
+            facts["archiveComparison"] = True
+        if excel:
+            standalone(facts,index,out / "菜单数据核对.html")
         if excel:
             import workbook
 

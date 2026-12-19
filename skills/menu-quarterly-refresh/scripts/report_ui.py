@@ -10,7 +10,28 @@ import os
 from decimal import Decimal, ROUND_HALF_UP
 
 
+class TraceValue(str):
+    """An explicit reference to a quantity, distinct from its formatted text."""
+    def __new__(cls,value,key):
+        obj = str.__new__(cls,str(value))
+        obj.key = key
+        return obj
+
+
+def linked(value, key):
+    if value is None or str(value) in ("—", "", "待确认", "待核"):
+        return value
+    return TraceValue(value, key)
+
+
+def detail_link(product, value, field="product"):
+    index = product.get("_traceIndex")
+    return linked(value, f"{field}:{index}") if index is not None else value
+
+
 def e(value):
+    if isinstance(value, TraceValue):
+        return f'<button type="button" data-trace="{escape(value.key,quote=True)}">{escape(str(value))}</button>'
     return escape("—" if value is None else str(value), quote=True)
 
 
@@ -42,7 +63,19 @@ def table(headers, rows, *, caption="", numeric=()):
 
     label = f"<caption>{e(caption)}</caption>" if caption else ""
     head = "".join(cell("th", i, v) for i, v in enumerate(headers))
-    content = "".join("<tr>" + "".join(cell("td", i, v) for i, v in enumerate(row)) + "</tr>" for row in rows)
+    def cells(row):
+        source=next((x for x in row if isinstance(x,TraceValue) and ":" in x.key),None)
+        for i,v in enumerate(row):
+            if source and not isinstance(v,TraceValue) and i in numeric:
+                kind,index=source.key.split(":",1)
+                field={"日销":"daily","销量":"qty","观测销量":"qty","结构营业额":"amount","毛利率":"earn",
+                       "毛利额":"earn","点击率":"click","点单桌数":"click","单价":"amount"}.get(headers[i])
+                if field and kind in ("product","review","daily","qty","amount","earn","click","grade"):
+                    v=linked(v,field+":"+index)
+                elif kind in ("group","section","band","team","meal"):
+                    v=linked(v,source.key)
+            yield cell("td",i,v)
+    content = "".join("<tr>" + "".join(cells(row)) + "</tr>" for row in rows)
     empty = f'<tr><td colspan="{len(headers)}">本期没有可展示的记录</td></tr>'
     return (
         f'<div class="tab" role="region" aria-label="{e(caption or headers[0])}" tabindex="0">'
@@ -59,11 +92,21 @@ def sub(title, body):
     return f"<h3>{e(title)}</h3>{body}"
 
 
+KPI_LINKS = {
+    "有效堂食订单":"orders", "有效桌数":"orders", "结构营业额":"revenue", "菜品营业额":"revenue",
+    "配方模拟毛利率":"margin","可核毛利率":"margin","可核毛利额":"profit","配方模拟毛利额":"profit",
+    "桌均点菜道数":"avgDishes","人均消费":"perPerson","分析规格":"skuCount","有效规格":"skuCount",
+    "认知产品":"recognitionCount","CC 道数":"cc","双 C":"cc","拟退出":"decision",
+    "单品达标线":"decision","可释放席位":"decision","拟新增席位":"decision","拟退出席位":"decision",
+    "复核候选":"decision","点单最高":"decision"
+}
+
+
 def kpis(items):
     return (
         '<div class="kpis">'
         + "".join(
-            f"<div><span>{e(t)}</span><strong>{e(v)}</strong><small>{e(rest[0]) if rest else ''}</small></div>"
+            f"<div><span>{e(t)}</span><strong>{e(linked(v,KPI_LINKS[t]) if t in KPI_LINKS else v)}</strong><small>{e(rest[0]) if rest else ''}</small></div>"
             for t, v, *rest in items
         )
         + "</div>"
@@ -103,7 +146,7 @@ def _invalid(v):
     raise ValueError("非法数字 " + v)
 
 
-def load_inputs(facts_path, answers_path=None):
+def load_inputs(facts_path, answers_path=None, archive_control=False):
     def read(path):
         obj = json.loads(Path(path).read_text(encoding="utf-8-sig"), parse_constant=_invalid)
         if not isinstance(obj, dict):
@@ -138,7 +181,12 @@ def load_inputs(facts_path, answers_path=None):
         or receipt["files"].get(Path(facts_path).name) != digest
     ):
         raise ValueError("菜单事实与交接清单不一致，停止生成")
-    if f["source"] == "smedc" and any(
+    comparison = (archive_control and scope.get("legacyControl") is True and f.get("archiveComparison") is True
+                  and not any(f.get(k) or scope.get(k) for k in ("authorizationScope","storeScope"))
+                  and f.get("traceHash") and f["mode"] == "simulation")
+    if archive_control and not comparison:
+        raise ValueError("只有明确授权的隔离归档模拟可按旧快照对照")
+    if f["source"] == "smedc" and not comparison and any(
         not re.fullmatch("[a-f0-9]{64}", f.get(k) or "") or scope.get(k) != f[k]
         for k in ("authorizationScope", "storeScope")
     ):
@@ -173,6 +221,16 @@ def load_inputs(facts_path, answers_path=None):
             if not isinstance(text,str) or len(text)>600:
                 raise ValueError("经营判断请使用简明文本")
         f["assessment"] = assessment
+    from trace_graph import read_index
+    read_index(facts_path,f,receipt)
+    if "_trace" in f:
+        for i,product in enumerate(f["products"]):
+            product["_traceIndex"]=i
+        f["_targets"]={label:a[k] for k,label in (("threshold","单品毛利率线（比例）"),("growth","增长率（比例）"),
+                       ("growthMetric","增长指标"),("storeMarginGoal","全店目标毛利率（比例）"),("quarter","计划季度"))
+                       if k in a}
+        if a.get("testAssumptions"):
+            f["_targets"]["来源"]="本轮模拟参数"
     return f, a
 
 
@@ -295,18 +353,64 @@ def audit_card(facts, notes):
         + ('<div class="audit"><ul>' + details + '</ul></div>' if details else "") + '</details>')
 
 
+def narrative(text,facts):
+    """Render declared metric references. Literal dates and product names stay text."""
+    out=[]
+    start=0
+    allowed={"revenue","orders","margin","profit","perPerson","coverage","rows","skuCount","avgDishes"}
+    for match in re.finditer(r"\[\[([a-zA-Z]+)(?:[.]([a-zA-Z0-9_-]+))?\]\]",text):
+        out.append(e(text[start:match.start()]))
+        field,pid=match.groups()
+        if field in ("teamLink","teamOrders") and pid and pid.isdecimal():
+            teams=facts.get("_decision",{}).get("teams",[])
+            if int(pid)>=len(teams):
+                raise ValueError("引用了未知帅将组合")
+            t=teams[int(pid)]
+            out.append(e(linked(pct(t["link"]) if field=="teamLink" else num(t["both"],0),"team:"+pid)))
+            start=match.end()
+            continue
+        if pid:
+            p=next((r for r in facts["products"] if r["id"]==pid),None)
+            if not p or field not in {"qty","orders","revenue","margin","profit","daily","penetration","cost"}:
+                raise ValueError("正文引用的指标或规格无效")
+            value=p.get(field)
+            key={"qty":"qty","orders":"click","revenue":"amount","margin":"earn","profit":"earn","daily":"daily","penetration":"click","cost":"cost"}[field]
+        else:
+            if field not in allowed:
+                raise ValueError("正文引用的汇总指标无效")
+            value=facts["summary"].get(field)
+        if value is None:
+            raise ValueError("正文所需的指标暂无可用值")
+        txt= pct(value) if field in ("margin","penetration","coverage") else money(value) if field in ("revenue","profit","perPerson","cost") else num(value,0 if field in ("orders","rows","skuCount") else 2)
+        out.append(e(detail_link(p,txt,key) if pid else linked(txt,field)))
+        start=match.end()
+    if "[[" in text[start:] or "]]" in text[start:]:
+        raise ValueError("正文数字引用格式无效")
+    out.append(e(text[start:]))
+    return "".join(out)
+
+
 def document(facts, title, subtitle, sections, *, notes=()):
     assets = Path(__file__).resolve().parent.parent / "assets"
     css = (assets / "report.css").read_text(encoding="utf-8")
     js = (assets / "report.js").read_text(encoding="utf-8")
     logo = base64.b64encode((assets / "smedc-seahorse.png").read_bytes()).decode()
+    from trace_graph import assets as trace_assets
+    extra_css,extra_js,panel=trace_assets(facts)
+    css+=extra_css
+    js+=extra_js
     digest = base64.b64encode(hashlib.sha256(js.encode()).digest()).decode()
     body = "".join(sections)
     anchors = re.findall(r'<section id="(p[0-9]+)"><h2><b>([0-9]+)</b>(.*?)</h2>', body)
     nav = "".join(f'<a href="#{key}"><small>{idx}</small>{text}</a>' for key, idx, text in anchors)
     assessment = facts.get("assessment",{})
     judgment = assessment.get("judgment") or subtitle
-    action = note(assessment["action"], "good") if assessment.get("action") else ""
+    action = '<div class="note good">'+narrative(assessment["action"],facts)+'</div>' if assessment.get("action") else ""
+    judgment_html=narrative(judgment,facts) if assessment.get("judgment") else e(judgment)
+    if not panel:
+        judgment_html=escape(str(judgment))
+        action=note(assessment["action"], "good") if assessment.get("action") else ""
+        body=re.sub(r'<button type="button" data-trace="[^"]*">([^<]*)</button>',r"\1",body)
     return f"""<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'sha256-{digest}'; base-uri 'none'; form-action 'none'">
@@ -314,7 +418,7 @@ def document(facts, title, subtitle, sections, *, notes=()):
 <div class="frame"><aside><a href="#top" class="brand"><img alt="" src="data:image/png;base64,{logo}">企业智脑 <small>SMEDC</small></a>
 <nav aria-label="分析章节">{nav}<a href="#quality">数据口径与排除范围</a></nav></aside>
 <main id="top"><header><div class="meta">{e(facts["enterprise"])}　/　{e(facts["store"])}　 ·　{e(facts["start"])} 至 {e(facts["end"])}</div>
-<h1>{e(title)}</h1><p class="subtitle">{e(judgment)}</p>{action}</header>{body}
+<h1>{e(title)}</h1><p class="subtitle">{judgment_html}</p>{action}</header>{panel}{body}
 <footer id="quality">{audit_card(facts,notes)}
 <p class="muted">企业智脑（SMEDC）　·　菜单经营分析　　 <a href="#top">返回开头 ↑</a></p></footer></main></div>
 <script>{js}</script></body></html>"""

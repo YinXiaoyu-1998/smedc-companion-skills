@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+from report_ui import linked, detail_link
 from collections import Counter
 from decimal import Decimal, InvalidOperation
 
@@ -244,6 +245,10 @@ def board():
 def render(facts, answers):
     r = plan(facts, answers)
     menu, actual, best = r["menu"], r["actual"], r["best"]
+    for idx,product in enumerate(menu.values()):
+        product["_group"]=idx
+    def group_value(product,value):
+        return linked(value,"group:"+str(product["_group"]))
     current, floor, options = r["current"], r["floor"], r["options"]
     s = facts["summary"]
     sales = amount(s["revenue"])
@@ -303,12 +308,12 @@ def render(facts, answers):
             [
                 [
                     role(i),
-                    p["label"],
+                    group_value(p,p["label"]),
                     unit_price(p),
                     p["section"],
                     p["ingredient"],
-                    pct(p["click"]),
-                    pct(p["margin"]),
+                    group_value(p,pct(p["click"])),
+                    group_value(p,pct(p["margin"])),
                     money(p["revenue"]),
                     pct(div(p["revenue"], sales)),
                     pct(div(p["gp"], gp)),
@@ -331,10 +336,10 @@ def render(facts, answers):
                 ["认知产品", "原规格", "单价", "销量", "营业额", "产品点单桌数"],
                 [
                     [
-                        p["label"],
-                        m["label"],
+                        group_value(p,p["label"]),
+                        detail_link(m,m["label"]),
                         unit_price(m),
-                        unit_label(m),
+                        detail_link(m,unit_label(m),"qty"),
                         money(m["revenue"]),
                         num(p["orders"], 0),
                     ]
@@ -412,13 +417,13 @@ def render(facts, answers):
             [
                 [
                     role(i),
-                    p["label"],
+                    group_value(p,p["label"]),
                     p["ingredient"],
                     p["section"],
                     unit_price(p),
                     pct(div(p["revenue"], sales)),
-                    pct(p["click"]),
-                    pct(p["margin"]),
+                    group_value(p,pct(p["click"])),
+                    group_value(p,pct(p["margin"])),
                     verdict(p, floor),
                     best["reasons"][p["id"]],
                 ]
@@ -493,14 +498,14 @@ def render(facts, answers):
                     o["reasons"][o["team"][0]["id"]],
                     "、".join(p["label"] for p in o["team"][1:]) or "无",
                     f"{o['passed']} / {len(o['team'])}",
-                    pct(o["margin"]),
-                    pct(o["share"]),
-                    pct(o["link"]),
+                    linked(pct(o["margin"]),f"team:{opt_index}"),
+                    linked(pct(o["share"]),f"team:{opt_index}"),
+                    linked(pct(o["link"]),f"team:{opt_index}"),
                     num((o["link"] - best["link"]) * 100) + " 个百分点"
                     if best and o["link"] is not None and best["link"] is not None
                     else "—",
                 ]
-                for o in options
+                for opt_index,o in enumerate(options)
             ],
             numeric=(3, 4, 5, 6),
         )
@@ -626,7 +631,7 @@ def render(facts, answers):
             ["期间", "天数", "增幅", "门店日均", "门店累计", "帅将占比", "帅将日均", "帅将累计"],
             [
                 [
-                    p["label"],
+                    linked(p["label"],"decision"),
                     p["length"],
                     pct(div(p["day"], sales / facts["days"]) - 1),
                     money(p["day"]),
@@ -683,6 +688,14 @@ def render(facts, answers):
         notes.append("本次未提供或未覆盖："+"、".join(missing)+"。")
     if r["forecast"]:
         notes.append(f"本期 {facts['days']} 天。月增幅 {pct(r['growth'])}，周按 7 天折算，季度按三个月复合。目标按单价乘点击率分配。")
+    facts["_decision"]=dict(title="选帅与各案联动",note=r["selectionReason"] or "先核对候选与门槛",
+        fields=[(item["product"]["label"]+" · 每日目标销售额",money(item["day_sales"])+" 元") for item in r["targets"]],
+        products=[dict(label=p["label"],orders=p["orders"],members=[m["id"] for m in p["members"]]) for p in menu.values()],
+        groups=[["达标池规格",[m["id"] for p in r["pool"] for m in p["members"]]]],
+        teams=[dict(name=o["team"][0]["label"],why=o["reasons"][o["team"][0]["id"]],
+                    hero=[m["id"] for m in o["team"][0]["members"]],rest=[m["id"] for p in o["team"][1:] for m in p["members"]],
+                    both=o["quadrants"][0] if o["quadrants"] else None,link=o["link"],margin=o["margin"],share=o["share"])
+               for o in options])
     html = document(facts, "一帅九将产品结构设计方案", headline, pages, notes=notes)
     return html.replace("</head>", f"<style>{STYLE}</style></head>", 1)
 
@@ -692,9 +705,10 @@ def main():
     cli.add_argument("--facts", required=True)
     cli.add_argument("--answers")
     cli.add_argument("--output", required=True)
+    cli.add_argument("--archive-control", action="store_true", help="仅本次已授权的离线旧档模拟")
     args = cli.parse_args()
     try:
-        facts, answers = load_inputs(args.facts, args.answers)
+        facts, answers = load_inputs(args.facts, args.answers,args.archive_control)
         html = render(facts, answers)
         if html.count('<section id="p') != len(CHAPTERS) or any(
             f"</b>{e(t)}</h2>" not in html for t in CHAPTERS

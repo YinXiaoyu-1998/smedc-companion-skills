@@ -2,6 +2,7 @@
 """Render the nine-part menu diagnosis from one verified snapshot."""
 
 import argparse
+from report_ui import linked, detail_link
 from collections import defaultdict
 import re
 from decimal import Decimal as D
@@ -156,7 +157,7 @@ def make_bands(facts, s, full):
         gaps.append((b["name"], delta(basis, profit) if n else None))
         output.append(
             [
-                f"{b['name']} · {count(n)} 道",
+                linked(f"{b['name']} · {count(n)} 道","band:"+str(bands.index(b))) if b in bands else f"{b['name']} · {count(n)} 道",
                 pct(ratio(n, s["skuCount"])),
                 pct(basis),
                 share(b["revenue"], s["revenue"]),
@@ -378,7 +379,7 @@ def build(facts, answers):
             r = ranked[i]
             v = f"{unit_label(r)} · {pct(ratio(r[key], den))}" if key == "qty" else share(r[key], den)
             data.append(
-                [i+1, r["label"], amount(r.get("price")) + ("/"+r["unit"] if r.get("unit") else ""), v, pct(r.get("margin")), r.get("section") or "—"]
+                [i+1, detail_link(r,r["label"]), amount(r.get("price")) + ("/"+r["unit"] if r.get("unit") else ""), detail_link(r,v,{"qty":"qty","profit":"earn","revenue":"amount"}[key]), detail_link(r,pct(r.get("margin")),"earn"), r.get("section") or "—"]
             )
         body += view(
             (profit_name if key=="profit" else label) + "榜",
@@ -473,6 +474,8 @@ def build(facts, answers):
             f"点前者的桌中有 {pct(r['aToB'])} 也点了后者，反向为 {pct(r['bToA'])}。"
         )
 
+    if pairs:
+        body += e(linked("按单品查看同桌搭配","pairs"))
     co = pair_text(pairs[0]) if pairs else "—"
     body += p("同桌共现分析 · " + co)
     if len(pairs) > 1:
@@ -553,7 +556,7 @@ def build(facts, answers):
         )
         rows.append(
             [
-                r["name"],
+                linked(r["name"],"section:"+str(facts["sections"].index(r))),
                 r["skuCount"],
                 pct(ratio(r["qty"], s["units"])),
                 share(r["revenue"], rev),
@@ -639,6 +642,7 @@ def build(facts, answers):
         + "</ol>"
     )
     pages.append(section(9,"问题清单",body))
+    facts["_decision"]=dict(title="盈利诊断与成本复核", groups=[["成本待核",[x["id"] for x in missing]],["负毛利",[x["id"] for x in negative]]])
     html = document(facts,"菜单盈利结构诊断报告",f"「{top['label']}」贡献营业额 {amount(top['revenue'])}，占 {pct(shares[0])}。",pages,notes=methods)
     return html.replace("</head>", STYLE + "</head>", 1)
 
@@ -648,9 +652,10 @@ def main():
     cli.add_argument("--facts", required=True)
     cli.add_argument("--output", required=True)
     cli.add_argument("--answers")
+    cli.add_argument("--archive-control", action="store_true", help="仅本次已授权的离线旧档模拟")
     args = cli.parse_args()
     try:
-        facts, answers = load_inputs(args.facts, args.answers)
+        facts, answers = load_inputs(args.facts, args.answers,args.archive_control)
         write_report(args.output, build(facts, answers))
     except (KeyError, ValueError, TypeError, OSError, ArithmeticError) as error:
         cli.exit(2, f"无法生成菜单诊断，请核对事实和本次口径。{error}\n")

@@ -2,6 +2,7 @@
 """Local single-store quarterly menu review and editable planning worksheet."""
 
 import argparse
+from report_ui import linked, detail_link
 from collections import Counter
 
 import quarter_charts as chart
@@ -284,11 +285,11 @@ def build(f, a):
             record = a.get("releases", {}).get(rid, {})
             data.append(
                 [
-                    r["label"],
+                    detail_link(r,r["label"],"review"),
                     r.get("section"),
-                    pct(r.get("penetration")),
-                    pct(r.get("margin")),
-                    unit_label(r),
+                    detail_link(r,pct(r.get("penetration")),"click"),
+                    detail_link(r,pct(r.get("margin")),"earn"),
+                    detail_link(r,unit_label(r),"qty"),
                     contribution(r, s),
                     "、".join(codes) or "本次指定复核",
                     by_id.get(record.get("successor"),{}).get("label") or "—",
@@ -463,7 +464,7 @@ def build(f, a):
                 "店长提议，经营者批准",
             ]
         )
-    body = sub(
+    body = e(linked("核对本轮席位、工时和确认依据","decision")) + sub(
         "席位守恒表",
         view(
             "填入侧只列板块方向与道数",
@@ -851,6 +852,21 @@ def build(f, a):
     )
     body += p("补录完成后可打印留存。")
     pages.append(section(15, "附件 · 人工判断与补录单", body))
+    fields=[("观测基数",plan["baseline"]),("可比季度目标",plan["target"]),("拟退出席位",n_out),("已确认释放席位",seats)]
+    for shift in sorted(set(plan["hours"])|set(plan["required"])):
+        fields.append((" · ".join(shift)+" 释放 / 新增（分钟）",str(plan["hours"].get(shift,0))+" / "+str(plan["required"].get(shift,0))))
+    for item in entries:
+        fields.append((item["name"]+" 起订 / 预测", str(item.get("minimumOrder","—"))+str(item.get("orderUnit",""))+" / "+str(item.get("forecastQty","—"))+str(item.get("forecastUnit",""))))
+    for rid,item in a.get("releases",{}).items():
+        if isinstance(item,dict):
+            fields.append((by_id[rid]["label"]+" · 申请释放", str(item.get("minutes","—"))+" 分钟 · "+("已核" if rid in plan["confirmed"] else "待核")))
+            for field,role in (("operator","经营者"),("kitchen","厨政")):
+                proof=item.get(field)
+                if isinstance(proof,dict):
+                    fields.append((role+"凭据",str(proof.get("evidence","—"))))
+    f["_decision"]=dict(title="季度目标、席位与工时",fields=fields,note="。".join(plan["issues"]),
+        groups=[["本轮复核池",[v["id"] for v in pool]],["已核实释放",plan["confirmed"]],["保护和观察",sorted(locked)],["拟退出规格",exits]],
+        reasons={str(i):plan["flags"][r["id"]] for i,r in enumerate(rows)})
     doc = document(f, "菜单季度上新调改方案", time, pages, notes=notes)
     return doc.replace("</head>", STYLE + "</head>", 1)
 
@@ -860,9 +876,10 @@ def main():
     cli.add_argument("--facts", required=True)
     cli.add_argument("--answers")
     cli.add_argument("--output", required=True)
+    cli.add_argument("--archive-control", action="store_true", help="仅本次已授权的离线旧档模拟")
     args = cli.parse_args()
     try:
-        f, a = load_inputs(args.facts, args.answers)
+        f, a = load_inputs(args.facts, args.answers,args.archive_control)
         write_report(args.output, build(f, a))
     except (KeyError, TypeError, AttributeError, ArithmeticError, OSError, ValueError) as error:
         cli.exit(2, f"无法生成季度方案，请核对本次事实和计划。{error}\n")
