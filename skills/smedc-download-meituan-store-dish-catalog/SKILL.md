@@ -39,3 +39,11 @@ description: 企业智脑（SMEDC）美团门店菜单下载。从门店数据�
 - `export` 含 `scope`（实际导出范围，同 expected 的结构）、`status`（完成为 complete）、`mode`（direct 或 async）、`requestedAt`、`downloadedAt`。异步另填申请返回的 `taskId`、清单行的 `downloadTaskId` 和 `taskRequestedAt`。时间或身份无法核对时停止。
 
 运行 `python3 scripts/verify.py --evidence evidence.json FILE.xlsx`。退出 0 后保留 JSON，报告路径、范围、行数和 SHA-256；错误时保留原件和核查原因。正式入库时由已授权任务按逐文件最终回执核对后清理。
+
+## 独立手动批量补采（仅手动，menuSource v2）
+
+只有用户明确要求单独手动批量补采时（可一次声明 1–1000 家门店）才用 v2；当前定时任务和 workflow 绑定不变，继续用不带 `menuSourceVersion` 的 v1 单店单日证据。v2 只接受 `store_dish_catalog` 的观测日：`expected`／`before`／`after`／`export.scope` 用 `startDate`、`endDate` 代替 `date`（两者均等于 `observedAt` 的上海日期，仅一天），evidence 顶层写 `menuSourceVersion: 2`。`storeNames` 为 1–1000 个唯一全名。
+
+- 原件仍须「菜品」23 列和「套餐」14 列双表。每店至少有一行「菜品」；套餐行不能出现声明店集之外的店。SKU 只在同一门店内去重，跨店同 SKU 允许。
+- `sheetRows` 分别给出双表总行数，`storeRows` 给出逐店两表行数；`rowCount` 为两表合计。未提供查询总数时沿用 v1：省略 `rowCount`，在 `export.listedStores` 写声明的全部店名，返回 `rowCountSource: workbook`。原件只读不改写，兼容工作表尺寸被声明为 A1，重复行保留，末尾合计行不计入。
+- 成功时摘要中的 `menuSource` 只含 `version:2`、`storeNames`、`rowCount`、`observedAt`、`filters`，可直接用于 `upload_structured_dataset`；上传参数 `startDate`／`endDate` 用 YYYYMMDD。v2 需 launcher 0.33.0 及以上，该版本尚未发行：发行并经核心 Skill 确认兼容前不要上传。v2 不支持成本卡、核销临时段和自动任务绑定。

@@ -146,6 +146,14 @@ in a fresh temporary directory to build the S0 originals and checksum manifest, 
 `python3 -m unittest discover -s tests -p test_menu_exports.py -v` to replay synthetic exports
 in isolated installations. Keep the five standalone copies of scripts/workbook.py identical.
 
+The three download skills also support independent manual batch verification: set top-level
+`menuSourceVersion: 2` and use `startDate`/`endDate` instead of `date`, for up to 31 consecutive
+complete days, 10,000 store-days and 1–1000 unique stores. `store_dish_catalog` is limited to its
+observation day. V1 scheduled workflows and single-store single-day evidence are unchanged; v2
+excludes cost cards, partial redemption windows and workflow bindings. A successful summary's
+`menuSource` is upload-ready and needs launcher 0.33.0, which is not released yet. See the bulk
+section in each Skill.
+
 ## Development
 
 ```bash

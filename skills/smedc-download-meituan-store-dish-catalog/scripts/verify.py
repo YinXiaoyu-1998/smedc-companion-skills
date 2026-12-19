@@ -1,3 +1,4 @@
+from collections import Counter
 import re
 from datetime import date
 from workbook import number, require, rows, run, source_time
@@ -37,5 +38,45 @@ def validate(book, scope, observed):
     return {"菜品": len(skus), "套餐": combos}
 
 
+def validate_bulk(book, scope, observed):
+    stores = scope["storeNames"]
+    require(scope["startDate"] == scope["endDate"] == observed.date().isoformat()
+            and set(book.sheetnames) == {"菜品", "套餐"},
+            "Store observation needs both sheets on its one observation day")
+    skus = set()
+    dish_counts = Counter()
+    for row in rows(book["菜品"], DISH):
+        store, sku = row["门店名称"], row["菜品编码（SKUID）"]
+        require(store in stores and (store, sku) not in skus
+                and all(row[k] not in {"", "--"} for k in (
+                    "菜品编码（SPUID）", "菜品编码（SKUID）", "菜品名称", "当前售卖状态")),
+                "Store, SKU or sale status conflict")
+        number(row["售卖价"])
+        if row["预估成本"] not in {"", "--"}:
+            number(row["预估成本"])
+        for key in ("创建时间", "修改时间"):
+            if row[key] not in {"", "--"}:
+                source_time(row[key])
+        skus.add((store, sku))
+        dish_counts[store] += 1
+    require(all(dish_counts[name] > 0 for name in stores), "Empty store menu")
+    combo_counts = Counter()
+    for row in rows(book["套餐"], COMBO):
+        store = row["门店名称"]
+        require(store in stores and number(row["菜品数量"]) > 0
+                and all(row[k] not in {"", "--"} for k in ("套餐编码", "套餐名称", "分组名称", "菜品名称")),
+                "Invalid store combo")
+        require(row["分组可选份数"] in {"", "--", "全部"} or
+                re.fullmatch(r"[1-9]\d*(?:\.0+)?", row["分组可选份数"]), "Invalid group quantity")
+        number(row["售卖价"])
+        number(row["菜品加价"])
+        combo_counts[store] += 1
+    dish_total, combo_total = sum(dish_counts.values()), sum(combo_counts.values())
+    return {"rowCount": dish_total + combo_total,
+            "sheetRows": {"菜品": dish_total, "套餐": combo_total},
+            "storeRows": [{"storeName": name, "菜品": dish_counts[name], "套餐": combo_counts[name]}
+                          for name in stores]}
+
+
 if __name__ == "__main__":
-    run("store_dish_catalog", "all_store_dishes_and_combos", validate)
+    run("store_dish_catalog", "all_store_dishes_and_combos", validate, validate_bulk)

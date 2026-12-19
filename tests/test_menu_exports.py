@@ -1,6 +1,8 @@
 """Replay the public download CLIs against originals in an isolated host installation."""
 
+import hashlib
 import json
+from datetime import datetime, timedelta
 from pathlib import Path
 import subprocess
 import sys
@@ -8,7 +10,7 @@ import tempfile
 import unittest
 
 from openpyxl import Workbook, load_workbook
-from menu_fixture import build, STORE
+from menu_fixture import build, COUPON, COMBO, DISH, ITEM, STORE, save as save_workbook
 
 ROOT = Path(__file__).resolve().parents[1]
 CARD_HEADERS = ("菜品SPU编码|菜品SKU编码|菜品名称|菜品分类|加工份数|售卖价|菜品规格|是否配置成本卡|物品成本(含税)|其他成本|目标毛利率|配方类型|配方名称|合计成本(含税)|成本卡毛利率(含税)|物品编码|物品名称|规格型号|成本单位|净料量|净料率|毛料量|消耗单价(含税)|消耗金额(含税)|是否主料|是否半成品|是否制备|是否辅助单位扣减料|基准单位|基准单位毛料量|替代料|门店是否可修改|菜品是否删除|备注|适用门店").split("|")
@@ -402,3 +404,323 @@ class Exports(unittest.TestCase):
         ws.title = path.stem[:31]
         book.save(path)
         self.verify(name, proof, original=path)
+
+
+def bulk_item_row(store, day, order, *, dish="甲", quantity="1", amount="10", at=None):
+    stamp = at or day + " 12:00:00"
+    return {"门店名称": store, "营业日期": day.replace("-", "/"), "订单号": order, "品项名称": dish,
+            "销售方式": "销售", "销售数量": quantity, "销售金额(元)": amount, "品项收入(元)": amount,
+            "点菜时间": stamp, "下单时间": stamp, "接单/结账/退菜时间": stamp}
+
+
+def bulk_coupon_row(store, at, *, operation="消费", platform="美团"):
+    return {"收银门店名称": store, "核销/撤销时间": at, "操作类型": operation, "团购平台": platform,
+            "团购券码": "synthetic-only", "次卡核销/撤销份数": "1", "抵扣金额(元)": "10"}
+
+
+def bulk_dish_row(store, sku, *, spu=None, name="菜"):
+    return {"门店名称": store, "菜品编码（SPUID）": spu or "spu-" + sku, "菜品编码（SKUID）": sku,
+            "菜品名称": name, "售卖价": "10", "当前售卖状态": "售卖中"}
+
+
+def bulk_combo_row(store, code, *, name="套餐", dish="菜", quantity="1"):
+    return {"门店名称": store, "套餐编码": code, "套餐名称": name, "分组名称": "固定分组",
+            "分组可选份数": "全部", "菜品名称": dish, "菜品数量": quantity, "售卖价": "10",
+            "菜品加价": "0"}
+
+
+def bulk_report_book(dataset, records, heading):
+    columns = ITEM if dataset == "item_sales" else COUPON
+    title = "品项销售明细" if dataset == "item_sales" else "团购核销明细"
+    book = Workbook()
+    sheet = book.active
+    sheet.title = title
+    sheet.append([title])
+    sheet.append([heading])
+    sheet.append(columns)
+    for record in records:
+        sheet.append([record.get(name, "") for name in columns])
+    sheet.append(["合计"])
+    return book
+
+
+def bulk_menu_book(dishes, combos):
+    book = Workbook()
+    book.remove(book.active)
+    for title, columns, records in (("菜品", DISH, dishes), ("套餐", COMBO, combos)):
+        sheet = book.create_sheet(title)
+        sheet.append(columns)
+        for record in records:
+            sheet.append([record.get(name, "") for name in columns])
+    return book
+
+
+class BulkExports(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.folder = Path(temporary.name).resolve()
+        self.a, self.b = "合成一店", "合成二店"
+
+    @staticmethod
+    def change_scope(evidence, **changes):
+        result = json.loads(json.dumps(evidence))
+        for key in ("expected", "before", "after"):
+            result[key].update(changes)
+        result["export"]["scope"].update(changes)
+        return result
+
+    def scope(self, dataset, stores, start, end):
+        scope = {"dataset": dataset, "filters": SOURCES[dataset], "accountRef": "demo",
+                 "group": "合成餐饮", "storeNames": stores, "startDate": start, "endDate": end}
+        if dataset == "coupon_redemptions":
+            scope["partial"] = False
+        return scope
+
+    def evidence(self, dataset, stores, start, end, count, observed):
+        scope = self.scope(dataset, stores, start, end)
+        moment = datetime.fromisoformat(observed)
+        requested = (moment + timedelta(minutes=1)).isoformat(timespec="seconds")
+        downloaded = (moment + timedelta(minutes=2)).isoformat(timespec="seconds")
+        return {"menuSourceVersion": 2, "expected": scope, "before": scope, "after": scope,
+                "rowCount": count, "observedAt": observed,
+                "export": {"scope": scope, "status": "complete", "mode": "direct",
+                           "requestedAt": requested, "downloadedAt": downloaded}}
+
+    def check(self, dataset, evidence, path, *, success=True):
+        proof = self.folder / "bulk-proof.json"
+        proof.write_text(json.dumps(evidence))
+        result = subprocess.run(
+            [sys.executable, str(ROOT / "skills" / skill(dataset) / "scripts/verify.py"),
+             "--evidence", str(proof), str(path)], text=True, capture_output=True, cwd=self.folder)
+        self.assertNotIn("synthetic-only", result.stdout + result.stderr)
+        if success:
+            self.assertEqual(result.returncode, 0, result.stderr)
+            return json.loads(result.stdout)
+        self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+        self.assertFalse(result.stdout)
+        return result
+
+    def item_fixture(self):
+        start, end = "2026-12-01", "2026-12-02"
+        first = bulk_item_row(self.a, start, "001")
+        records = [first, dict(first), bulk_item_row(self.a, end, "002", dish="乙"),
+                   bulk_item_row(self.b, start, "003", dish="丙")]
+        heading = "营业日期【2026/12/01-2026/12/02】；门店【已选2个】"
+        return bulk_report_book("item_sales", records, heading), start, end
+
+    def test_bulk_item_sales_store_day_counts_duplicates_and_a1_dimension(self):
+        book, start, end = self.item_fixture()
+        path = self.folder / "bulk-item.xlsx"
+        save_workbook(book, path, wrong_dimension=True)
+        original = path.read_bytes()
+        proof = self.evidence("item_sales", [self.a, self.b], start, end, 4,
+                              "2026-12-03T06:00:00+08:00")
+        summary = self.check("item_sales", proof, path)
+        self.assertEqual(summary["status"], "verified")
+        self.assertEqual(summary["rowCount"], 4)
+        self.assertEqual(summary["scope"], proof["expected"])
+        self.assertEqual(summary["menuSource"], {
+            "version": 2, "storeNames": [self.a, self.b], "rowCount": 4,
+            "observedAt": proof["observedAt"], "filters": SOURCES["item_sales"]})
+        self.assertEqual(set(summary["menuSource"]),
+                         {"version", "storeNames", "rowCount", "observedAt", "filters"})
+        self.assertEqual(summary["storeDayRows"], [
+            {"storeName": self.a, "date": start, "rowCount": 2},
+            {"storeName": self.a, "date": end, "rowCount": 1},
+            {"storeName": self.b, "date": start, "rowCount": 1}])
+        self.assertEqual(summary["missingStoreDays"], [{"storeName": self.b, "date": end}])
+        self.assertEqual((summary["expectedStoreDays"], summary["observedStoreDays"]), (4, 3))
+        self.assertIs(summary["completeStoreDays"], False)
+        self.assertEqual(summary["sha256"], hashlib.sha256(original).hexdigest())
+        self.assertEqual(path.read_bytes(), original)
+
+    def test_bulk_report_header_store_set_window_and_missing_store(self):
+        book, start, end = self.item_fixture()
+        path = self.folder / "bulk-item.xlsx"
+        proof = self.evidence("item_sales", [self.a, self.b], start, end, 4,
+                              "2026-12-03T06:00:00+08:00")
+        full = ("营业日期【2026/12/01-2026/12/02】；门店【已选2个】；加料(配菜)单独统计【未选中】；"
+                "堂食餐盒单独统计【未选中】；销售方式【销售,退菜】；"
+                "品项类型【菜品(含菜品绑定的做法加料及餐盒)】；菜品类型【单品+套餐明细】；"
+                "菜品分类【全部】；菜品名称【全部】；菜品标签【全部】；订单分类【全部】；"
+                "订单来源【全部】；新订单来源【全部】；订单子来源【全部】；订单号/原单号【全部】；"
+                "销售金额【--】；点菜员【全部】；星期【全部】；标识【全部】；桌台区域【全部】")
+        variants = [
+            (full, True),
+            ("营业日期【2026/12/01-2026/12/02】；门店【合成二店、合成一店】", True),
+            ("营业日期【2026/12/01-2026/12/02】；门店【合成一店,合成二店】", True),
+            ("营业日期【2026/12/01 00:00:00-2026/12/02 23:59:59】；门店【已选2个】", True),
+            ("营业日期【2026/12/01-2026/12/02】；门店【已选3个】", False),
+            ("营业日期【2026/12/01-2026/12/02】；门店【合成一店】", False),
+            ("营业日期【2026/12/01-2026/12/02】；门店【合成一店,合成二店,合成三店】", False),
+            ("营业日期【2026/11/30-2026/12/02】；门店【已选2个】", False),
+            ("营业日期【2026/12/01-2026/12/03】；门店【已选2个】", False),
+            ("营业日期【2026/12/01 00:00:00-2026/12/02 00:00:00】；门店【已选2个】", False),
+        ]
+        for heading, ok in variants:
+            with self.subTest(heading=heading):
+                book.active["A2"] = heading
+                save_workbook(book, path)
+                self.check("item_sales", proof, path, success=ok)
+        book.active["A2"] = "营业日期【2026/12/01-2026/12/02】；门店【已选2个】"
+        ws = book.active
+        column = ITEM.index("门店名称") + 1
+        ws.cell(4, column).value = "未知店"
+        save_workbook(book, path)
+        self.check("item_sales", proof, path, success=False)
+        ws.cell(4, column).value = self.a
+        ws.cell(4, ITEM.index("营业日期") + 1).value = "2026/12/03"
+        save_workbook(book, path)
+        self.check("item_sales", proof, path, success=False)
+        ws.cell(4, ITEM.index("营业日期") + 1).value = "2026/12/01"
+        three = [self.a, self.b, "合成三店"]
+        proof3 = self.evidence("item_sales", three, start, end, 4, proof["observedAt"])
+        ws["A2"] = "营业日期【2026/12/01-2026/12/02】；门店【已选3个】"
+        save_workbook(book, path)
+        result = self.check("item_sales", proof3, path, success=False)
+        self.assertIn("Declared store set missing", result.stderr)
+
+    def test_bulk_scope_limits_and_version_boundaries(self):
+        start, end = "2026-10-01", "2026-10-31"
+        days = [datetime.fromisoformat(start).date() + timedelta(days=i) for i in range(31)]
+        records = [bulk_item_row(self.a, day.isoformat(), f"{i:03d}") for i, day in enumerate(days)]
+        book = bulk_report_book("item_sales", records,
+                                "营业日期【2026/10/01-2026/10/31】；门店【已选1个】")
+        path = self.folder / "bulk-31-days.xlsx"
+        save_workbook(book, path)
+        proof = self.evidence("item_sales", [self.a], start, end, 31, "2026-11-01T06:00:00+08:00")
+        summary = self.check("item_sales", proof, path)
+        self.assertIs(summary["completeStoreDays"], True)
+        self.assertEqual((summary["expectedStoreDays"], summary["observedStoreDays"]), (31, 31))
+        result = self.check("item_sales", self.change_scope(proof, startDate="2026-09-30"), path,
+                            success=False)
+        self.assertIn("31 consecutive days", result.stderr)
+        self.check("item_sales", self.change_scope(proof, startDate="2026-11-01"), path, success=False)
+        self.check("item_sales", self.change_scope(proof, startDate="2026-10-1"), path, success=False)
+        self.check("item_sales", self.change_scope(proof, storeNames=[self.a, self.a]), path, success=False)
+        self.check("item_sales", self.change_scope(proof, storeNames=[]), path, success=False)
+        self.check("item_sales", self.change_scope(proof, partial=False), path, success=False)
+        too_many = [f"合成店{i:04d}" for i in range(1001)]
+        self.check("item_sales", self.change_scope(proof, storeNames=too_many), path, success=False)
+        boundary = [f"合成店{i:04d}" for i in range(1000)]
+        at_limit = self.change_scope(proof, storeNames=boundary, startDate="2026-12-01",
+                                    endDate="2026-12-10")
+        at_limit["observedAt"] = "2026-12-11T06:00:00+08:00"
+        for key in ("expected", "before", "after", "export"):
+            if key == "export":
+                at_limit[key]["requestedAt"] = "2026-12-11T06:01:00+08:00"
+                at_limit[key]["downloadedAt"] = "2026-12-11T06:02:00+08:00"
+        result = self.check("item_sales", at_limit, path, success=False)
+        self.assertNotIn("10000 store-days", result.stderr)
+        over_limit = self.change_scope(at_limit, endDate="2026-12-11")
+        over_limit["observedAt"] = "2026-12-12T06:00:00+08:00"
+        result = self.check("item_sales", over_limit, path, success=False)
+        self.assertIn("10000 store-days", result.stderr)
+        for value in (3, "2", True):
+            bad = json.loads(json.dumps(proof))
+            bad["menuSourceVersion"] = value
+            self.check("item_sales", bad, path, success=False)
+        no_version = json.loads(json.dumps(proof))
+        del no_version["menuSourceVersion"]
+        self.check("item_sales", no_version, path, success=False)
+        zero = json.loads(json.dumps(proof))
+        zero["rowCount"] = 0
+        del zero["export"]
+        self.check("item_sales", zero, path, success=False)
+        self.check("item_sales", {**proof, "rowCount": 5}, path, success=False)
+        stale = json.loads(json.dumps(proof))
+        stale["export"]["requestedAt"] = "2026-10-31T06:00:00+08:00"
+        self.check("item_sales", stale, path, success=False)
+        async_proof = json.loads(json.dumps(proof))
+        async_proof["export"].update(mode="async", taskId="new", downloadTaskId="new",
+                                      taskRequestedAt=proof["export"]["requestedAt"])
+        self.check("item_sales", async_proof, path)
+
+    def test_bulk_coupon_uses_event_day_and_requires_partial_false(self):
+        start, end = "2026-12-01", "2026-12-02"
+        records = [bulk_coupon_row(self.a, "2026-12-01 10:00:00"),
+                   bulk_coupon_row(self.a, "2026-12-01 23:59:59", operation="撤销"),
+                   bulk_coupon_row(self.a, "2026-12-02 00:00:00"),
+                   bulk_coupon_row(self.b, "2026-12-01 12:00:00")]
+        heading = "核销/撤销时间【2026/12/01 00:00:00-2026/12/02 23:59:59】；门店【已选2个】"
+        book = bulk_report_book("coupon_redemptions", records, heading)
+        path = self.folder / "bulk-coupon.xlsx"
+        save_workbook(book, path, wrong_dimension=True)
+        proof = self.evidence("coupon_redemptions", [self.a, self.b], start, end, 4,
+                              "2026-12-03T06:00:00+08:00")
+        summary = self.check("coupon_redemptions", proof, path)
+        self.assertEqual(summary["missingStoreDays"], [{"storeName": self.b, "date": end}])
+        self.assertEqual(summary["storeDayRows"][0], {"storeName": self.a, "date": start, "rowCount": 2})
+        partial = self.change_scope(proof, partial=True)
+        self.check("coupon_redemptions", partial, path, success=False)
+        for holder in ("expected", "before", "after"):
+            del partial[holder]["partial"]
+        del partial["export"]["scope"]["partial"]
+        self.check("coupon_redemptions", partial, path, success=False)
+        outside = bulk_report_book("coupon_redemptions", [
+            bulk_coupon_row(self.a, "2026-12-03 00:00:00")], heading)
+        save_workbook(outside, path)
+        self.check("coupon_redemptions", proof, path, success=False)
+        same_day = json.loads(json.dumps(proof))
+        same_day["observedAt"] = "2026-12-02T06:00:00+08:00"
+        self.check("coupon_redemptions", same_day, path, success=False)
+
+    def menu_fixture(self, *, dishes=None, combos=None):
+        if dishes is None:
+            dishes = [bulk_dish_row(self.a, "101"), bulk_dish_row(self.a, "102"),
+                      bulk_dish_row(self.b, "101"), bulk_dish_row(self.b, "103")]
+        if combos is None:
+            combos = [bulk_combo_row(self.a, "c1"), bulk_combo_row(self.b, "c2")]
+        return bulk_menu_book(dishes, combos)
+
+    def test_bulk_store_menu_one_observation_day_per_store_skus_and_combos(self):
+        day = "2026-12-14"
+        book = self.menu_fixture()
+        path = self.folder / "bulk-menu.xlsx"
+        save_workbook(book, path)
+        proof = self.evidence("store_dish_catalog", [self.a, self.b], day, day, 6,
+                              "2026-12-14T06:00:00+08:00")
+        summary = self.check("store_dish_catalog", proof, path)
+        self.assertEqual(summary["sheetRows"], {"菜品": 4, "套餐": 2})
+        self.assertEqual(summary["storeRows"], [
+            {"storeName": self.a, "菜品": 2, "套餐": 1},
+            {"storeName": self.b, "菜品": 2, "套餐": 1}])
+        self.assertEqual(summary["menuSource"]["rowCount"], 6)
+        inventory = json.loads(json.dumps(proof))
+        del inventory["rowCount"]
+        inventory["export"]["listedStores"] = [self.a, self.b]
+        result = self.check("store_dish_catalog", inventory, path)
+        self.assertEqual((result["rowCount"], result["rowCountSource"]), (6, "workbook"))
+        no_list = json.loads(json.dumps(inventory))
+        del no_list["export"]["listedStores"]
+        self.check("store_dish_catalog", no_list, path, success=False)
+        self.check("store_dish_catalog",
+                   self.change_scope(proof, startDate="2026-12-13"), path, success=False)
+        self.check("store_dish_catalog",
+                   self.change_scope(proof, endDate="2026-12-15"), path, success=False)
+        self.check("store_dish_catalog", {**proof, "rowCount": 5}, path, success=False)
+        duplicate = [bulk_dish_row(self.a, "101"), bulk_dish_row(self.a, "101"),
+                     bulk_dish_row(self.b, "101"), bulk_dish_row(self.b, "103")]
+        save_workbook(self.menu_fixture(dishes=duplicate), path)
+        self.check("store_dish_catalog", proof, path, success=False)
+        unknown_combo = [bulk_combo_row(self.a, "c1"), bulk_combo_row("未知店", "c2")]
+        save_workbook(self.menu_fixture(combos=unknown_combo), path)
+        self.check("store_dish_catalog", proof, path, success=False)
+        without_b_dishes = [bulk_dish_row(self.a, "101"), bulk_dish_row(self.a, "102")]
+        save_workbook(self.menu_fixture(dishes=without_b_dishes), path)
+        self.check("store_dish_catalog", proof, path, success=False)
+        missing_combo_sheet = self.menu_fixture()
+        del missing_combo_sheet["套餐"]
+        save_workbook(missing_combo_sheet, path)
+        self.check("store_dish_catalog", proof, path, success=False)
+
+    def test_bulk_v2_is_not_available_for_cost_cards_or_headquarters_catalog(self):
+        for dataset in ("cost_cards", "dish_catalog"):
+            proof = self.folder / "unsupported.json"
+            proof.write_text(json.dumps({"menuSourceVersion": 2}))
+            result = subprocess.run(
+                [sys.executable, str(ROOT / "skills" / skill(dataset) / "scripts/verify.py"),
+                 "--evidence", str(proof)], text=True, capture_output=True, cwd=self.folder)
+            self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+            self.assertFalse(result.stdout)

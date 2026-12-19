@@ -100,3 +100,11 @@ description: 企业智脑（SMEDC）美团团购核销明细下载。按收银�
 - `export` 含 `scope`（实际导出范围，同 expected 的结构）、`status`（完成为 complete）、`mode`（direct 或 async）、`requestedAt`、`downloadedAt`。异步另填申请返回的 `taskId`、清单行的 `downloadTaskId` 和 `taskRequestedAt`。时间或身份无法核对时停止。
 
 运行 `python3 scripts/verify.py --evidence evidence.json FILE.xlsx`。退出 0 后保留 JSON，报告路径、范围、行数和 SHA-256；错误时保留原件和核查原因。正式入库时由已授权任务按逐文件最终回执核对后清理。
+
+## 独立手动批量补采（仅手动，menuSource v2）
+
+只有用户明确要求补齐一段历史时才用 v2；当前定时任务和 workflow 绑定不变，继续用不带 `menuSourceVersion` 的 v1 单店单日证据。v2 只接受 `coupon_redemptions` 的完整核销自然日：`expected`／`before`／`after`／`export.scope` 用 `startDate`、`endDate`（YYYY-MM-DD，含首尾）代替 `date`，并保留 `partial:false`；evidence 顶层写 `menuSourceVersion: 2`。`storeNames` 为 1–1000 个唯一全名；区间最多连续 31 天，`storeNames × 天数` 不超过 10000 门店日，且 `endDate` 必须早于上海实际观测日（`observedAt` 的日期）。其余证据字段同 v1，不设 `emptyResult`，不支持 `partial:true` 的当天临时段。
+
+- 报表头门店可为 `已选N个` 或明确店名列表；须与声明的店集一致，核销时间范围须等于 `startDate`–`endDate`。明细只能包含声明收银门店，每个声明店至少有一行；`storeDayRows` 返回有明细的逐店日行数，`missingStoreDays` 单列声明范围内无明细的店日。缺失店日不能推断为零，不能当作 `observed_zero`，应按需补采。
+- 原件只读不改写，兼容工作表尺寸被声明为 A1；所有重复明细行均保留并计数，仅末尾合计行不计入。
+- 成功时摘要中的 `menuSource` 只含 `version:2`、`storeNames`、`rowCount`、`observedAt`、`filters`，可直接用于 `upload_structured_dataset`；上传参数 `startDate`／`endDate` 用 YYYYMMDD。v2 需 launcher 0.33.0 及以上，该版本尚未发行：发行并经核心 Skill 确认兼容前不要上传。v2 不支持成本卡、核销临时段和自动任务绑定。
