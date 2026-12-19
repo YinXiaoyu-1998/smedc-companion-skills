@@ -22,7 +22,7 @@ SOURCES = {
 
 
 def skill(dataset):
-    return "download-meituan-" + dataset.replace("_", "-")
+    return "smedc-download-meituan-" + dataset.replace("_", "-")
 
 
 class Exports(unittest.TestCase):

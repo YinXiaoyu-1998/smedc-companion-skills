@@ -1,4 +1,0 @@
-interface:
-  display_name: "企业智脑（SMEDC）菜单季度上新"
-  short_description: "分开核对历史经营与下一季目标，检查席位、候选、定价、厨政产能和供应"
-  default_prompt: "使用 $menu-quarterly-refresh 制作门店下一季菜单调改方案，区分已有证据、模拟结果和待确认事项。"

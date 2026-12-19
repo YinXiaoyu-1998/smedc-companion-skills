@@ -553,7 +553,7 @@ class WorkflowCliTests(unittest.TestCase):
             self.assertEqual(
                 set(value["installed"]), {"smedc-workflows", "smedc-business-analysis"}
             )
-            self.assertFalse((destination / "reply-meituan-reviews").exists())
+            self.assertFalse((destination / "smedc-reply-meituan-reviews").exists())
             result, value = self.run_cli("install", request)
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertEqual(value["installed"], [])

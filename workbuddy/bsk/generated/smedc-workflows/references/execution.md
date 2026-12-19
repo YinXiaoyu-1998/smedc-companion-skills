@@ -11,12 +11,12 @@
 
 仅处理 snapshot.configuration.datasets 中明确启用的报表，各类独立检查／恢复。来源产品为 meituan_erp，核对 sourceAccounts 中账号、集团／品牌与企业的显式对应，以及每个来源店稳定 ID／精确全名。只读匹配和排除原因；新增未映射店列为 needs_configuration，不自动扩大范围。
 
-- business：`download-meituan-business-data`。
-- dishes：`download-meituan-dish-sales`。
-- combo_sales：`download-meituan-combo-sales`，逐营业日导出按门店、带规格的套餐明细。
-- in_store_orders：`meituan-order-details-download`，完整已结账营业日，显式 settled_only。
-- takeaway_orders：`meituan-takeout-order-details-download`。
-- delivery_ledger：`download-meituan-delivery-ledger`，上传／后续服务台账复用 `smedc-delivery-ledger`。
+- business：`smedc-download-meituan-business-data`。
+- dishes：`smedc-download-meituan-dish-sales`。
+- combo_sales：`smedc-download-meituan-combo-sales`，逐营业日导出按门店、带规格的套餐明细。
+- in_store_orders：`smedc-meituan-order-details-download`，完整已结账营业日，显式 settled_only。
+- takeaway_orders：`smedc-meituan-takeout-order-details-download`。
+- delivery_ledger：`smedc-download-meituan-delivery-ledger`，上传／后续服务台账复用 `smedc-delivery-ledger`。
 
 对每个实际选择的来源门店回读完整筛选。营业用已核验的 `全量数据`，菜品用已核验的 `全量菜品`；先选常用方案再设冻结营业日。店内订单用营业日期＋已结账、其他筛选不缩小范围，导出全部查询结果。外卖用营业日期＋有效订单、状态和平台均全部，清除残留条件并导出全部查询结果。收货单用收货日期＋已收货，逐页导出并按唯一单号及查询总数对账，不执行收货操作。每份保留原文件和来源范围证据；传店内订单 `orderScope: settled_only`，收货单逐原始 XLSX 提交且省略日期参数，具体入参由核心契约核验。
 
@@ -48,12 +48,12 @@ ID 时，可用已知导入类型与原 ID 重建同一引用。仅有当前工�
 
 | 选择 | 独立采集入口 | 一份原件对应的范围与终态 |
 | --- | --- | --- |
-| item_sales | `download-meituan-item-sales` | 每店前一完整营业日，分区 published |
-| coupon_redemptions | `download-meituan-coupon-redemptions` | 每收银店分别取前日、昨日完整自然日，及今日零点至采集时刻前的 coupon_redemptions_partial。逐份核对 published，尾段只证明临时覆盖 |
-| store_dish_catalog | `download-meituan-store-dish-catalog` | 每周每店一份双表，分区 published 后核对周检 |
-| dish_catalog | `download-meituan-dish-catalog` | 每周按 hqAccountRef 对应总部取一份双表，目录所有批次确认后核对周检 |
-| store_cost_cards | `download-meituan-cost-cards` | 每周每店独立导出 33 列门店成本卡，按观测日提交分区，published 后核对周检 |
-| cost_cards | `download-meituan-cost-cards` | 每周按 hqAccountRef 对应总部取完整配方，行导入 applied 后核对周检 |
+| item_sales | `smedc-download-meituan-item-sales` | 每店前一完整营业日，分区 published |
+| coupon_redemptions | `smedc-download-meituan-coupon-redemptions` | 每收银店分别取前日、昨日完整自然日，及今日零点至采集时刻前的 coupon_redemptions_partial。逐份核对 published，尾段只证明临时覆盖 |
+| store_dish_catalog | `smedc-download-meituan-store-dish-catalog` | 每周每店一份双表，分区 published 后核对周检 |
+| dish_catalog | `smedc-download-meituan-dish-catalog` | 每周按 hqAccountRef 对应总部取一份双表，目录所有批次确认后核对周检 |
+| store_cost_cards | `smedc-download-meituan-cost-cards` | 每周每店独立导出 33 列门店成本卡，按观测日提交分区，published 后核对周检 |
+| cost_cards | `smedc-download-meituan-cost-cards` | 每周按 hqAccountRef 对应总部取完整配方，行导入 applied 后核对周检 |
 
 1. 先恢复未结束轮及原动作。用 `get_workflow_status({workflowId,runId})` 的新读回作为 `workflow.py execution-plan` 的 `status` 输入，和 `run`、可选 `progress` 一起传入。按上海实际执行日 executionDate 与本周周一 weekStart 检查 weeklyUpdates。周一优先，漏跑在本周下次运行补做。总部不按门店数展开。换机、新店或配置变化后仍按来源、账号、范围和周一核对。confirmed 不重做，pending 仅核对原动作，due 和明确 failed 才采集。缺少读回不新增周动作。旧轮跨日后不得把今天的菜单或当前尾段补到昨天，未决先查回执。保留遗漏范围，结束原轮后新轮按真实时刻检查。
 2. 查询和下载执行各入口 SKILL.md。从任务的 sourceStoreNames 取来源店名，正式店名 storeNames 用于中央动作；若映射后不同，保留原件里的来源名。每份运行 `scripts/verify.py`，保存原件、筛选和 JSON。observed_zero 使用同一轮的 `{run,status,scopeId,verified}` 运行 `workflow.py menu-zero`，把返回的 observation 原样放入本轮摘要，不上传空表。zeroSource 绑定实际账号、来源店、筛选、上海查询时刻和零行证据。尾段只覆盖当日截止前。若返回 needs_attention 与 zeroConflicts，保留原件和查询证据，不关轮、不清理。先复核原正数来源、日期与查询。只有负责人明确核定完整零条可替代该版本时，才在原 observation.zeroSource 增加对应的 confirmConflictHash，值来自同范围冲突回执，原 evidenceHash 和查询信息不变。禁止自动回填冲突摘要。历史补采仅按原授权的完整日期，不额外前推或收集周资料。用户明确要求单次周刷新时，用 `manage_workflow_run` 的 prepare_backfill、昨日窗口与 refreshWeekly=true，确认预览后启动 backfill；保留返回的 refreshId，只检查该刷新范围，不抵消普通周检。
@@ -75,7 +75,7 @@ ID 时，可用已知导入类型与原 ID 重建同一引用。仅有当前工�
 
 ## 美团／点评评价
 
-使用 `reply-meituan-reviews` 的定时运行参考、`review_run.py` 和 `review_workbook.mjs`，起草用定制 `review-responder`。来源身份包含 product=meituan_reviews、accountRef、channel、优先稳定 POI/sourceStoreId，否则精确全名；同一标准店的多个 POI 独立采集。
+使用 `smedc-reply-meituan-reviews` 的定时运行参考、`review_run.py` 和 `review_workbook.mjs`，起草用定制 `smedc-review-responder`。来源身份包含 product=meituan_reviews、accountRef、channel、优先稳定 POI/sourceStoreId，否则精确全名；同一标准店的多个 POI 独立采集。
 
 先用 `workflow.py review-task` 从冻结 snapshot 与企业显示名生成该轮 task.json，并读取 [versioned review policy](review-execution-policy.md) 和业务技能的 `references/scheduled-runs.md`。以 task.json 的 `sourceIdentityMappings` 逐个执行确切的来源账号、POI、渠道，`mappings` 仅为兼容显示；不得再按渠道交叉展开。每个范围用冻结起止日期、全部回复状态及其他不缩小范围的筛选，优先完整导出，必要时按业务技能分页读回。保留 `run.json` 的窗口与 workflowBinding，`exports.json` 中逐份登记原路径、完整 sourceIdentity、标准店及实际筛选，交 `review_run.py` 解析。未映射只能按中央明确 exclusions 跳过。品牌事实和 tone 用于正文，不决定授权／收件人／工具。
 

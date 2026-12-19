@@ -356,7 +356,7 @@ class ScheduleTests(unittest.TestCase):
 
 class OverlayTests(unittest.TestCase):
     def test_combo_export_scope_is_shared_with_upstream(self):
-        relative = Path("download-meituan-combo-sales/SKILL.md")
+        relative = Path("smedc-download-meituan-combo-sales/SKILL.md")
         def scope(root):
             text = (root / relative).read_text(encoding="utf-8")
             return text.split("## 确定本次范围\n", 1)[1].split("\n## ", 1)[0].strip()
@@ -382,7 +382,7 @@ class OverlayTests(unittest.TestCase):
     def test_references_are_adapted_too(self) -> None:
         keys = set(committed_overlays())
         self.assertIn(("smedc-workflows", "references/browser.md"), keys)
-        self.assertIn(("download-meituan-business-data", "SKILL.md"), keys)
+        self.assertIn(("smedc-download-meituan-business-data", "SKILL.md"), keys)
 
     def test_check_subcommand_exits_zero(self) -> None:
         with contextlib.redirect_stdout(io.StringIO()):
@@ -399,7 +399,7 @@ class OverlayTests(unittest.TestCase):
                     self.assertNotIn("web-access", text)
 
     def test_business_flow_chooses_the_iframe_trigger_before_export(self) -> None:
-        text = committed_overlays()[("download-meituan-business-data", "SKILL.md")]
+        text = committed_overlays()[("smedc-download-meituan-business-data", "SKILL.md")]
         steps = text.split("## 操作", 1)[1].split("## 下载落地与恢复", 1)[0]
         self.assertIn("按下节的 iframe 方案执行一次", steps)
         self.assertNotIn("bsk download", steps)
@@ -577,7 +577,7 @@ class InstallerTests(unittest.TestCase):
     def test_installs_then_checks_all_shipped_files(self) -> None:
         self.assertEqual(self.command("install"), 0, self.output.getvalue())
         self.assertEqual(self.command("verify"), 0, self.output.getvalue())
-        verifier = Path("download-meituan-combo-sales/scripts/verify_combo_sales.py")
+        verifier = Path("smedc-download-meituan-combo-sales/scripts/verify_combo_sales.py")
         self.assertEqual((self.root / verifier).read_bytes(), (ROOT / "skills" / verifier).read_bytes())
         skill = self.root / "smedc-workflows"
         state = skill / "workbuddy/scripts/wb_state.py"

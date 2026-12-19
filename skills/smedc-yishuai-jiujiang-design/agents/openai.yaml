@@ -1,0 +1,4 @@
+interface:
+  display_name: "企业智脑-一帅九将产品结构设计"
+  short_description: "用企业智脑（SMEDC）核对核心菜品组合、联动桌数与日销目标，生成九节离线报告"
+  default_prompt: "使用 $smedc-yishuai-jiujiang-design 复核当期核心产品，比较候选组合。集中补问会影响结果的输入，只交付一份可离线核对的 HTML。"

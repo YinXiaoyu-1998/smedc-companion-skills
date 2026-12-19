@@ -1,12 +1,35 @@
+import json
 import shlex
 import unittest
 from pathlib import Path
+
+import yaml
 
 
 ROOT = Path(__file__).resolve().parents[1]
 
 
 class RepositoryInstallGuidanceTests(unittest.TestCase):
+    def test_skill_names_and_workflow_dependencies(self) -> None:
+        skills = ROOT / "skills"
+        names = {entry.parent.name for entry in skills.glob("*/SKILL.md")}
+        aliases = set()
+        for name in sorted(names):
+            with self.subTest(skill=name):
+                skill = skills / name
+                self.assertRegex(name, r"^smedc-[a-z0-9]+(?:-[a-z0-9]+)*$")
+                front = (skill / "SKILL.md").read_text(encoding="utf-8").split("---", 2)[1]
+                self.assertEqual(yaml.safe_load(front)["name"], name)
+                config = yaml.safe_load((skill / "agents/openai.yaml").read_text(encoding="utf-8"))
+                alias = config["interface"]["display_name"]
+                self.assertRegex(alias, r"^企业智脑-[^\s-]")
+                self.assertNotIn("SMEDC", alias.upper())
+                self.assertNotIn(alias, aliases)
+                aliases.add(alias)
+        manifest = json.loads((skills / "smedc-workflows/manifest.json").read_text(encoding="utf-8"))
+        for workflow in manifest["workflows"].values():
+            self.assertLessEqual(set(workflow["dependencies"]), names)
+
     def test_companions_do_not_publish_independent_launcher_install_pins(self) -> None:
         documents = list((ROOT / "skills").rglob("*.md"))
         documents += list((ROOT / "skills").rglob("*.yaml"))

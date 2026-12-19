@@ -1,0 +1,4 @@
+interface:
+  display_name: "企业智脑-美团成本卡下载"
+  short_description: "分别导出集团或指定门店的美团堂食成本卡，核对 SKU 数、配方、未配置行与原件范围"
+  default_prompt: "使用 $smedc-download-meituan-cost-cards 下载并校验指定集团或单店范围的美团成本卡原始工作簿。"

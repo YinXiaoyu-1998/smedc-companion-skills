@@ -12,24 +12,24 @@ Each `skills/<name>/` subtree owns its guidance, references, scripts, configurat
 | [smedc-business-analysis](skills/smedc-business-analysis/SKILL.md) | Operating diagnosis and the weekly or monthly Enterprise Cockpit in offline HTML from authorized SMEDC data; requires the core Skill and an authenticated session. |
 | [smedc-delivery-ledger](skills/smedc-delivery-ledger/SKILL.md) | Original receipt uploads, linked quarantine photos and service-generated daily PDF/ZIP delivery; requires the core Skill and enabled archive delivery. No local ledger generation. |
 | [smedc-inspection](skills/smedc-inspection/SKILL.md) | Read and fill authorized inspection sheets, attach photos, and create active or draft templates. Check the tools required for the requested action and the current store or template permission. |
-| [restaurant-pos-cleaning](skills/restaurant-pos-cleaning/SKILL.md) | Prepare one store’s menu facts from selected POS files or authorized SMEDC downloads. Export Excel for standalone data preparation. |
-| [menu-profit-diagnosis-sop](skills/menu-profit-diagnosis-sop/SKILL.md) | Diagnose revenue, gross profit, ordering patterns and price bands by product and section. |
-| [yishuai-jiujiang-design](skills/yishuai-jiujiang-design/SKILL.md) | Compare lead dishes and supporting lineups, order overlap, party sizes and daily volume targets. |
-| [menu-sku-slimming](skills/menu-sku-slimming/SKILL.md) | Review menu size, slow sellers, protected items, substitutes and a static removal scenario. |
-| [menu-quarterly-refresh](skills/menu-quarterly-refresh/SKILL.md) | Plan a quarterly menu refresh with replacement slots, tasting, pricing, sourcing, capacity and sign-off checks. |
-| [download-meituan-business-data](skills/download-meituan-business-data/SKILL.md) | Export original business XLSX files. |
-| [download-meituan-dish-sales](skills/download-meituan-dish-sales/SKILL.md) | Export original dish-sales XLSX files. |
-| [download-meituan-combo-sales](skills/download-meituan-combo-sales/SKILL.md) | Export and verify original single-day combo item sales XLSX files. |
-| [download-meituan-item-sales](skills/download-meituan-item-sales/SKILL.md) | Export all item sales and returns per store and business day. |
-| [download-meituan-coupon-redemptions](skills/download-meituan-coupon-redemptions/SKILL.md) | Export redemptions and reversals by cashier store and event time. |
-| [download-meituan-store-dish-catalog](skills/download-meituan-store-dish-catalog/SKILL.md) | Export each store’s complete dish and combo sheets. |
-| [download-meituan-dish-catalog](skills/download-meituan-dish-catalog/SKILL.md) | Export the headquarters dish and combo workbook. |
-| [download-meituan-cost-cards](skills/download-meituan-cost-cards/SKILL.md) | Export group cost cards or separately selected store cost cards. Verify the store filename and SKU count. |
-| [download-meituan-delivery-ledger](skills/download-meituan-delivery-ledger/SKILL.md) | Export receipt ZIP batches and validate one original XLSX per receipt. |
-| [meituan-order-details-download](skills/meituan-order-details-download/SKILL.md) | Export original in-store order XLSX files by date basis, store and order status; supports asynchronous downloads and time-range splitting. |
-| [meituan-takeout-order-details-download](skills/meituan-takeout-order-details-download/SKILL.md) | Export original platform takeout order XLSX files by date basis, store and order filters; supports direct and asynchronous downloads. |
-| [reply-meituan-reviews](skills/reply-meituan-reviews/SKILL.md) | Collect reviews into a nine-column workbook, preserve existing replies, draft unanswered written reviews and publish only explicitly approved drafts. Requires this repository's customized reply writer. |
-| [review-responder](skills/review-responder/SKILL.md) | Customized Chinese restaurant-owner reply writing; original attribution is retained in the Skill. |
+| [smedc-restaurant-pos-cleaning](skills/smedc-restaurant-pos-cleaning/SKILL.md) | Prepare one store’s menu facts from selected POS files or authorized SMEDC downloads. Export Excel for standalone data preparation. |
+| [smedc-menu-profit-diagnosis-sop](skills/smedc-menu-profit-diagnosis-sop/SKILL.md) | Diagnose revenue, gross profit, ordering patterns and price bands by product and section. |
+| [smedc-yishuai-jiujiang-design](skills/smedc-yishuai-jiujiang-design/SKILL.md) | Compare lead dishes and supporting lineups, order overlap, party sizes and daily volume targets. |
+| [smedc-menu-sku-slimming](skills/smedc-menu-sku-slimming/SKILL.md) | Review menu size, slow sellers, protected items, substitutes and a static removal scenario. |
+| [smedc-menu-quarterly-refresh](skills/smedc-menu-quarterly-refresh/SKILL.md) | Plan a quarterly menu refresh with replacement slots, tasting, pricing, sourcing, capacity and sign-off checks. |
+| [smedc-download-meituan-business-data](skills/smedc-download-meituan-business-data/SKILL.md) | Export original business XLSX files. |
+| [smedc-download-meituan-dish-sales](skills/smedc-download-meituan-dish-sales/SKILL.md) | Export original dish-sales XLSX files. |
+| [smedc-download-meituan-combo-sales](skills/smedc-download-meituan-combo-sales/SKILL.md) | Export and verify original single-day combo item sales XLSX files. |
+| [smedc-download-meituan-item-sales](skills/smedc-download-meituan-item-sales/SKILL.md) | Export all item sales and returns per store and business day. |
+| [smedc-download-meituan-coupon-redemptions](skills/smedc-download-meituan-coupon-redemptions/SKILL.md) | Export redemptions and reversals by cashier store and event time. |
+| [smedc-download-meituan-store-dish-catalog](skills/smedc-download-meituan-store-dish-catalog/SKILL.md) | Export each store’s complete dish and combo sheets. |
+| [smedc-download-meituan-dish-catalog](skills/smedc-download-meituan-dish-catalog/SKILL.md) | Export the headquarters dish and combo workbook. |
+| [smedc-download-meituan-cost-cards](skills/smedc-download-meituan-cost-cards/SKILL.md) | Export group cost cards or separately selected store cost cards. Verify the store filename and SKU count. |
+| [smedc-download-meituan-delivery-ledger](skills/smedc-download-meituan-delivery-ledger/SKILL.md) | Export receipt ZIP batches and validate one original XLSX per receipt. |
+| [smedc-meituan-order-details-download](skills/smedc-meituan-order-details-download/SKILL.md) | Export original in-store order XLSX files by date basis, store and order status; supports asynchronous downloads and time-range splitting. |
+| [smedc-meituan-takeout-order-details-download](skills/smedc-meituan-takeout-order-details-download/SKILL.md) | Export original platform takeout order XLSX files by date basis, store and order filters; supports direct and asynchronous downloads. |
+| [smedc-reply-meituan-reviews](skills/smedc-reply-meituan-reviews/SKILL.md) | Collect reviews into a nine-column workbook, preserve existing replies, draft unanswered written reviews and publish only explicitly approved drafts. Requires this repository's customized reply writer. |
+| [smedc-review-responder](skills/smedc-review-responder/SKILL.md) | Customized Chinese restaurant-owner reply writing; original attribution is retained in the Skill. |
 
 Meituan-only workflows require browser capabilities and a user-completed Meituan login, not an
 SMEDC account. SMEDC structured-data uploads additionally require an explicit upload request, the
@@ -41,9 +41,9 @@ Ask your agent to “Upgrade SMEDC” to refresh all official companion Skills a
 
 ## Local menu analysis
 
-Install `restaurant-pos-cleaning` for data preparation. For one report add just the corresponding report skill from the table. Use complete subtrees from one revision, including local assets. Verify the effective discovery path and provenance before updating a same-named installation. Preserve any local customization. [WorkBuddy menu installation](workbuddy/INSTALL.md#本地菜单分析) uses the same five IDs.
+Install `smedc-restaurant-pos-cleaning` for data preparation. For one report add just the corresponding report skill from the table. Use complete subtrees from one revision, including local assets. Verify the effective discovery path and provenance before updating a same-named installation. Preserve any local customization. [WorkBuddy menu installation](workbuddy/INSTALL.md#本地菜单分析) uses the same five IDs.
 
-Check Python 3.11+ and [the spreadsheet prerequisites](skills/restaurant-pos-cleaning/requirements.txt). Use the local Excel or CSV files the user specifies. Reading SMEDC data requires the official core skill, a released launcher supporting menu evidence and current store and category permissions. Recheck permissions, scope and versions before reusing this session’s facts across reports. Missing costs and unanswered business questions limit the conclusions.
+Check Python 3.11+ and [the spreadsheet prerequisites](skills/smedc-restaurant-pos-cleaning/requirements.txt). Use the local Excel or CSV files the user specifies. Reading SMEDC data requires the official core skill, a released launcher supporting menu evidence and current store and category permissions. Recheck permissions, scope and versions before reusing this session’s facts across reports. Missing costs and unanswered business questions limit the conclusions.
 
 Run each public command from its own skill directory. Substitute absolute paths in a private workspace. Add `--excel` to the first command for standalone Excel delivery and optionally pass `--answers ANSWERS.json` to the selected report.
 
@@ -99,24 +99,24 @@ cp -R /tmp/smedc-companion-skills/skills/smedc-workflows ~/.agents/skills/smedc-
 cp -R /tmp/smedc-companion-skills/skills/smedc-business-analysis ~/.agents/skills/smedc-business-analysis
 cp -R /tmp/smedc-companion-skills/skills/smedc-delivery-ledger ~/.agents/skills/smedc-delivery-ledger
 cp -R /tmp/smedc-companion-skills/skills/smedc-inspection ~/.agents/skills/smedc-inspection
-cp -R /tmp/smedc-companion-skills/skills/restaurant-pos-cleaning ~/.agents/skills/restaurant-pos-cleaning
-cp -R /tmp/smedc-companion-skills/skills/menu-profit-diagnosis-sop ~/.agents/skills/menu-profit-diagnosis-sop
-cp -R /tmp/smedc-companion-skills/skills/yishuai-jiujiang-design ~/.agents/skills/yishuai-jiujiang-design
-cp -R /tmp/smedc-companion-skills/skills/menu-sku-slimming ~/.agents/skills/menu-sku-slimming
-cp -R /tmp/smedc-companion-skills/skills/menu-quarterly-refresh ~/.agents/skills/menu-quarterly-refresh
-cp -R /tmp/smedc-companion-skills/skills/download-meituan-business-data ~/.agents/skills/download-meituan-business-data
-cp -R /tmp/smedc-companion-skills/skills/download-meituan-dish-sales ~/.agents/skills/download-meituan-dish-sales
-cp -R /tmp/smedc-companion-skills/skills/download-meituan-combo-sales ~/.agents/skills/download-meituan-combo-sales
-cp -R /tmp/smedc-companion-skills/skills/download-meituan-item-sales ~/.agents/skills/download-meituan-item-sales
-cp -R /tmp/smedc-companion-skills/skills/download-meituan-coupon-redemptions ~/.agents/skills/download-meituan-coupon-redemptions
-cp -R /tmp/smedc-companion-skills/skills/download-meituan-store-dish-catalog ~/.agents/skills/download-meituan-store-dish-catalog
-cp -R /tmp/smedc-companion-skills/skills/download-meituan-dish-catalog ~/.agents/skills/download-meituan-dish-catalog
-cp -R /tmp/smedc-companion-skills/skills/download-meituan-cost-cards ~/.agents/skills/download-meituan-cost-cards
-cp -R /tmp/smedc-companion-skills/skills/download-meituan-delivery-ledger ~/.agents/skills/download-meituan-delivery-ledger
-cp -R /tmp/smedc-companion-skills/skills/meituan-order-details-download ~/.agents/skills/meituan-order-details-download
-cp -R /tmp/smedc-companion-skills/skills/meituan-takeout-order-details-download ~/.agents/skills/meituan-takeout-order-details-download
-cp -R /tmp/smedc-companion-skills/skills/review-responder ~/.agents/skills/review-responder
-cp -R /tmp/smedc-companion-skills/skills/reply-meituan-reviews ~/.agents/skills/reply-meituan-reviews
+cp -R /tmp/smedc-companion-skills/skills/smedc-restaurant-pos-cleaning ~/.agents/skills/smedc-restaurant-pos-cleaning
+cp -R /tmp/smedc-companion-skills/skills/smedc-menu-profit-diagnosis-sop ~/.agents/skills/smedc-menu-profit-diagnosis-sop
+cp -R /tmp/smedc-companion-skills/skills/smedc-yishuai-jiujiang-design ~/.agents/skills/smedc-yishuai-jiujiang-design
+cp -R /tmp/smedc-companion-skills/skills/smedc-menu-sku-slimming ~/.agents/skills/smedc-menu-sku-slimming
+cp -R /tmp/smedc-companion-skills/skills/smedc-menu-quarterly-refresh ~/.agents/skills/smedc-menu-quarterly-refresh
+cp -R /tmp/smedc-companion-skills/skills/smedc-download-meituan-business-data ~/.agents/skills/smedc-download-meituan-business-data
+cp -R /tmp/smedc-companion-skills/skills/smedc-download-meituan-dish-sales ~/.agents/skills/smedc-download-meituan-dish-sales
+cp -R /tmp/smedc-companion-skills/skills/smedc-download-meituan-combo-sales ~/.agents/skills/smedc-download-meituan-combo-sales
+cp -R /tmp/smedc-companion-skills/skills/smedc-download-meituan-item-sales ~/.agents/skills/smedc-download-meituan-item-sales
+cp -R /tmp/smedc-companion-skills/skills/smedc-download-meituan-coupon-redemptions ~/.agents/skills/smedc-download-meituan-coupon-redemptions
+cp -R /tmp/smedc-companion-skills/skills/smedc-download-meituan-store-dish-catalog ~/.agents/skills/smedc-download-meituan-store-dish-catalog
+cp -R /tmp/smedc-companion-skills/skills/smedc-download-meituan-dish-catalog ~/.agents/skills/smedc-download-meituan-dish-catalog
+cp -R /tmp/smedc-companion-skills/skills/smedc-download-meituan-cost-cards ~/.agents/skills/smedc-download-meituan-cost-cards
+cp -R /tmp/smedc-companion-skills/skills/smedc-download-meituan-delivery-ledger ~/.agents/skills/smedc-download-meituan-delivery-ledger
+cp -R /tmp/smedc-companion-skills/skills/smedc-meituan-order-details-download ~/.agents/skills/smedc-meituan-order-details-download
+cp -R /tmp/smedc-companion-skills/skills/smedc-meituan-takeout-order-details-download ~/.agents/skills/smedc-meituan-takeout-order-details-download
+cp -R /tmp/smedc-companion-skills/skills/smedc-review-responder ~/.agents/skills/smedc-review-responder
+cp -R /tmp/smedc-companion-skills/skills/smedc-reply-meituan-reviews ~/.agents/skills/smedc-reply-meituan-reviews
 ```
 
 For an existing installation, fetch the default branch and record its commit; compare the complete
@@ -131,6 +131,7 @@ The core Skill has its own [replacement procedure](https://github.com/YinXiaoyu-
 
 1. Fetch the default branch of [the official companion repository](https://github.com/YinXiaoyu-1998/smedc-companion-skills) into a temporary checkout and record its exact commit. Use this revision for all companion copies and any existing scheduled workflows in the same upgrade.
 2. Inventory the current user's effective companion copies in the hosts' actual discovery roots. Match each installed Skill ID and complete subtree to the official checkout and verify its provenance using its installed source record or a known official revision. Exclude source checkouts, backups, uninstalled Skills and unrelated Skills. Report ambiguous origins or conflicting local changes and continue with the verified copies. Refresh host-managed copies through their supported update mechanism. Resolve path aliases to avoid updating a physical directory twice.
+   For verified pre-rename companions without a `smedc-` prefix, prepend it to the old ID to find the new source subtree. If both names exist, reconcile them before making changes. After active work finishes, back up the old directory outside discovery and install the complete new subtree under its new ID. Verify host loading and update references. Keep scheduled task identities and follow the task upgrade procedure below for their dependencies. Use `refresh-installed` only for IDs already present under their current names.
 3. Finish or reconcile any active work that needs the old files. Update verified scheduled tasks and their selected dependencies through the [task upgrade procedure](skills/smedc-workflows/references/installation.md#升级本机定时任务). Refresh the remaining installed companions per target discovery root with the official checkout's `python3 skills/smedc-workflows/scripts/workflow.py refresh-installed --input <request.json>`. Use the platform's equivalent Python 3.11+ invocation if needed. If Python is unavailable, apply the same verified whole-directory replacement and readback through the host's supported Skill update mechanism.
 4. Supply `sourceRevision` (the recorded Git SHA), `sourceSkillsRoot` (the checkout's absolute `skills/` directory), `destinationRoot` (the absolute physical discovery root), `installedSkillIds` (the verified names already present there) and a private absolute `recoveryRoot` outside all discovery roots. For WorkBuddy, run the [WorkBuddy installer and verifier](workbuddy/INSTALL.md) from that revision with `--root` pointing to an empty private staging directory outside discovery. Use the default profile for browser workflows and `--menu <id>` for each selected menu entry. The menu profile stages complete source directories directly. The browser profile also includes host overlays, adapter scripts and manifests. For each installed source-only dependency, stage its complete `skills/<id>/` subtree from the same checkout alongside them. Use the staged directory as `sourceSkillsRoot` and continue running the refresh helper from the official checkout.
 5. Run with `planOnly: true` to obtain `toReplace` and `currentSkillHashes`. Compare each changed installed tree with its known official source to preserve local customizations. For verified copies covered by the upgrade request, supply their observed hashes in `expectedInstalledHashes` and run without `planOnly`. The command rejects missing targets and verifies complete replacements. It does not write task installation locks. If a multi-Skill refresh stops partway, rerun the preview to reconcile the actual installed trees and retained recovery copies before retrying.
@@ -148,7 +149,7 @@ in isolated installations. Keep the five standalone copies of scripts/workbook.p
 ## Development
 
 ```bash
-python3 -m pip install -r skills/smedc-business-analysis/requirements-dev.txt -r skills/reply-meituan-reviews/requirements-dev.txt -r skills/smedc-workflows/requirements-dev.txt
+python3 -m pip install -r skills/smedc-business-analysis/requirements-dev.txt -r skills/smedc-reply-meituan-reviews/requirements-dev.txt -r skills/smedc-workflows/requirements-dev.txt
 python3 scripts/validate_all_skills.py
 ```
 

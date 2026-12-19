@@ -1,4 +1,0 @@
-interface:
-  display_name: "美团门店菜单下载"
-  short_description: "从门店数据导出获取含售卖状态、预估成本和套餐组成的门店双表"
-  default_prompt: "使用 $download-meituan-store-dish-catalog 下载并校验指定门店全名的美团门店菜单原始工作簿。"

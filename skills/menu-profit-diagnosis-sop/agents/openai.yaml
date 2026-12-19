@@ -1,4 +1,0 @@
-interface:
-  display_name: "企业智脑（SMEDC）菜单盈利结构诊断"
-  short_description: "核对单店菜单的产品贡献、堂食点菜、价格与板块，生成九章离线报告"
-  default_prompt: "使用 $menu-profit-diagnosis-sop 诊断指定门店和期间的菜单盈利结构，并说明成本覆盖和行动依据。"

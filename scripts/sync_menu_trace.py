@@ -3,8 +3,8 @@ from pathlib import Path
 import argparse
 
 skills=Path(__file__).resolve().parents[1]/"skills"
-source=skills/"restaurant-pos-cleaning"
-targets=("menu-profit-diagnosis-sop","menu-sku-slimming","menu-quarterly-refresh","yishuai-jiujiang-design")
+source=skills/"smedc-restaurant-pos-cleaning"
+targets=("smedc-menu-profit-diagnosis-sop","smedc-menu-sku-slimming","smedc-menu-quarterly-refresh","smedc-yishuai-jiujiang-design")
 paths=("scripts/trace_graph.py","assets/trace.css","assets/trace.js")
 if __name__=="__main__":
     parser=argparse.ArgumentParser()
