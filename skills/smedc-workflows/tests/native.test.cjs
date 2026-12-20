@@ -2230,3 +2230,394 @@ test("only an identical unresolved catalog can resume batches under a live lease
   assert.equal((await native.resumeCatalog(session, "合成餐饮", prepared)).state, "confirmed");
   assert.equal(batches, 1);
 });
+
+
+function serverWeeklyDeliveryFixture({ email = false } = {}) {
+  const crypto = require("node:crypto");
+  const html = "<html>Synthetic verified weekly report</html>";
+  const artifactHash = crypto.createHash("sha256").update(html).digest("hex");
+  const targets = [
+    { chatId: "binding-group", chatType: "group" },
+    { chatId: "binding-single", chatType: "single" },
+  ];
+  const session = {
+    workflowId: "weekly", enterpriseKey: "demo", installationId: "device", runId: "run",
+    assignmentEpoch: 1, controlVersion: 1,
+    snapshot: {
+      workflowPackageVersion: "1.2.0",
+      workflowType: "weekly-business-report",
+      configurationVersion: 4,
+      window: { startDate: "2026-10-26", endDate: "2026-11-01" },
+      configuration: {
+        type: "weekly-business-report", storeNames: ["Demo"],
+        delivery: { enabled: email, recipients: ["owner@example.test"], allowedSender: "sender@example.test" },
+        wecomDelivery: {
+          enabled: true, mode: "server", botId: "robot-1", targets,
+          effectiveFrom: "2026-10-26",
+        },
+      },
+    },
+  };
+  const input = {
+    workspaceRoot: "/demo",
+    reportPath: "/demo/runs/period/report.html",
+    verifiedArtifactHash: artifactHash,
+  };
+  if (email) input.email = {
+    payload: {
+      mime_type: "multipart/mixed",
+      parts: [{
+        mime_type: "text/html", filename: "report.html",
+        content_disposition: "attachment", body: { content: html },
+      }],
+    },
+  };
+  const localOperations = [], summaries = [], provider = [], actions = new Map();
+  let handoffCalls = 0, handoffRequest, handoff = null, handoffBehavior = "ok";
+  let handoffOverride = null;
+  let launcherVersion = "0.34.0", serverWecom = true;
+  let summary = null, actionCalls = 0, emailRequest;
+  const accepted = () => ({
+    state: "accepted", artifactHash,
+    parts: targets.flatMap((target) => ["message", "attachment"].map((part) => ({
+      chatId: target.chatId, chatType: target.chatType, part,
+      state: "pending", actionId: "server-" + target.chatId + "-" + part,
+    }))),
+  });
+  const tools = {
+    mcp__smedc__query_enterprise_workflows: async ({ query }) => {
+      assert.equal(query.mode, "detail");
+      return {
+        workflowId: "weekly", workflowType: "weekly-business-report",
+        configuration: session.snapshot.configuration,
+        capability: {
+          id: "enterprise-workflows-v1", version: "1.2.0",
+          configurationSchemaVersion: 1, minimumLauncherVersion: "0.29.0",
+          ...(serverWecom ? { serverWecom: true } : {}),
+        },
+      };
+    },
+    mcp__smedc__get_workflow_status: async () => ({
+      workflowId: "weekly", enterpriseKey: "demo", workflowType: "weekly-business-report",
+      assignedInstallationId: "device", controlState: "active",
+      installations: [{
+        installationId: "device", launcherVersion,
+        readinessChecks: [], firstRunVerification: "not_run",
+      }],
+      runs: [{
+        id: "run", workflowId: "weekly", installationId: "device",
+        finishedAt: null, summary,
+        ...(handoff ? { wecomHandoff: handoff } : {}),
+      }],
+    }),
+    mcp__smedc__manage_workflow_run: async ({ workflowId, operation }) => {
+      assert.equal(workflowId, "weekly");
+      if (operation.kind === "handoff_weekly") {
+        handoffCalls++;
+        handoffRequest = { workflowId, operation };
+        if (handoffOverride) return handoffOverride(operation);
+        if (handoffBehavior === "throw-before-commit")
+          throw new Error("lost response before commit");
+        handoff = accepted();
+        if (handoffBehavior === "throw-after-commit")
+          throw new Error("lost response after commit");
+        return { runId: "run", wecomHandoff: handoff };
+      }
+      if (operation.kind === "record_summary") {
+        summary = operation.summary;
+        summaries.push(summary);
+        return {};
+      }
+      if (operation.kind === "renew") return {};
+      if (operation.kind === "check_actions") return { allowed: true, intentRequired: true };
+      throw new Error("unexpected manage_workflow_run " + operation.kind);
+    },
+    mcp__smedc__record_workflow_action: async ({ operation }) => {
+      actionCalls++;
+      if (!email) throw new Error("server mode must not write WeCom actions");
+      if (operation.kind === "get")
+        return { actions: operation.actionIds.map((id) => actions.get(id)).filter(Boolean) };
+      if (operation.kind === "intent") {
+        const [intent] = operation.actions;
+        assert.equal(intent.artifactHash, artifactHash);
+        const prior = actions.get(intent.actionId);
+        if (prior && prior.state !== "failed")
+          return { actions: [{ ...prior, permitted: false, conflictActionIds: [prior.actionId] }] };
+        const action = {
+          ...intent, runId: session.runId, state: "intent",
+          identityHash: "a".repeat(64), permitted: true,
+        };
+        actions.set(intent.actionId, action);
+        return { actions: [action] };
+      }
+      const [receipt] = operation.receipts;
+      const action = actions.get(receipt.actionId);
+      assert.ok(action);
+      Object.assign(action, { state: receipt.state, receipt });
+      return { recorded: 1 };
+    },
+    exec_command: async ({ cmd }) => {
+      const match = cmd.match(/ wecom --json '([^']+)'$/);
+      assert.ok(match, cmd);
+      const value = JSON.parse(match[1]);
+      localOperations.push(value.operation);
+      assert.equal(value.operation, "freeze");
+      assert.equal(value.verifiedArtifactHash, artifactHash);
+      return { exit_code: 0, output: JSON.stringify({ artifactHash }) };
+    },
+  };
+  if (email) Object.assign(tools, {
+    mcp__codex_apps__gmail_get_profile: async () => ({ email_address: "sender@example.test" }),
+    mcp__codex_apps__gmail_send_email: async (request) => {
+      emailRequest = request;
+      provider.push("gmail");
+      return { id: "email-1" };
+    },
+    mcp__codex_apps__gmail_read_email_thread: async () => ({
+      messages: [{
+        message_id: "email-1", from: { email: "sender@example.test" },
+        to: [{ email: emailRequest.to }], subject: emailRequest.subject, cc: [], bcc: [],
+        attachments: [{
+          filename: "report.html", attachment_id: "attachment-1",
+          size: Buffer.byteLength(html), mime_type: "text/html",
+        }],
+      }],
+    }),
+  });
+  const native = factory()(tools, {
+    localScript: "/demo/workflow.py",
+    saveOutcome: async () => {},
+  });
+  return {
+    native, session, input, artifactHash, targets, actions, summaries, provider,
+    localOperations,
+    get handoffCalls() { return handoffCalls; },
+    get handoffRequest() { return handoffRequest; },
+    get actionCalls() { return actionCalls; },
+    acceptedHandoff: accepted,
+    setHandoff: (value) => { handoff = value; },
+    setHandoffBehavior: (value) => { handoffBehavior = value; },
+    setHandoffOverride: (value) => { handoffOverride = value; },
+    setLauncherVersion: (value) => { launcherVersion = value; },
+    setServerWecom: (value) => { serverWecom = value; },
+  };
+}
+
+test("server WeCom hands off the verified HTML without local CLI or WeCom actions", async () => {
+  const f = serverWeeklyDeliveryFixture();
+  const result = await f.native.deliverWeeklyReport(f.session, f.input);
+  assert.equal(result.artifactHash, f.artifactHash);
+  assert.equal(result.wecomHandoff.state, "accepted");
+  assert.equal(result.wecomHandoff.artifactHash, f.artifactHash);
+  assert.equal(result.unresolved.length, 0);
+  assert.equal(f.handoffCalls, 1);
+  assert.equal(f.handoffRequest.workflowId, "weekly");
+  const operation = f.handoffRequest.operation;
+  assert.equal(operation.kind, "handoff_weekly");
+  assert.equal(operation.installationId, "device");
+  assert.equal(operation.runId, "run");
+  assert.equal(operation.assignmentEpoch, 1);
+  assert.equal(operation.controlVersion, 1);
+  assert.equal(operation.artifactHash, f.artifactHash);
+  assert.equal(operation.filePath, f.input.reportPath);
+  assert.deepEqual(Array.from(f.localOperations), ["freeze"]);
+  assert.equal(f.actionCalls, 0);
+  assert.equal(result.wecom.length, 2);
+  assert.equal(result.wecom[0].message.state, "pending");
+  assert.equal(result.wecom[1].attachment.actionId, "server-binding-single-attachment");
+});
+
+test("server handoff response loss reads the original run back without another upload", async () => {
+  const f = serverWeeklyDeliveryFixture();
+  f.setHandoffBehavior("throw-after-commit");
+  const result = await f.native.deliverWeeklyReport(f.session, f.input);
+  assert.equal(f.handoffCalls, 1);
+  assert.equal(result.wecomHandoff.state, "accepted");
+  assert.equal(result.wecomHandoff.artifactHash, f.artifactHash);
+  assert.equal(result.unresolved.length, 0);
+});
+
+test("server handoff response loss before commit blocks and retries only after a fresh status read", async () => {
+  const f = serverWeeklyDeliveryFixture();
+  f.setHandoffBehavior("throw-before-commit");
+  const first = await f.native.deliverWeeklyReport(f.session, f.input);
+  assert.equal(f.handoffCalls, 1);
+  assert.equal(first.unresolved.length, 1);
+  assert.equal(first.unresolved[0].code, "WORKFLOW_ACTION_UNKNOWN");
+  assert.equal(first.wecomHandoff, undefined);
+  assert.equal(f.summaries.length, 1);
+  assert.equal(f.summaries[0].unresolved.length, 1);
+  f.setHandoffBehavior("ok");
+  const second = await f.native.deliverWeeklyReport(f.session, f.input);
+  assert.equal(f.handoffCalls, 2);
+  assert.equal(second.unresolved.length, 0);
+  assert.equal(second.wecomHandoff.state, "accepted");
+  assert.equal(f.summaries.length, 2);
+  assert.equal(f.summaries[1].unresolved.length, 0);
+  assert.equal(f.summaries[1].status, "running");
+});
+
+test("the official launcher status fallback after response loss is read as the same handoff", async () => {
+  const f = serverWeeklyDeliveryFixture();
+  const accepted = f.acceptedHandoff();
+  f.setHandoffOverride(() => ({ workflowId: "weekly",
+    runs: [{ runId: "run", wecomHandoff: accepted }] }));
+  const result = await f.native.deliverWeeklyReport(f.session, f.input);
+  assert.equal(f.handoffCalls, 1);
+  assert.equal(result.wecomHandoff.state, "accepted");
+  assert.equal(result.unresolved.length, 0);
+
+  const absent = serverWeeklyDeliveryFixture();
+  absent.setHandoffOverride(() => ({ workflowId: "weekly", runs: [{ runId: "run" }] }));
+  const blocked = await absent.native.deliverWeeklyReport(absent.session, absent.input);
+  assert.equal(blocked.unresolved.length, 1);
+  assert.equal(blocked.unresolved[0].code, "WORKFLOW_ACTION_UNKNOWN");
+  assert.equal(blocked.wecomHandoff, undefined);
+});
+
+
+test("a resumed server weekly run reuses the accepted handoff without a second upload", async () => {
+  const f = serverWeeklyDeliveryFixture();
+  f.setHandoff(f.acceptedHandoff());
+  const result = await f.native.deliverWeeklyReport(f.session, f.input);
+  assert.equal(f.handoffCalls, 0);
+  assert.equal(result.wecomHandoff.state, "accepted");
+  assert.equal(result.wecomHandoff.artifactHash, f.artifactHash);
+  assert.equal(result.unresolved.length, 0);
+
+  const conflict = serverWeeklyDeliveryFixture();
+  conflict.setHandoff({ ...conflict.acceptedHandoff(), artifactHash: "b".repeat(64) });
+  const blocked = await conflict.native.deliverWeeklyReport(conflict.session, conflict.input);
+  assert.equal(conflict.handoffCalls, 0);
+  assert.equal(blocked.unresolved[0].code, "WORKFLOW_VERSION_CONFLICT");
+});
+
+test("server WeCom blocks on incompatible package, launcher, capability or effective week without local fallback", async () => {
+  const mutations = [
+    ["package", (f) => { f.session.snapshot.workflowPackageVersion = "1.1.0"; }, "WORKFLOW_VERSION_INCOMPATIBLE"],
+    ["launcher", (f) => f.setLauncherVersion("0.33.0"), "WORKFLOW_VERSION_INCOMPATIBLE"],
+    ["capability", (f) => f.setServerWecom(false), "WORKFLOW_VERSION_INCOMPATIBLE"],
+    ["effective week", (f) => {
+      f.session.snapshot.configuration.wecomDelivery.effectiveFrom = "2026-11-02";
+    }, "WORKFLOW_VERSION_CONFLICT"],
+    ["missing effective week", (f) => {
+      delete f.session.snapshot.configuration.wecomDelivery.effectiveFrom;
+    }, "WORKFLOW_VERSION_CONFLICT"],
+    ["non-Monday window", (f) => {
+      f.session.snapshot.window = { startDate: "2026-10-27", endDate: "2026-11-02" };
+    }, "WORKFLOW_VERSION_CONFLICT"],
+  ];
+  for (const [name, mutate, code] of mutations) {
+    await (async () => {
+      const f = serverWeeklyDeliveryFixture();
+      mutate(f);
+      const result = await f.native.deliverWeeklyReport(f.session, f.input);
+      assert.equal(f.handoffCalls, 0, name);
+      assert.equal(f.actionCalls, 0, name);
+      assert.equal(result.unresolved.length, 1, name);
+      assert.equal(result.unresolved[0].code, code, name);
+      assert.deepEqual(Array.from(f.localOperations), ["freeze"], name);
+    })();
+  }
+});
+
+test("server WeCom keeps the verified weekly email path independent", async () => {
+  const f = serverWeeklyDeliveryFixture({ email: true });
+  const result = await f.native.deliverWeeklyReport(f.session, f.input);
+  assert.equal(result.email.state, "confirmed");
+  assert.equal(f.handoffCalls, 1);
+  assert.equal(result.wecomHandoff.state, "accepted");
+  assert.deepEqual(f.provider, ["gmail"]);
+  assert.equal(f.handoffRequest.operation.artifactHash, f.artifactHash);
+  assert.equal(f.actions.size, 1);
+  assert.equal([...f.actions.values()][0].identity.kind, "email");
+});
+
+
+test("package 1.2.0 resumes a frozen 1.1.0 weekly run but an old package cannot resume 1.2.0", async () => {
+  const operations = [];
+  let pinned = "1.1.0";
+  const snapshot = {
+    workflowType: "weekly-business-report",
+    window: { startDate: "2026-10-26", endDate: "2026-11-01" },
+  };
+  const native = factory()({
+    mcp__smedc__query_enterprise_workflows: async () => ({
+      capability: {
+        id: "enterprise-workflows-v1", version: "1.2.0",
+        configurationSchemaVersion: 1, minimumLauncherVersion: "0.29.0",
+      },
+      workflowId: "flow", controlState: "active", assignedInstallationId: "mac",
+      assignmentEpoch: 1, controlVersion: 3, version: 3, integration: { version: 2 },
+    }),
+    mcp__smedc__get_workflow_status: async () => ({
+      workflowId: "flow", workflowType: "weekly-business-report",
+      assignedInstallationId: "mac", controlState: "active",
+      observedAt: new Date().toISOString(),
+      installations: [readyInstallation()], nextCursor: null,
+      runs: [{
+        id: "old-run", finishedAt: null, workflowPackageVersion: pinned,
+        snapshot: { ...snapshot, workflowPackageVersion: pinned, configurationVersion: 3, integrationVersion: 2 },
+      }],
+    }),
+    mcp__smedc__manage_workflow_run: async ({ operation }) => {
+      operations.push(operation);
+      return { runId: "old-run", snapshot: { ...snapshot, workflowPackageVersion: pinned } };
+    },
+  });
+  const input = {
+    workflowId: "flow", enterpriseKey: "demo", workflowType: "weekly-business-report",
+    installationId: "mac", packageVersion: "1.2.0",
+  };
+  const resumed = await native.recoverRun(input);
+  assert.equal(resumed.runId, "old-run");
+  assert.equal(operations[0].kind, "resume");
+  assert.equal(operations[0].workflowPackageVersion, undefined);
+  pinned = "1.2.0";
+  await assert.rejects(native.recoverRun({ ...input, packageVersion: "1.1.0" }), /original package version/);
+  assert.equal(operations.length, 1);
+});
+
+test("a finished server weekly run awaiting delivery does not start the same window twice", async () => {
+  const window = { startDate: "2026-10-26", endDate: "2026-11-01" };
+  let starts = 0;
+  const snapshot = {
+    workflowType: "weekly-business-report", workflowPackageVersion: "1.2.0",
+    configurationVersion: 3, integrationVersion: 2, window,
+    configuration: { type: "weekly-business-report", storeNames: ["Demo"] },
+  };
+  const wecomHandoff = {
+    state: "accepted", artifactHash: "a".repeat(64),
+    parts: [{ chatId: "binding-group", chatType: "group", part: "message", state: "pending" }],
+  };
+  const native = factory()({
+    mcp__smedc__query_enterprise_workflows: async () => ({
+      capability: {
+        id: "enterprise-workflows-v1", version: "1.2.0",
+        configurationSchemaVersion: 1, minimumLauncherVersion: "0.29.0",
+      },
+      workflowId: "flow", controlState: "active", assignedInstallationId: "mac",
+      assignmentEpoch: 1, controlVersion: 3, version: 3, integration: { version: 2 },
+    }),
+    mcp__smedc__get_workflow_status: async () => ({
+      workflowId: "flow", workflowType: "weekly-business-report",
+      assignedInstallationId: "mac", controlState: "active",
+      observedAt: new Date().toISOString(),
+      installations: [readyInstallation()], nextCursor: null,
+      runs: [{
+        id: "handed-off", status: "partial", finishedAt: "2026-11-02T01:00:00Z",
+        snapshot, summary: { status: "partial", unresolved: [] }, wecomHandoff,
+      }],
+    }),
+    mcp__smedc__manage_workflow_run: async () => { starts++; throw new Error("must not start"); },
+  });
+  const result = await native.recoverRun({
+    workflowId: "flow", enterpriseKey: "demo", workflowType: "weekly-business-report",
+    installationId: "mac", packageVersion: "1.2.0", window,
+  });
+  assert.equal(starts, 0);
+  assert.equal(result.alreadyCompleted, true);
+  assert.equal(result.serverDeliveryPending, true);
+  assert.equal(result.runId, "handed-off");
+  assert.equal(result.wecomHandoff.state, "accepted");
+});

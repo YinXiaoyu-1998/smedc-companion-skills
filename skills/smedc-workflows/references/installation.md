@@ -4,6 +4,8 @@
 
 先使用核心技能完成官方安装／安全升级／登录。工作流包最低兼容 launcher 为 manifest 声明的版本；这不是安装批准 pin。核心仍批准较旧版本时，显示“工作流暂不可用，等待官方已验证发布”，不自行装候选版本、npm latest 或改现有 MCP 项。普通 SMEDC 功能继续可用。
 
+工作流包 1.2.0 的指定安装需要 launcher 0.34.0 或更新兼容版。`wecomDelivery.mode=server` 还要求服务 `capability.serverWecom === true`、已保存配置有周一 `effectiveFrom`，且冻结窗口不早于它。旧 1.1.0 冻结轮可在升级到 1.2.0 后按原快照续轮，仍按其冻结的 `host` 模式执行，不改为服务端接管。
+
 ## 运行组件归属与预检
 
 SMEDC 基础接入的专属 Node 运行时、批准的 Launcher 版本和启动配置只由官方核心 Skill 安装、核验与管理。配套工作流不复制、固定或自行安装这些版本，也不管理钥匙串。核对基础接入时使用核心 Skill 的只读本地引导预检与配置结果；配套预检不调用安装、联网、登录或凭据检查，也不从项目级、仓库或未核验来源的技能目录执行程序。无法核验已安装核心来源时，报告需由核心 Skill 核验，不自行修复或切换运行程序。
@@ -24,7 +26,7 @@ SMEDC 基础接入的专属 Node 运行时、批准的 Launcher 版本和启动�
 
 ## 每任务准备检查
 
-读取运行环境真实工具文档。检查结果用 `workflow.py readiness`，`checks` 按 manifest capability 名给出 `status/nextStep`，另给 `checkedAt/workflowType/mailEnabled/wecomEnabled`。状态只能是 ready、needs_configuration、needs_login、permission_denied、unsupported、unavailable。未实际检查的能力是 unavailable，不能填 ready。
+读取运行环境真实工具文档。检查结果用 `workflow.py readiness`，`checks` 按 manifest capability 名给出 `status/nextStep`，另给 `checkedAt/workflowType/mailEnabled/wecomEnabled` 与 `wecomMode`（`host` 或 `server`）。状态只能是 ready、needs_configuration、needs_login、permission_denied、unsupported、unavailable。未实际检查的能力是 unavailable，不能填 ready。
 
 - configuration：实时兼容服务、已保存精确企业／来源账号／来源集团品牌绑定、门店映射和独立任务选择。未知门店 needs_configuration；不是闭店。
 - permissions：用 `get_my_permissions` 核对当前有效 admin，以及任务需要读取的资料类别、门店和密级。每日入库从任务详情核对门店、数据集及来源映射，套餐销售仅在配置已选 `combo_sales` 时采集；店内订单使用 `settled_only`。驾驶舱核对已选门店的营业、菜品、店内订单读取权限。缺少业务设置记 `needs_configuration`，缺少账号访问权限记 `permission_denied`，读回失败记 `unavailable`。运行时每次动作仍经服务端检查。
@@ -36,7 +38,7 @@ SMEDC 基础接入的专属 Node 运行时、批准的 Launcher 版本和启动�
 - assignment：中央指定 installationId、epoch 与本机登记一致。到期租约不自动授权另一台机器。
 - email_identity / sent_mail_lookup：仅影响启用的邮件阶段，分别检查 Gmail 当前身份和可用的已发送查询／读回。Gmail 缺失仍允许本地报告和独立采集。收件人可为任何邮箱，不增加抄送、密送或隐式收件人。
 
-- wecom_cli / wecom_identity / wecom_targets：自然周驾驶舱仅在启用企微或管理员主动准备该渠道时检查。按[企业微信](wecom.md)核对独立机器人授权、官方 CLI／Skill 及已选目标。先做只读准备；指定电脑后刷新候选并回读原安装登记。企微依赖失败不阻塞本地报告及已授权的 Gmail。
+- wecom_cli / wecom_identity / wecom_targets：仅 host 模式的自然周驾驶舱在启用企微或管理员主动准备该渠道时检查。按[企业微信](wecom.md)核对独立机器人授权、官方 CLI／Skill 及已选目标。`wecomDelivery.mode=server` 不检查这些本机能力，调用 `workflow.py readiness` 时传 `wecomMode:"server"`；它只读 workflow 详情的 `serverWecomDiscovery`，不需要本机 CLI、Secret 或近期会话。企微依赖失败不阻塞本地报告及已授权的 Gmail。
 
 通过 `manage_workflow_installation` register / record_checks 保存随机非秘密 installationId、设备别名、包版本和真实检查。`firstRunVerification:not_run`；完成实际运行后才能记录 verified / partial / failed。不要为检查发送测试邮件或发布顾客回复。
 

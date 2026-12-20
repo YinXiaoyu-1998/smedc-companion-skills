@@ -5,7 +5,7 @@ description: 安装、检查、恢复、更新或换机迁移企业智脑（SMED
 
 # 企业智脑工作流
 
-由当前用户的 macOS Codex 独立定时任务执行；SMEDC 只保存企业配置、指定安装、租约和必要回执。浏览器默认 IAB，不可用时按 [浏览器选择与恢复](references/browser.md) 回退本机 Chrome；邮件使用已授权 Gmail，周报企微使用指定电脑上按机器人隔离的官方 CLI 配置。凭据保留在宿主。
+由当前用户的 macOS Codex 独立定时任务执行；SMEDC 只保存企业配置、指定安装、租约和必要回执。浏览器默认 IAB，不可用时按 [浏览器选择与恢复](references/browser.md) 回退本机 Chrome；邮件使用已授权 Gmail。周报企微按冻结的 `wecomDelivery.mode` 分派：`host`（省略时的旧模式）使用指定电脑上按机器人隔离的官方 CLI 配置；`server` 由企业智脑服务端接管，不再需要本机企微 CLI 或发送。凭据分别保留在宿主或管理端。
 
 1. 确认用户选择安装、维护、运行或迁移哪项工作流。读 [manifest.json](manifest.json) 的版本、依赖与能力；仅安装选择的闭包。官方 launcher 的安装、更新和登录使用 `smedc-mcp`。没有账号时联系运营开通，在官方页面自行登录和设置密码。
 2. 安装或新电脑读 [安装与 Codex](references/installation.md)。以当前官方登录的 admin 读取中央现有配置和服务返回的设置入口，用户在“自动任务”页配置。整套升级或更新已安装的工作流走 [升级本机定时任务](references/installation.md#升级本机定时任务)，把同一原生任务更新到新版本锁，并回读宿主与中央登记。

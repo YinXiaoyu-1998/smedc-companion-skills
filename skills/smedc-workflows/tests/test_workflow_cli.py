@@ -539,6 +539,43 @@ class WorkflowCliTests(unittest.TestCase):
         )
 
 
+
+
+    def test_server_wecom_readiness_skips_local_cli_checks(self):
+        capabilities = [
+            "configuration", "permissions", "download", "workspace", "dependencies",
+            "host_schedule", "host_timezone", "host_model", "assignment",
+        ]
+        checks = {name: {"status": "ready", "nextStep": ""} for name in capabilities}
+        value = {
+            "workflowType": "weekly-business-report", "checks": checks,
+            "wecomEnabled": True, "wecomMode": "server",
+            "checkedAt": "2026-11-02T00:00:00Z",
+        }
+        result, readiness = self.run_cli("readiness", value)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue(readiness["localReady"])
+        self.assertTrue(readiness["deliveryReady"])
+        self.assertFalse(any(c["capability"].startswith("wecom_")
+                             for c in readiness["checks"]))
+        host = {**value, "wecomMode": "host"}
+        result, readiness = self.run_cli("readiness", host)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse(readiness["deliveryReady"])
+        self.assertEqual(
+            [c["capability"] for c in readiness["checks"] if c["capability"].startswith("wecom_")],
+            ["wecom_cli", "wecom_identity", "wecom_targets"],
+        )
+        result, _ = self.run_cli("readiness", {**value, "wecomMode": "unknown"})
+        self.assertNotEqual(result.returncode, 0)
+
+    def test_manifest_declares_the_server_wecom_package_and_launcher_floor(self):
+        package = json.loads((ROOT / "manifest.json").read_text())
+        self.assertEqual(package["packageVersion"], "1.2.0")
+        self.assertEqual(package["minimumLauncherVersion"], "0.34.0")
+        for workflow in package["workflows"].values():
+            self.assertEqual(workflow["dependencyCompatibility"]["workflowPackageVersion"], "1.2.0")
+
     def test_installer_copies_only_selected_dependency_closure_and_is_idempotent(self):
         with tempfile.TemporaryDirectory() as temporary:
             destination = Path(temporary).resolve() / "skills"

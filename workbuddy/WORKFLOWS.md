@@ -123,10 +123,25 @@ order: `build_query_plan` → official range download → `load_partition_extrac
   gaps, partial reads and failures distinct.
 - Only a report that passes fact/advisory/HTML integrity checks may enter
   delivery. Evaluate each configured channel independently. For enabled mail,
-  `wb_mail.py plan` records the blocked stage. For enabled WeCom, report a
-  blocked channel when the registered bot, target, or verified send and readback
-  path is unavailable. Retain the final HTML locally, including when both
-  channels are disabled.
+  `wb_mail.py plan` records the blocked stage.
+- For `wecomDelivery.mode="server"` (the WeCom mode WorkBuddy supports), read
+  the frozen snapshot and require workflow package 1.2.0, launcher 0.34.0,
+  `capability.serverWecom === true`, and a report week starting on or after the
+  configured Monday `effectiveFrom`. Do not look for a local WeCom CLI, Secret
+  or recent conversations, and do not create `wecom` actions. After
+  verify_final, read `get_workflow_status.runs[].wecomHandoff`; if no handoff
+  exists for this artifactHash, call the native `manage_workflow_run` with
+  `{kind:"handoff_weekly", installationId, runId, assignmentEpoch, controlVersion, artifactHash, filePath}`
+  where `filePath` is the absolute path of the retained final HTML. On a lost
+  response, read the original run back before any retry; a matching
+  artifactHash means accepted. A returned `wecomHandoff` with artifactHash is
+  server-owned delivery. Finish normally; a partial server state is not a host
+  failure and does not justify another run for the same window. The WorkBuddy
+  copy of `references/wecom.md` has the details.
+- For legacy `host` mode, WorkBuddy has no local WeCom CLI path: report that
+  channel blocked and point to a verified Codex installation; do not install or
+  invoke wecom-cli. Retain the final HTML locally, including when both channels
+  are disabled.
 
 ## Reporting
 

@@ -33,7 +33,10 @@ def daily_scopes(snapshot):
         for dataset in selected:
             yield dataset, {"dataset": dataset, "storeNames": config["storeNames"], "window": snapshot["window"]}
         return
-    if config.get("menuVersion") != 1 or snapshot["workflowPackageVersion"] != "1.1.0":
+    if config.get("menuVersion") != 1 or snapshot["workflowPackageVersion"] not in {
+        "1.1.0",
+        "1.2.0",
+    }:
         raise ValueError("Incompatible menu configuration or frozen package")
     start, end = (date.fromisoformat(snapshot["window"][k]) for k in ("startDate", "endDate"))
     execution = date.fromisoformat(snapshot["executionDate"])
