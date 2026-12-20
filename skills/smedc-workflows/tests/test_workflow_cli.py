@@ -820,6 +820,68 @@ class WorkflowCliTests(unittest.TestCase):
             self.assertNotEqual(result.returncode, 0)
             self.assertIn("checksum", result.stderr)
 
+    def test_weekly_range_and_bundle_match_the_server_receipt_projection(self):
+        import hashlib
+
+        def sha(data):
+            return hashlib.sha256(data).hexdigest()
+
+        with tempfile.TemporaryDirectory() as temporary:
+            directory = Path(temporary).resolve() / "smedc-partition-extracts" / "extract-weekly"
+            directory.mkdir(parents=True)
+            window = {"startDate": "2026-10-26", "endDate": "2026-11-01"}
+            identity = {"kind": "download", "dataset": "business",
+                        "storeNames": ["甲店", "乙店"], "window": window}
+            payload = "store,amount\nDemo,10\n".encode()
+            for bundle in (False, True):
+                with self.subTest(bundle=bundle):
+                    files = []
+                    for number, (store, day) in enumerate(zip(identity["storeNames"], window.values())):
+                        merchant = "merchant-123" if number else None
+                        suffix = (sha(f"stable-{number}".encode()) if bundle else
+                                  sha(f"{merchant or 'name'}:{store}".encode())[:16])
+                        name = f"business_{day.replace('-', '')}_{suffix}.csv"
+                        (directory / name).write_bytes(payload)
+                        files.append({
+                            "fileName": name, "businessDate": day, "storeName": store,
+                            "storeId": merchant, "orderScope": None, "byteSize": len(payload),
+                            "rowCount": 1, "checksumSha256": sha(payload)
+                        })
+                    metadata = {"enterpriseName": "Demo", "dataset": "business", **window,
+                                "partitionCount": 2, "totalRowCount": 2, "files": files}
+                    if bundle:
+                        metadata.update(version=1, filter={})
+                    manifest = json.dumps(metadata, ensure_ascii=False, indent=2).encode() + b"\n"
+                    (directory / "manifest.json").write_bytes(manifest)
+                    response = {"localDirectory": str(directory), "status": "succeeded",
+                                "enterpriseName": "Demo", "dataset": "business", **window,
+                                "partitionCount": 2, "totalRowCount": 2,
+                                "files": [entry["fileName"] for entry in files]}
+                    if bundle:
+                        response["requestId"] = "bundle-business"
+                    args = {"response": response, "intent": {"actionId": "read-business", "identity": identity},
+                            "identityHash": "a" * 64, "launcherVersion": "0.34.0"}
+                    result, receipt = self.run_cli("download-proof", args)
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    transfer = receipt["launcherTransfer"]
+                    self.assertEqual(transfer["manifestHash"], sha(manifest))
+                    # Captured from the launcher -> weekly-sources.ts synthetic round-trip.
+                    self.assertEqual(transfer["resultHash"], (
+                        "56fe955c643e83826e5d1a2fb4a6b3034ecee679728ab144c3f322a31b26743a" if bundle else
+                        "2fe5380c3ac89ccee9ee5bf06b4098dcbf9859d64c11a4fc4f84bf290829d25e"
+                    ))
+                    self.assertEqual(receipt["resultHash"], transfer["resultHash"])
+                    self.assertEqual(receipt["receiptId"], response.get("requestId", "read-business"))
+                    if bundle:
+                        self.assertEqual(transfer["requestId"], response.pop("requestId"))
+                        self.assertNotEqual(self.run_cli("download-proof", args)[0].returncode, 0)
+                        response["requestId"] = "bundle-business"
+                    else:
+                        self.assertNotIn("requestId", transfer)
+                    self.assertNotEqual(self.run_cli("download-proof", {
+                        **args, "requestId": "different"
+                    })[0].returncode, 0)
+
     def test_chunked_local_state_write_is_repeatable_and_preserves_unicode(self):
         import hashlib
 

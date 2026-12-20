@@ -118,8 +118,9 @@ class MenuTests(unittest.TestCase):
 
     def test_frozen_1_2_0_package_keeps_menu_sources(self):
         value = frozen()
+        legacy = collect(value)
         value["run"]["snapshot"]["workflowPackageVersion"] = "1.2.0"
-        self.assertTrue(collect(value))
+        self.assertEqual(collect(value), legacy)
         self.assertTrue(plan(value)["next"]["id"].endswith("/collect"))
 
     def test_original_hash_and_weekly_failed_action_binding(self):

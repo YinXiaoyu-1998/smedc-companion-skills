@@ -817,10 +817,12 @@
           run.snapshot?.workflowType === input.workflowType &&
           run.snapshot.window.startDate === input.window.startDate &&
           run.snapshot.window.endDate === input.window.endDate &&
-          Number.isInteger(current.version) &&
-          Number.isInteger(current.integration?.version) &&
-          run.snapshot.configurationVersion === current.version &&
-          run.snapshot.integrationVersion === current.integration.version
+          // A new configuration cannot transfer an already handed-off week back to the host.
+          ((input.workflowType === weeklyType && ownsWeeklyDelivery(run.wecomHandoff)) ||
+            (Number.isInteger(current.version) &&
+              Number.isInteger(current.integration?.version) &&
+              run.snapshot.configurationVersion === current.version &&
+              run.snapshot.integrationVersion === current.integration.version))
         )
           latestForWindow = run;
       }
@@ -859,9 +861,7 @@
       !input.backfill &&
       input.workflowType === "weekly-business-report" &&
       latestForWindow?.finishedAt &&
-      latestForWindow.wecomHandoff?.artifactHash &&
-      Array.isArray(latestForWindow.summary?.unresolved) &&
-      latestForWindow.summary.unresolved.length === 0
+      ownsWeeklyDelivery(latestForWindow.wecomHandoff)
     )
       return {
         alreadyCompleted: true,
@@ -888,12 +888,22 @@
       throw new Error(
         "Resume requires original package version " + pinnedVersion,
       );
-    return openRun({
+    const session = await openRun({
       ...input,
       ...(run
         ? { resume: { workflowId: input.workflowId, runId: run.id } }
         : {}),
     });
+    // The resume response contains the immutable snapshot but not the delivery plan.
+    // A missing local checkpoint must not turn an accepted report into new work.
+    if (input.workflowType === weeklyType && ownsWeeklyDelivery(run?.wecomHandoff))
+      return {
+        ...session,
+        wecomHandoff: run.wecomHandoff,
+        weeklyArtifactHash: run.wecomHandoff.artifactHash,
+        serverDeliveryPending: run.wecomHandoff.state !== "confirmed",
+      };
+    return session;
   }
   async function beginGoal(input) {
     // The saved scheduled prompt must explicitly request a Goal. A skill invocation
@@ -1983,15 +1993,35 @@
       : "WORKFLOW_SOURCE_UNAVAILABLE";
   }
 
-  async function weeklyRunStatus(session) {
-    const page = await mcp("get_workflow_status", {
-      workflowId: session.workflowId, runId: session.runId, limit: 100,
-    });
-    const run = page.runs?.find((item) => (item.id ?? item.runId) === session.runId);
-    if (!run || (run.workflowId && run.workflowId !== session.workflowId) ||
+  function ownsWeeklyDelivery(handoff) {
+    return weeklyHandoffStates.has(handoff?.state) && handoff.state !== "pending" &&
+      /^[a-f0-9]{64}$/.test(handoff.artifactHash) && Array.isArray(handoff.parts);
+  }
+
+  function weeklyStatusRun(session, page) {
+    const run = page?.runs?.find((item) => (item.id ?? item.runId) === session.runId);
+    if (page?.workflowId !== session.workflowId || !run ||
+        (run.workflowId && run.workflowId !== session.workflowId) ||
         (run.installationId && run.installationId !== session.installationId))
       throw weeklyFailure("WORKFLOW_ACTION_UNKNOWN", "Weekly run status binding mismatch");
-    return { page, run };
+    return run;
+  }
+
+  async function weeklyRunStatus(session) {
+    const page = await mcp("get_workflow_status", {
+      workflowId: session.workflowId, runId: session.runId, limit: 1,
+    });
+    return { page, run: weeklyStatusRun(session, page) };
+  }
+
+  function verifiedHandoff(handoff, artifactHash) {
+    if (artifactHash && handoff?.artifactHash && handoff.artifactHash !== artifactHash)
+      throw weeklyFailure("WORKFLOW_VERSION_CONFLICT",
+        "This run already handed off another report hash");
+    if (!ownsWeeklyDelivery(handoff))
+      throw weeklyFailure("WORKFLOW_ACTION_UNKNOWN",
+        "尚未查回同一摘要的服务端接管记录，请核对原轮");
+    return handoff;
   }
 
   // Server mode: after verify_final the host only hands off the exact verified
@@ -2001,13 +2031,11 @@
     const wecomDelivery = snapshot.configuration.wecomDelivery;
     const { page, run } = await weeklyRunStatus(session);
     const existing = run.wecomHandoff;
-    if (existing && (typeof existing !== "object" ||
-        !weeklyHandoffStates.has(existing.state) || !Array.isArray(existing.parts)))
-      throw weeklyFailure("WORKFLOW_ACTION_UNKNOWN", "Invalid wecomHandoff status");
-    if (existing?.artifactHash && existing.artifactHash !== artifactHash)
-      throw weeklyFailure("WORKFLOW_VERSION_CONFLICT",
-        "This run already handed off another report hash");
-    if (existing?.artifactHash === artifactHash) return existing;
+    if (existing?.state !== "pending" || existing.artifactHash)
+      return verifiedHandoff(existing, artifactHash);
+    if (!Array.isArray(existing.parts) || run.finishedAt || session.leaseLost ||
+        page.controlState !== "active" || page.assignedInstallationId !== session.installationId)
+      throw weeklyFailure("WORKFLOW_CONTROL_REVOKED", "交接前请核对指定安装与运行租约");
     if (!versionAtLeast(snapshot.workflowPackageVersion, serverWecomPackageVersion))
       throw weeklyFailure("WORKFLOW_VERSION_INCOMPATIBLE",
         "服务端企微需要工作流包 1.2.0 或更新版本");
@@ -2017,18 +2045,21 @@
     if (snapshot.window.startDate < wecomDelivery.effectiveFrom)
       throw weeklyFailure("WORKFLOW_VERSION_CONFLICT",
         "本轮报告期早于服务端企微生效报告期");
-    if (new Date(snapshot.window.startDate + "T00:00:00Z").getUTCDay() !== 1)
+    if (new Date(wecomDelivery.effectiveFrom + "T00:00:00Z").getUTCDay() !== 1 ||
+        new Date(snapshot.window.startDate + "T00:00:00Z").getUTCDay() !== 1 ||
+        Date.parse(snapshot.window.endDate) - Date.parse(snapshot.window.startDate) !== 6 * 86400000)
       throw weeklyFailure("WORKFLOW_VERSION_CONFLICT",
         "服务端企微仅适用于周一起始的完整自然周");
     const installation = page.installations?.find(
       (item) => item.installationId === session.installationId,
     );
-    if (!installation)
+    if (installation?.state !== "enabled")
       throw weeklyFailure("WORKFLOW_INSTALLATION_MISMATCH",
-        "缺少本轮指定安装的 launcher 版本");
-    if (!versionAtLeast(installation.launcherVersion, serverWecomLauncherVersion))
+        "本轮指定安装未启用或不存在");
+    if (!versionAtLeast(installation.workflowPackageVersion, serverWecomPackageVersion) ||
+        !versionAtLeast(installation.launcherVersion, serverWecomLauncherVersion))
       throw weeklyFailure("WORKFLOW_VERSION_INCOMPATIBLE",
-        "服务端企微需升级 launcher 至 0.34.0 或更新版本");
+        "服务端企微需要工作流包 1.2.0 与 launcher 0.34.0 或更新版本");
     const current = await getWorkflow({
       enterpriseKey: session.enterpriseKey, workflowType: weeklyType,
     });
@@ -2041,53 +2072,31 @@
 
     let response;
     try {
-      response = await mcp("manage_workflow_run", {
+      response = await withLease(session, {
+        stage: "weekly_handoff", effect: "external_write",
+      }, () => mcp("manage_workflow_run", {
         workflowId: session.workflowId,
         operation: {
           kind: "handoff_weekly", ...bind(session), artifactHash,
           filePath: input.reportPath,
         },
-      });
+      }));
     } catch (error) {
-      // The response may be lost after the server committed. Read the original
-      // run back; never repeat a handoff without this evidence.
-      let recovered;
-      try {
-        recovered = (await weeklyRunStatus(session)).run.wecomHandoff;
-      } catch {
-        recovered = undefined;
-      }
-      if (recovered?.artifactHash === artifactHash) return recovered;
-      if (error?.code && weeklySummaryCodes.has(error.code)) throw error;
-      throw weeklyFailure("WORKFLOW_ACTION_UNKNOWN",
-        "交接响应丢失且未查回接管记录，先读回原轮再决定是否续传：" +
-        String(error?.message ?? error));
+      // A transport failure can follow a commit. Read the original run once, never replay here.
+      const recovered = await weeklyRunStatus(session).then(
+        ({ run }) => run.wecomHandoff,
+        () => undefined,
+      );
+      if (recovered?.state === "pending" && !recovered.artifactHash &&
+          weeklySummaryCodes.has(error?.code)) throw error;
+      return verifiedHandoff(recovered, artifactHash);
     }
-    if (response?.runId !== session.runId) {
-      // The official launcher resolves a lost handoff response by returning
-      // get_workflow_status for the same run. Interpret that shape as well.
-      if (Array.isArray(response?.runs)) {
-        const run = response.runs.find((item) =>
-          (item.id ?? item.runId) === session.runId);
-        const recovered = run?.wecomHandoff;
-        if (recovered?.artifactHash === artifactHash) return recovered;
-        if (recovered?.artifactHash && recovered.artifactHash !== artifactHash)
-          throw weeklyFailure("WORKFLOW_VERSION_CONFLICT",
-            "Handoff response status names another artifact hash");
-        throw weeklyFailure("WORKFLOW_ACTION_UNKNOWN",
-          "交接响应丢失，读回该轮尚无相同摘要的接管记录；下一轮先读回再决定");
-      }
-      throw weeklyFailure("WORKFLOW_ACTION_UNKNOWN",
-        "Handoff response run binding mismatch");
-    }
-    const handoff = response.wecomHandoff;
-    if (!handoff || !weeklyHandoffStates.has(handoff.state) || !Array.isArray(handoff.parts))
-      throw weeklyFailure("WORKFLOW_ACTION_UNKNOWN",
-        "Handoff response missing a valid wecomHandoff");
-    if (handoff.artifactHash && handoff.artifactHash !== artifactHash)
-      throw weeklyFailure("WORKFLOW_VERSION_CONFLICT",
-        "Handoff response artifact differs from the verified report");
-    return handoff;
+    // The official launcher may return a status page after a lost response.
+    if (Array.isArray(response?.runs))
+      return verifiedHandoff(weeklyStatusRun(session, response).wecomHandoff, artifactHash);
+    if (response?.runId !== session.runId)
+      throw weeklyFailure("WORKFLOW_ACTION_UNKNOWN", "Handoff response run binding mismatch");
+    return verifiedHandoff(response.wecomHandoff, artifactHash);
   }
 
   function serverWecomResult(handoff, targets) {
@@ -2121,6 +2130,11 @@
     if (wecomMode !== "host" && wecomMode !== "server")
       throw new Error("Unsupported WeCom delivery mode");
     const serverWecom = Boolean(wecomDelivery?.enabled) && wecomMode === "server";
+    if (session.wecomHandoff && !serverWecom)
+      throw weeklyFailure("WORKFLOW_VERSION_CONFLICT", "本轮企微接管记录与冻结模式不符");
+    if (serverWecom && session.weeklyArtifactHash &&
+        session.weeklyArtifactHash !== input.verifiedArtifactHash)
+      throw weeklyFailure("WORKFLOW_VERSION_CONFLICT", "本轮已有另一份核验报告，须恢复原件");
     if ((delivery?.enabled || wecomDelivery?.enabled) && typeof options.saveOutcome !== "function")
       throw new Error("Durable weekly delivery evidence writer required");
     const local = {
@@ -2133,6 +2147,7 @@
     }, "freeze");
     if (artifactHash !== input.verifiedArtifactHash)
       throw new Error("Final HTML differs from the verified artifact");
+    if (serverWecom) session.weeklyArtifactHash = artifactHash;
     const result = { artifactHash, email: null, wecom: [], unresolved: [] };
     const deliveryActionIds = new Set();
     const addIssue = (actionId, issue, label) => {
@@ -2181,6 +2196,7 @@
       try {
         const handoff = await handoffServerWeekly(session, input, artifactHash);
         result.wecomHandoff = handoff;
+        result.serverDeliveryPending = handoff.state !== "confirmed";
         result.wecom = serverWecomResult(handoff, wecomDelivery.targets);
       } catch (error) {
         result.unresolved.push({
@@ -2501,6 +2517,12 @@
     };
   }
   async function closeRun(session, summary) {
+    const delivery = session.snapshot?.configuration?.wecomDelivery;
+    if (summary.status === "succeeded" && delivery?.enabled && delivery.mode === "server") {
+      const { run } = await weeklyRunStatus(session);
+      verifiedHandoff(run.wecomHandoff, session.weeklyArtifactHash);
+      if (run.finishedAt) return run;
+    }
     return mcp("manage_workflow_run", {
       workflowId: session.workflowId,
       operation: { kind: "finish", ...bind(session), summary },

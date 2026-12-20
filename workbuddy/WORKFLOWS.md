@@ -116,6 +116,11 @@ Window: previous natural week. Use the existing business-analysis chain in
 order: `build_query_plan` → official range download → `load_partition_extract`
 → `assemble_query_bundle` → `run_weekly_report` → advisory prepare/attach/verify. When using reviews, pass the same `--review-facts` through all three advisory steps.
 
+- Preserve the original launcher envelope, file names and manifest order for
+  `workflow.py download-proof`. Range has no request ID. Bundle uses the
+  `requestId` from its final response. For server WeCom delivery, each selected
+  store needs seven days of query coverage and report-week partitions for
+  both business and dishes.
 - Pass exact full store names; apply exact-match filtering again after
   extraction. Similar long names must not enter the result. Groups come from
   the central `groups` field; each store belongs to one group only.
@@ -129,13 +134,13 @@ order: `build_query_plan` → official range download → `load_partition_extrac
   `capability.serverWecom === true`, and a report week starting on or after the
   configured Monday `effectiveFrom`. Do not look for a local WeCom CLI, Secret
   or recent conversations, and do not create `wecom` actions. After
-  verify_final, read `get_workflow_status.runs[].wecomHandoff`; if no handoff
-  exists for this artifactHash, call the native `manage_workflow_run` with
+  verify_final, read `get_workflow_status.runs[].wecomHandoff` for this run.
+  Only when it is pending with no digest and the lease is valid, call the native `manage_workflow_run` with
   `{kind:"handoff_weekly", installationId, runId, assignmentEpoch, controlVersion, artifactHash, filePath}`
   where `filePath` is the absolute path of the retained final HTML. On a lost
-  response, read the original run back before any retry; a matching
-  artifactHash means accepted. A returned `wecomHandoff` with artifactHash is
-  server-owned delivery. Finish normally; a partial server state is not a host
+  response, read the original run back before any retry; require a matching
+  artifactHash and state accepted, confirmed, partial, unknown or blocked
+  before finishing host duties. A partial server state is not a host
   failure and does not justify another run for the same window. The WorkBuddy
   copy of `references/wecom.md` has the details.
 - For legacy `host` mode, WorkBuddy has no local WeCom CLI path: report that

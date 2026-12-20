@@ -78,8 +78,8 @@ pythonExecutable 先从实际 load_workspace_dependencies 取得并检查版本�
 
 可选聊天归档仅完全成功后使用原生 set_thread_archived；失败保留提示，不删除聊天文件或重跑业务。失败仍有宿主可见反馈，即使 Gmail 不可用。
 
-范围下载完成后，用 `workflow.py download-proof` 读取官方 launcher 返回的 localDirectory/manifest.json 与全部准确文件，核对 dataset、范围、准确门店、文件数、字节数和逐文件 checksum。输入 response、原 intent、claim 返回 identityHash、已验证运行 launcherVersion；可选 bundle requestId。输出 evidence=launcher_transfer 的回执，通过 native.record 提交。只有包装成功而无实际本地文件不能确认；默认 range 不需要服务器下载 jobId 或预先知道 manifestHash。不要改为 manual_resolution。若范围候选返回相似但未选择门店，保留并停止该动作，缩小官方选择／精确 storeId；不声称其属于冻结范围。
+范围下载完成后，用 `workflow.py download-proof` 读取官方 launcher 返回的 localDirectory/manifest.json 与全部准确文件，核对 dataset、范围、准确门店、文件数、字节数和逐文件 checksum。输入 response、原 intent、claim 返回 identityHash、已验证运行 launcherVersion；保留完整的 launcher 本地下载响应。默认 range 不传 requestId，bundle 从最终响应读取 requestId，另传时必须与响应一致。输出 evidence=launcher_transfer 的回执，通过 native.record 提交。只有包装成功而无实际本地文件不能确认；默认 range 不需要服务器下载 jobId 或预先知道 manifestHash。不要改为 manual_resolution。若范围候选返回相似但未选择门店，保留并停止该动作，缩小官方选择／精确 storeId；不声称其属于冻结范围。
 
 评价同步先把本轮唯一完整身份、拟提交 payload、原 existingId 和需保持的 independentRows 保存为 plan.entries；每项带原始解析记录的 sourceIdentity。用 `review-sync-intent` 生成 source/storeNames/window 范围和 observedFactsHash，再 claim/check，实际 `upsert_store_reviews` 放在 withLease 的 external_write 中。所有 `query_store_reviews` 页结果逐份保存后，`native.confirmReviewSync(session,intent,claim,{planPath,readbackPaths,proofInputPath})` 调用真实本地完整字段比较，再提交 smedc_readback；recordIds 为服务返回的 id，不能用 feedbackId。receipt 含同一 identityHash/observedFactsHash/resultHash、匹配数量与 observedAt，没有客户正文，不需要 manual_resolution 或正常运行人工确认。
 
-`native.confirmDownload` 同样调用真实 download-proof：传实际 response、已验证 launcherVersion、可选 requestId 和专属 proofInputPath。本地验证纯事实可在现有动作暂停／租约丢失后核对，但先 get 原动作元数据，不能借此派发新业务操作；服务仍验证当前角色、内容权限及原／现行安装绑定。传输未知时保留原目录与会话，先核对已有本地结果；只读分区的新安全读取可以使用新的读取动作 ID，不给发信／发布绕过去重。
+`native.confirmDownload` 同样调用真实 download-proof：传实际 response、已验证 launcherVersion 和专属 proofInputPath。保留 launcher 生成的原始 manifest、文件名和顺序，勿用二次加工的清单。启用服务端企微周报时，每家冻结门店的经营与菜品数据查询均需覆盖报告周七天，可跨月拆分。两类数据都需有本期分区。本地验证纯事实可在现有动作暂停／租约丢失后核对，但先 get 原动作元数据，不能借此派发新业务操作；服务仍验证当前角色、内容权限及原／现行安装绑定。传输未知时保留原目录与会话，先核对已有本地结果；只读分区的新安全读取可以使用新的读取动作 ID，不给发信／发布绕过去重。

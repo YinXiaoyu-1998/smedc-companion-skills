@@ -14,7 +14,7 @@
 
 每日／驾驶舱的当前窗口若已有相同业务配置和集成版本的最近成功轮，recoverRun 返回 `alreadyCompleted:true` 及原轮元数据，不新建运行或授予写入绑定。读取原轮回执核验后交付去重结果，保留当前包尚未实际执行新业务周期的验证区别；不借旧成功轮登记新包首次业务执行。评价同窗仍可能出现新评价，继续开启本次采集。用户明确授权、带 prepare_backfill 确认的补跑也不被此去重分支跳过。
 
-已结束但已提交服务端企微接管（`wecomHandoff.artifactHash`）的当前窗口轮次同样返回 `alreadyCompleted:true`、`serverDeliveryPending:true` 与 `wecomHandoff`，不再另开同窗口运行。服务端确认后状态才会变成 `succeeded`；宿主不要为等待确认而轮询或重做已交接的报告。
+若原轮尚未结束，恢复的 session 带回已接管的 `wecomHandoff` 和 `weeklyArtifactHash`。只核对原件、未完成的邮件和本机留存，不重新生成或重复提交。当前窗口已结束且有有效服务端接管回执的轮次，即使配置版本发生变化也不重开。仍在投递或待核对时返回 `alreadyCompleted:true`、`serverDeliveryPending:true` 与 `wecomHandoff`，不再另开同窗口运行。服务端确认后状态才会变成 `succeeded`；宿主不要为等待确认而轮询或重做已交接的报告。
 
 ## 执行队列和证据
 

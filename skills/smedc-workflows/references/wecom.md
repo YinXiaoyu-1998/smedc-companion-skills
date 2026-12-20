@@ -9,11 +9,11 @@
 1. 机器人连接、密钥、配对和接收范围只在企业智脑管理端维护。工作流详情的 `serverWecomDiscovery` 是已按当前门店过滤的候选（`installationId: "server"`），不是本机发现，也不要写入 `wecomDiscovery`。
 2. 本模式不需要本机企微 CLI、Secret、官方企微 Skill 或近期会话检查：不调用 `wecom-cli`、`native.prepareWecomBot`、`native.probeWecom`、`native.refreshWecom`，也不创建 `wecom` 动作 intent 或回执。`workflow.py readiness` 传 `wecomMode: "server"`，检查结果不会包含 `wecom_cli`、`wecom_identity`、`wecom_targets`。旧 host 模式仍按原要求检查。
 3. 报告生成和 `verify_final` 不变。调用 `native.deliverWeeklyReport(session, {workspaceRoot, reportPath, verifiedArtifactHash, email})`，`email` 仅在开启邮件时提供。最终 HTML 的同一 SHA-256 用于邮件和服务端交接。
-4. 适配器先读 `get_workflow_status` 的 `runs[].wecomHandoff`：同摘要接管已存在则复用，不重复上传。否则调用官方 `manage_workflow_run` 的 `handoff_weekly` 分支：`{kind:"handoff_weekly", installationId, runId, assignmentEpoch, controlVersion, artifactHash, filePath}`，`filePath` 是长期留存目录中最终 HTML 的绝对路径。服务端重算摘要、校验本轮绑定、冻结范围与当前权限并建立逐目标预期。
-5. 接管返回 `{runId, wecomHandoff}`：`state` 为 `pending|accepted|confirmed|partial|unknown|blocked`，`artifactHash` 是已核验摘要，`parts[]` 逐目标列出 `message`、`attachment` 的状态、原因与 `actionId`。有 `artifactHash` 的接管结果表示服务端已接管，后续逐部分发送与核对都由服务端负责；宿主不再调用本地企微，也不因宿主退出而失败。
-6. 接管响应丢失时，先按原 `runId` 用 `get_workflow_status` 读回 `wecomHandoff`。读回相同 `artifactHash` 即已接管，不得重传；确认未接管且原轮仍有效后，才可对同一摘要重试。已有另一摘要的接管要报 `WORKFLOW_VERSION_CONFLICT`，不能覆盖或换文件重传。
+4. 适配器先读 `get_workflow_status` 的 `runs[].wecomHandoff`：同摘要接管已存在则复用，不重复上传。只有原轮明确为无摘要的 pending 且仍有权执行，才调用官方 `manage_workflow_run` 的 `handoff_weekly` 分支：`{kind:"handoff_weekly", installationId, runId, assignmentEpoch, controlVersion, artifactHash, filePath}`，`filePath` 是长期留存目录中最终 HTML 的绝对路径。服务端重算摘要、校验本轮绑定、冻结范围与当前权限并建立逐目标预期。
+5. 接管返回 `{runId, wecomHandoff}`：`state` 为 `pending|accepted|confirmed|partial|unknown|blocked`，`artifactHash` 是已核验摘要，`parts[]` 逐目标列出 `message`、`attachment` 的状态、原因与 `actionId`。只有摘要与最终 HTML 一致且状态为 accepted、confirmed、partial、unknown 或 blocked，才表示服务端已接管，后续逐部分发送与核对都由服务端负责；宿主不再调用本地企微，也不因宿主退出而失败。
+6. 接管响应丢失时，先按原 `runId` 用 `get_workflow_status` 读回 `wecomHandoff`。读回满足上一步条件即已接管，不得重传；确认未接管且原轮仍有效后，才可对同一摘要重试。已有另一摘要的接管要报 `WORKFLOW_VERSION_CONFLICT`，不能覆盖或换文件重传。
 7. 接管后按原流程收尾：宿主职责完成且没有其他未解决项时，用 `status:"succeeded"` 的 summary 调用 `closeRun`。服务端可能把本轮读回为 `partial`（等待服务端发送或确认），这不是宿主失败，不要轮询等待或另开同窗口新轮；后续用 `get_workflow_status` 的 `wecomHandoff` 查看交付进度。服务端确认前不满足 `finishedCleanupProof` 的成功门槛时，按原规则保留临时文件。
-8. 恢复原轮用 `recoverRun`：已结束但服务端仍交付中的同一窗口轮次返回 `alreadyCompleted:true`、`serverDeliveryPending:true` 和 `wecomHandoff`，不得另开同窗口运行。已交接的旧轮不要重新生成或改摘要。
+8. 恢复原轮用 `recoverRun`：已结束但服务端仍交付中的同一窗口轮次返回 `alreadyCompleted:true`、`serverDeliveryPending:true` 和 `wecomHandoff`，不得另开同窗口运行。即使当前配置版本或集成版本已变化，也不要重做已接管的旧轮。仍须核对原轮摘要和独立邮件结果，`alreadyCompleted` 仅阻止重复开轮。
 
 ## host 模式：在指定电脑准备机器人
 
