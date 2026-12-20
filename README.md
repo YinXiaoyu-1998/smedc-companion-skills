@@ -151,7 +151,7 @@ For independent batch checks of item sales, coupon events and store menus, set t
 complete days, 10,000 store-days and 1–1000 unique stores. `store_dish_catalog` is limited to its
 observation day. V1 scheduled workflows and single-store single-day evidence are unchanged. V2
 excludes cost cards, partial redemption windows and workflow bindings. A successful summary's
-`menuSource` is upload-ready and needs launcher 0.33.0, which is not released yet. See the bulk
+`menuSource` is upload-ready and needs launcher 0.33.0 or newer with a compatible server. See the bulk
 section in each Skill.
 
 ## Development

@@ -108,4 +108,4 @@ description: 企业智脑（SMEDC）美团门店菜单下载。从门店数据�
 
 证据文件顶层写 `menuSourceVersion: 2`。在 `expected`、`before`、`after`、`export.scope` 中用 `startDate` 和 `endDate`（YYYY-MM-DD）代替 `date`，`storeNames` 为 1–1,000 个不重复的门店全名。其余采集证据和校验命令同上。起止日期都等于 `observedAt` 的上海日期。无查询总行数时省略 `rowCount`，用 `export.listedStores` 记录完整店名列表。每店必须有菜品，套餐表允许仅有表头。同一 SKU 可出现在不同门店。用 `storeRows` 和 `sheetRows` 逐店、逐表核对明细数。
 
-批量上传要求正式批准的 launcher 0.33.0 或更新兼容版本，且目标数据集的 `menuSourceVersions` 包含 2。当前 0.33.0 尚未发行，仅可本地校验。获准入库后，由 `smedc-mcp` 使用 `upload_structured_dataset`，传入成功摘要的 `menuSource` 和外层 YYYYMMDD 起止日期。保留原件与幂等键，不带 `workflowAction`，遇到冲突先核对原分区。
+批量上传要求正式批准的 launcher 0.33.0 或更新兼容版本，且目标数据集的 `menuSourceVersions` 包含 2。获准入库后，由 `smedc-mcp` 使用 `upload_structured_dataset`，传入成功摘要的 `menuSource` 和外层 YYYYMMDD 起止日期。保留原件与幂等键，不带 `workflowAction`，遇到冲突先核对原分区。
