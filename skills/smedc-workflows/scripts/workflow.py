@@ -95,13 +95,20 @@ def readiness(value):
     definition = manifest()["workflows"][value["workflowType"]]
     checks = []
     wecom_checks = {"wecom_cli", "wecom_identity", "wecom_targets"}
+    wecom_mode = value.get("wecomMode", "host")
+    if wecom_mode not in {"host", "server"}:
+        raise ValueError("Unsupported WeCom delivery mode")
+    if wecom_mode == "server" and value["workflowType"] != "weekly-business-report":
+        raise ValueError("Server WeCom delivery is only available for the weekly report")
     for capability in [
         *definition["capabilities"],
         *definition.get("optionalCapabilities", []),
     ]:
         if capability == "host_model" and value.get("host") == "workbuddy":
             continue
-        if capability in wecom_checks and not value.get("wecomEnabled"):
+        if capability in wecom_checks and (
+            not value.get("wecomEnabled") or wecom_mode == "server"
+        ):
             continue
         observed = value["checks"].get(
             capability,
@@ -146,7 +153,7 @@ def readiness(value):
         for c in checks
         if c["capability"] in {"email_identity", "sent_mail_lookup"}
     )
-    wecom_ready = not value.get("wecomEnabled") or (
+    wecom_ready = not value.get("wecomEnabled") or wecom_mode == "server" or (
         value["workflowType"] == "weekly-business-report" and all(
             c["status"] == "ready" for c in checks if c["capability"] in wecom_checks
         )

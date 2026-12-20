@@ -139,7 +139,7 @@ The core Skill has its own [replacement procedure](https://github.com/YinXiaoyu-
 
 ## Menu ingestion
 
-Workflow 1.1.0 checks service capability 1.2.0 and the approved launcher against the manifest.
+Workflow 1.2.0 checks service capability 1.2.0 and the approved launcher (0.34.0 or newer) against the manifest.
 Enable new datasets explicitly in the [existing daily workflow](skills/smedc-workflows/references/execution.md).
 Standalone exports only download and verify files. Run `python3 tests/menu_fixture.py OUTPUT_DIR`
 in a fresh temporary directory to build the S0 originals and checksum manifest, then run

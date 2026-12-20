@@ -55,6 +55,8 @@ pythonExecutable 先从实际 load_workspace_dependencies 取得并检查版本�
 2. `workflow.py window` 输入 workflowType 和带时区 now：每日是前一完整营业日；评价是前一日＋当天；驾驶舱为上一自然周。存在未完成轮则传 resume 原窗口，跨午夜保持原日期。漏跑提示基于中央状态／已保存宿主计划，历史补数必须先取得明确范围和服务 prepare_backfill 预览，不自动扩大到数月。
 3. `native.openRun` 重新取当前配置后 start 或 resume，服务返回不可变 snapshot、runId、leaseExpiresAt 和续期间隔。原子保存完整 binding、snapshot、窗口、包版本和检查点。普通配置更新从下一轮生效，当前轮不混入新门店或邮箱。暂停后恢复或明确接管后，openRun 保留原 runId，重新读取当前指定安装、assignmentEpoch 和 controlVersion 交由服务验证；不复用旧绑定，也不另建新日期轮。移除门店、渠道、数据能力、收件人或发件人、停用发布／邮件及新增忽略身份属于即时收缩；服务累计限制未完成轮，再扩大设置也不会恢复该轮已撤回的范围。
 4. 中央支持的动作是上传 `upload`、SMEDC 数据下载 `download`、评价同步 `review_sync`、回复发布 `review_publish`、邮件 `email` 和企微周报 `wecom`。这些动作前调用 `native.claim(session,intent)`：renew、check_actions、持久 intent；仅 permitted=true 可执行新动作。即便已保存 intent，真正发起前再 `native.check` 核对停用、当前业务设置、epoch、租约与账号权限。配置缩小或关闭时约束下一次动作，扩大的范围从新轮生效。长阶段按服务 renewAfterSeconds 续期，失败停止新动作。浏览器来源读取按上一节执行，不要求不存在的采集动作契约。
+
+   `wecomDelivery.mode=server` 的企微周报不走 `wecom` 动作：服务会拒绝本地企微 intent。它在 `verify_final` 后用同一摘要调用官方 `manage_workflow_run` 的 `handoff_weekly`，并只读回 `get_workflow_status.runs[].wecomHandoff`。`host` 模式的原 `wecom` 动作不变。
 5. 原业务技能执行来源读取／导出、上传、评价与报告阶段。每一范围边界落盘，保留导出任务 ID 和来源完整筛选；故障只阻塞相关数据类／来源／邮件阶段。浏览器超时先读回原导出任务，不重复创建。
 6. 动作结果独立记录：accepted/queued/processing 不是完成；上传必须 published/applied，评价须核对准确来源身份及真实完整商家回复，邮件须已发送原件读回。`native.record` 只提交匹配 intent 的有限回执；外部请求结果不明记 unknown。正文或 artifact 重生成不换去重身份，通知按每评价×收件人保留声明，不能靠重分批次绕过去重。
 7. 已有 intent/unknown/confirmed 的 claim 返回不可重放。先按 action 状态和原 provider 标记／jobId 核对，确认成功才记录；未找到邮件不是未发送证明。明确未执行的失败才允许同一逻辑动作重试。需人工核对的旧项保留，不以本轮成功清空。
@@ -76,8 +78,8 @@ pythonExecutable 先从实际 load_workspace_dependencies 取得并检查版本�
 
 可选聊天归档仅完全成功后使用原生 set_thread_archived；失败保留提示，不删除聊天文件或重跑业务。失败仍有宿主可见反馈，即使 Gmail 不可用。
 
-范围下载完成后，用 `workflow.py download-proof` 读取官方 launcher 返回的 localDirectory/manifest.json 与全部准确文件，核对 dataset、范围、准确门店、文件数、字节数和逐文件 checksum。输入 response、原 intent、claim 返回 identityHash、已验证运行 launcherVersion；可选 bundle requestId。输出 evidence=launcher_transfer 的回执，通过 native.record 提交。只有包装成功而无实际本地文件不能确认；默认 range 不需要服务器下载 jobId 或预先知道 manifestHash。不要改为 manual_resolution。若范围候选返回相似但未选择门店，保留并停止该动作，缩小官方选择／精确 storeId；不声称其属于冻结范围。
+范围下载完成后，用 `workflow.py download-proof` 读取官方 launcher 返回的 localDirectory/manifest.json 与全部准确文件，核对 dataset、范围、准确门店、文件数、字节数和逐文件 checksum。输入 response、原 intent、claim 返回 identityHash、已验证运行 launcherVersion；保留完整的 launcher 本地下载响应。默认 range 不传 requestId，bundle 从最终响应读取 requestId，另传时必须与响应一致。输出 evidence=launcher_transfer 的回执，通过 native.record 提交。只有包装成功而无实际本地文件不能确认；默认 range 不需要服务器下载 jobId 或预先知道 manifestHash。不要改为 manual_resolution。若范围候选返回相似但未选择门店，保留并停止该动作，缩小官方选择／精确 storeId；不声称其属于冻结范围。
 
 评价同步先把本轮唯一完整身份、拟提交 payload、原 existingId 和需保持的 independentRows 保存为 plan.entries；每项带原始解析记录的 sourceIdentity。用 `review-sync-intent` 生成 source/storeNames/window 范围和 observedFactsHash，再 claim/check，实际 `upsert_store_reviews` 放在 withLease 的 external_write 中。所有 `query_store_reviews` 页结果逐份保存后，`native.confirmReviewSync(session,intent,claim,{planPath,readbackPaths,proofInputPath})` 调用真实本地完整字段比较，再提交 smedc_readback；recordIds 为服务返回的 id，不能用 feedbackId。receipt 含同一 identityHash/observedFactsHash/resultHash、匹配数量与 observedAt，没有客户正文，不需要 manual_resolution 或正常运行人工确认。
 
-`native.confirmDownload` 同样调用真实 download-proof：传实际 response、已验证 launcherVersion、可选 requestId 和专属 proofInputPath。本地验证纯事实可在现有动作暂停／租约丢失后核对，但先 get 原动作元数据，不能借此派发新业务操作；服务仍验证当前角色、内容权限及原／现行安装绑定。传输未知时保留原目录与会话，先核对已有本地结果；只读分区的新安全读取可以使用新的读取动作 ID，不给发信／发布绕过去重。
+`native.confirmDownload` 同样调用真实 download-proof：传实际 response、已验证 launcherVersion 和专属 proofInputPath。保留 launcher 生成的原始 manifest、文件名和顺序，勿用二次加工的清单。启用服务端企微周报时，每家冻结门店的经营与菜品数据查询均需覆盖报告周七天，可跨月拆分。两类数据都需有本期分区。本地验证纯事实可在现有动作暂停／租约丢失后核对，但先 get 原动作元数据，不能借此派发新业务操作；服务仍验证当前角色、内容权限及原／现行安装绑定。传输未知时保留原目录与会话，先核对已有本地结果；只读分区的新安全读取可以使用新的读取动作 ID，不给发信／发布绕过去重。

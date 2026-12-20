@@ -36,6 +36,20 @@ def proof(value):
         raise ValueError("Expected official launcher extract")
     manifest = regular(root / "manifest.json")
     metadata = load(manifest)
+    # The launcher includes the bundle request in the final local envelope.
+    # Ordinary range downloads have no server-side download request.
+    request_id = response.get("requestId", value.get("requestId"))
+    if request_id is not None and (
+        not isinstance(request_id, str)
+        or not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", request_id)
+        or value.get("requestId", request_id) != request_id
+    ):
+        raise ValueError("Invalid or conflicting bundle requestId")
+    bundle = metadata.get("version") == 1 and "filter" in metadata
+    if bundle and not request_id:
+        raise ValueError("The verified bundle requires its original requestId")
+    if tuple(map(int, version.split("."))) >= (0, 34, 0) and not bundle and request_id:
+        raise ValueError("A direct range download has no bundle requestId")
     for key in [
         "dataset",
         "enterpriseName",
@@ -129,13 +143,13 @@ def proof(value):
         "totalByteSize": str(byte_count),
         "totalRowCount": str(row_count),
     }
-    if value.get("requestId"):
-        transfer["requestId"] = value["requestId"]
+    if request_id:
+        transfer["requestId"] = request_id
     return {
         "actionId": intent["actionId"],
         "state": "confirmed",
         "evidence": "launcher_transfer",
-        "receiptId": value.get("requestId", intent["actionId"]),
+        "receiptId": request_id or intent["actionId"],
         "resultHash": result_hash,
         "verifiedAt": verified_at,
         "launcherTransfer": transfer,
