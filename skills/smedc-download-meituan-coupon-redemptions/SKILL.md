@@ -49,4 +49,4 @@ description: 企业智脑（SMEDC）美团团购核销明细下载。按收银�
 
 证据文件顶层写 `menuSourceVersion: 2`。在 `expected`、`before`、`after`、`export.scope` 中用 `startDate` 和 `endDate`（YYYY-MM-DD）代替 `date`，`storeNames` 为 1–1,000 个不重复的门店全名。其余采集证据和校验命令同上。每份记录页面全量 `rowCount`，不填 `emptyResult`。原件条件行的“已选N个”或全名列表须匹配。每个声明门店至少有一条明细，重复行保留，合计行除外。保存 `storeDayRows` 与 `missingStoreDays` 逐店日核对。缺失组合须复查，不能推断零条。整店无明细时单独核实该店，再从平台重新导出有数据门店的原件。
 
-批量上传要求正式批准的 launcher 0.33.0 或更新兼容版本，且目标数据集的 `menuSourceVersions` 包含 2。当前 0.33.0 尚未发行，仅可本地校验。获准入库后，由 `smedc-mcp` 使用 `upload_structured_dataset`，传入成功摘要的 `menuSource` 和外层 YYYYMMDD 起止日期。保留原件与幂等键，不带 `workflowAction`，遇到冲突先核对原分区。
+批量上传要求正式批准的 launcher 0.33.0 或更新兼容版本，且目标数据集的 `menuSourceVersions` 包含 2。获准入库后，由 `smedc-mcp` 使用 `upload_structured_dataset`，传入成功摘要的 `menuSource` 和外层 YYYYMMDD 起止日期。保留原件与幂等键，不带 `workflowAction`，遇到冲突先核对原分区。
