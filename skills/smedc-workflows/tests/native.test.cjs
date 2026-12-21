@@ -2713,3 +2713,45 @@ test("review handoff binds the frozen record, has no Gmail dependency and cannot
     controlVersion: 1, ...draft,
   });
 });
+
+test("group review handoff preserves order, validates every row and bounds complete requests", async () => {
+  const calls = [];
+  const native = factory()({
+    mcp__smedc__manage_workflow_run: async (input) => {
+      calls.push(input);
+      return { structuredContent: { runId: "run", workflowId: "wf" } };
+    },
+  });
+  const session = {
+    workflowId: "wf", runId: "run", installationId: "mac", assignmentEpoch: 1, controlVersion: 1,
+    snapshot: { configuration: {
+      type: "meituan-review-operations",
+      publication: { enabled: true, storeNames: ["A", "B"] },
+      wecomNotification: { enabled: true, rules: [{ storeNames: ["A", "B"] }] },
+    } },
+  };
+  const items = Array.from({length: 20}, (_, i) => ({
+    storeName: i % 2 ? "B" : "A", targets: ["ignored"], botId: "ignored",
+    recordId: "record-" + i, syncActionId: "sync-" + i,
+    feedbackId: "feedback-" + i, draft: "draft-" + i,
+  }));
+  for (const invalid of [
+    [], [...items, items[0]], [items[0], items[0]],
+    [items[0], { ...items[1], storeName: "C" }],
+    [items[0], { ...items[1], syncActionId: "" }],
+    [items[0], { ...items[1], draft: "x".repeat(4001) }],
+    items.map((item) => ({ ...item, draft: "\u0001".repeat(4000) })),
+  ]) {
+    await assert.rejects(native.handoffReview(session, invalid), /PERMISSION|Split/);
+  }
+  assert.equal(calls.length, 0);
+  const receipt = await native.handoffReview(session, items);
+  assert.equal(calls.length, 2);
+  assert.deepEqual([...receipt.recordIds], items.map((item) => item.recordId));
+  assert.equal(receipt.recordId, items[0].recordId);
+  const { additionalDrafts, ...first } = JSON.parse(JSON.stringify(calls[1].operation));
+  assert.equal(first.recordId, "record-0");
+  assert.equal(first.storeName, undefined);
+  assert.deepEqual(additionalDrafts, items.slice(1).map(({ recordId, syncActionId, feedbackId, draft }) =>
+    ({ recordId, syncActionId, feedbackId, draft })));
+});

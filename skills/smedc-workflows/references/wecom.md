@@ -45,4 +45,4 @@
 
 按[评价与入库的企微通知规则](business-notifications.md)核对范围及交接时机。
 
-在发布前对每条合格新稿调用 `native.handoffReview(session, {storeName, syncActionId, recordId, feedbackId, draft})`。storeName 使用标准门店名。核对返回的 runId 和 recordId 后保存本轮证据，管理台查看企微回执。
+发布前按本轮清单分批调用 `native.handoffReview(session, items)`。每条为 `{storeName, syncActionId, recordId, feedbackId, draft}`，storeName 使用标准门店名，只在宿主校验。单条仍可直接传对象。核对返回的 runId 及有序 recordIds 后保存各批证据，在管理台查看企微回执。

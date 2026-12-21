@@ -4,7 +4,7 @@
 
 先使用核心技能完成官方安装／安全升级／登录。工作流包最低兼容 launcher 为 manifest 声明的版本；这不是安装批准 pin。核心仍批准较旧版本时，显示“工作流暂不可用，等待官方已验证发布”，不自行装候选版本、npm latest 或改现有 MCP 项。普通 SMEDC 功能继续可用。
 
-工作流包 1.3.0 的指定安装需要 launcher 0.35.0 或更新兼容版。`wecomDelivery.mode=server` 还要求服务 `capability.serverWecom === true`、已保存配置有周一 `effectiveFrom`，且冻结窗口不早于它。旧 1.1.0 和 1.2.0 冻结轮可在升级到 1.3.0 后按原快照续轮，仍按其冻结的 `host` 模式执行，不改为服务端接管。
+工作流包 1.3.0 的指定安装需要 launcher 0.35.0 或更新兼容版。`wecomDelivery.mode=server` 还要求服务 `capability.serverWecom === true`、已保存配置有周一 `effectiveFrom`，且冻结窗口不早于它。旧 1.1.0 和 1.2.0 冻结轮可在升级到 1.3.0 后按原快照续轮，沿用冻结的交付方式。原来是 `host` 的仍由宿主发送，1.2.0 已选 `server` 的仍由服务端接管。
 
 ## 运行组件归属与预检
 

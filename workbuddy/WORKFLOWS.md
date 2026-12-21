@@ -131,7 +131,9 @@ order: `build_query_plan` → official range download → `load_partition_extrac
   delivery. Evaluate each configured channel independently. For enabled mail,
   `wb_mail.py plan` records the blocked stage.
 - For `wecomDelivery.mode="server"` (the WeCom mode WorkBuddy supports), read
-  the frozen snapshot and require workflow package 1.2.0, launcher 0.34.0,
+  the frozen snapshot and preserve its delivery mode on migration. Require
+  at least workflow package 1.2.0 and launcher 0.34.0 for server reports,
+  meeting the installed manifest's higher minimum when applicable,
   `capability.serverWecom === true`, and a report week starting on or after the
   configured Monday `effectiveFrom`. Do not look for a local WeCom CLI, Secret
   or recent conversations, and do not create `wecom` actions. After
