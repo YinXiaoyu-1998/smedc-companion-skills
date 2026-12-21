@@ -99,7 +99,8 @@ scheduled-run reference before collecting.
   store is on the reply whitelist. Never request approval for collection-only rows.
 - `review_sync`: freeze the complete identity, payload and existingId; claim,
   then read back every page and compare full fields before recording.
-- If notification is enabled and eligible drafts exist, record it as **blocked** on this host.
+- Follow the generated WeCom guide for independent review draft handoff and scheduled ingestion summaries. Mail limitations do not block server-side WeCom delivery.
+- If mail notification is enabled and eligible drafts exist, record it as **blocked** on this host.
   `wb_mail.py plan` writes a
   hash-bound local delivery record; no mail is sent and no `email` intent is
   claimed. The frozen workbook and the new-draft list are retained.
@@ -130,7 +131,9 @@ order: `build_query_plan` → official range download → `load_partition_extrac
   delivery. Evaluate each configured channel independently. For enabled mail,
   `wb_mail.py plan` records the blocked stage.
 - For `wecomDelivery.mode="server"` (the WeCom mode WorkBuddy supports), read
-  the frozen snapshot and require workflow package 1.2.0, launcher 0.34.0,
+  the frozen snapshot and preserve its delivery mode on migration. Require
+  at least workflow package 1.2.0 and launcher 0.34.0 for server reports,
+  meeting the installed manifest's higher minimum when applicable,
   `capability.serverWecom === true`, and a report week starting on or after the
   configured Monday `effectiveFrom`. Do not look for a local WeCom CLI, Secret
   or recent conversations, and do not create `wecom` actions. After

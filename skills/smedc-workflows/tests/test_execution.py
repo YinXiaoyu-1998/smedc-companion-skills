@@ -128,9 +128,15 @@ class ExecutionTests(unittest.TestCase):
                     self.assertEqual(tasks[stage]["applicable"], bool(reply_stores))
 
         config["publication"] = {"enabled": True, "storeNames": stores[:2]}
+        config["wecomNotification"] = {"enabled": True, "rules": [
+            {"storeNames": ["B", "C"]}, {"storeNames": ["B"]},
+        ]}
         config["draftNotification"]["enabled"] = False
         tasks = {t["id"]: t for t in plan({"run": run})["tasks"]}
         self.assertFalse(tasks["notify_new_drafts"]["applicable"])
+        self.assertTrue(tasks["handoff_review_drafts"]["applicable"])
+        self.assertEqual(tasks["handoff_review_drafts"]["scope"]["storeNames"], ["B"])
+        self.assertEqual(tasks["handoff_review_drafts"]["dependsOn"], ["workbook"])
         self.assertTrue(tasks["draft"]["applicable"])
         self.assertTrue(tasks["publish_authorized"]["applicable"])
 

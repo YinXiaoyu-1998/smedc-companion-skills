@@ -36,6 +36,7 @@ def daily_scopes(snapshot):
     if config.get("menuVersion") != 1 or snapshot["workflowPackageVersion"] not in {
         "1.1.0",
         "1.2.0",
+        "1.3.0",
     }:
         raise ValueError("Incompatible menu configuration or frozen package")
     start, end = (date.fromisoformat(snapshot["window"][k]) for k in ("startDate", "endDate"))
