@@ -1,4 +1,12 @@
-# 企业微信周报投递（WorkBuddy）
+# 企业微信投递（WorkBuddy）
+
+## 评价新稿与每日入库通知
+
+按[评价与入库的企微通知规则](business-notifications.md)核对范围及交接时机。
+
+通过原生 `manage_workflow_run` 续租，逐条调用同工具 `{workflowId, operation: {kind:"handoff_review", installationId, runId, assignmentEpoch, controlVersion, syncActionId, recordId, feedbackId, draft}}`。确认返回的 workflowId 与 runId 一致。不要调用 Codex 的本地适配器。
+
+## 周报投递
 
 自然周驾驶舱支持企业微信单聊和群聊。WorkBuddy 支持 `wecomDelivery.mode=server` 的企业智脑服务端接管；旧 `host` 模式依赖 Codex 原生定时运行入口，在 WorkBuddy 不执行，配置打开该模式时请在企业智脑的「自动任务」页把工作流指定给已验证的 Codex 安装。两种模式随冻结轮次快照，不能互改；Gmail 与企微仍相互独立。
 

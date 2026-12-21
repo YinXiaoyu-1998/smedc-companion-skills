@@ -27,6 +27,6 @@ description: >-
    服务端企微（冻结的 `wecomDelivery.mode=server`）在 verify_final 后用同一最终 HTML 的摘要走原生
    `manage_workflow_run.handoff_weekly`，读回 `wecomHandoff`；不依赖本机企微 CLI。旧 `host` 模式在
    WorkBuddy 不执行，应转交已验证的 Codex 安装。
-7. 自动任务按中央业务设置运行。按采集范围入库。只有启用自动回复的白名单门店可拟稿、列入新稿通知和自动发布，其他门店不提醒审批。
+7. 每日入库及评价新稿的企微投递读 [企业微信](references/wecom.md)，邮件受限不影响服务端企微。自动任务按中央业务设置运行。按采集范围入库。只有启用自动回复的白名单门店可拟稿、列入新稿通知和自动发布，其他门店不提醒审批。
 
 正常完成只留简短结果；需要人工处理时指出精确缺项。

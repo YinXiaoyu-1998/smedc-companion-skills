@@ -100,4 +100,4 @@ const state = await native.restoreMachine(
 
 复用中央保存的企微配置、原动作和回执历史。在新机的既有安装或专属工作目录按[企业微信](wecom.md)为中央已选的同一业务机器人重新做官方 Bot ID＋Secret 交互授权。确认指定安装切换后，刷新并核对精确会话身份和可达状态。凭据仍由本机官方 CLI 管理。缺失的会话请在企微恢复后刷新；选用其他机器人或目标在管理台保存对应投递设置。已确认和未知的投递沿用中央状态。
 
-`wecomDelivery.mode=server` 的企微连接、密钥、绑定与逐部分交付都在企业智脑服务端，不随换机迁移：新机不需要、也不得重新做本机 CLI 授权或写入 `wecomDiscovery`。装好 1.2.0 与 launcher 0.34.0、完成安装接管并沿用原 runId 恢复即可；已有 `wecomHandoff` 直接读回，不能为换机重新上传或改摘要。旧 host 模式仍按上段处理。
+`wecomDelivery.mode=server` 的企微连接、密钥、绑定与逐部分交付都在企业智脑服务端，不随换机迁移：新机不需要、也不得重新做本机 CLI 授权或写入 `wecomDiscovery`。装好 1.3.0 与 launcher 0.35.0、完成安装接管并沿用原 runId 恢复即可；已有 `wecomHandoff` 直接读回，不能为换机重新上传或改摘要。旧 host 模式仍按上段处理。

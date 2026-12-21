@@ -99,7 +99,8 @@ scheduled-run reference before collecting.
   store is on the reply whitelist. Never request approval for collection-only rows.
 - `review_sync`: freeze the complete identity, payload and existingId; claim,
   then read back every page and compare full fields before recording.
-- If notification is enabled and eligible drafts exist, record it as **blocked** on this host.
+- Follow the generated WeCom guide for independent review draft handoff and scheduled ingestion summaries. Mail limitations do not block server-side WeCom delivery.
+- If mail notification is enabled and eligible drafts exist, record it as **blocked** on this host.
   `wb_mail.py plan` writes a
   hash-bound local delivery record; no mail is sent and no `email` intent is
   claimed. The frozen workbook and the new-draft list are retained.

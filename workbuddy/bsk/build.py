@@ -237,7 +237,7 @@ description: >-
    服务端企微（冻结的 `wecomDelivery.mode=server`）在 verify_final 后用同一最终 HTML 的摘要走原生
    `manage_workflow_run.handoff_weekly`，读回 `wecomHandoff`；不依赖本机企微 CLI。旧 `host` 模式在
    WorkBuddy 不执行，应转交已验证的 Codex 安装。
-7. 自动任务按中央业务设置运行。按采集范围入库。只有启用自动回复的白名单门店可拟稿、列入新稿通知和自动发布，其他门店不提醒审批。
+7. 每日入库及评价新稿的企微投递读 [企业微信](references/wecom.md)，邮件受限不影响服务端企微。自动任务按中央业务设置运行。按采集范围入库。只有启用自动回复的白名单门店可拟稿、列入新稿通知和自动发布，其他门店不提醒审批。
 
 正常完成只留简短结果；需要人工处理时指出精确缺项。
 """
@@ -389,7 +389,15 @@ SECTION_REPLACEMENTS = {
 FULL_FILE_REPLACEMENTS = {
     "smedc-workflows/browser.md": WORKFLOW_BROWSER_REF,
     "smedc-workflows/gmail.md": HOST_REF_NOTE,
-    "smedc-workflows/wecom.md": """# 企业微信周报投递（WorkBuddy）
+    "smedc-workflows/wecom.md": """# 企业微信投递（WorkBuddy）
+
+## 评价新稿与每日入库通知
+
+按[评价与入库的企微通知规则](business-notifications.md)核对范围及交接时机。
+
+通过原生 `manage_workflow_run` 续租，逐条调用同工具 `{workflowId, operation: {kind:"handoff_review", installationId, runId, assignmentEpoch, controlVersion, syncActionId, recordId, feedbackId, draft}}`。确认返回的 workflowId 与 runId 一致。不要调用 Codex 的本地适配器。
+
+## 周报投递
 
 自然周驾驶舱支持企业微信单聊和群聊。WorkBuddy 支持 `wecomDelivery.mode=server` 的企业智脑服务端接管；旧 `host` 模式依赖 Codex 原生定时运行入口，在 WorkBuddy 不执行，配置打开该模式时请在企业智脑的「自动任务」页把工作流指定给已验证的 Codex 安装。两种模式随冻结轮次快照，不能互改；Gmail 与企微仍相互独立。
 

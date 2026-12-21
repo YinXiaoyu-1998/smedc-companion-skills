@@ -13,6 +13,8 @@
   const now = () => new Date().toISOString();
   const pythonExecutable = options.pythonExecutable ?? "python3";
   const menuPackageVersion = "1.1.0";
+  const notificationPackageVersion = "1.3.0";
+  const notificationLauncherVersion = "0.35.0";
   const serverWecomPackageVersion = "1.2.0";
   const menuLauncherVersion = "0.32.0";
   const serverWecomLauncherVersion = "0.34.0";
@@ -658,6 +660,7 @@
     if (installation?.state !== "enabled" || !installation.hostSnapshot)
       throw new Error("Enabled installation with recorded host required");
     const minimumLauncher =
+      packageVersion === notificationPackageVersion ? notificationLauncherVersion :
       packageVersion === serverWecomPackageVersion ? serverWecomLauncherVersion :
       packageVersion === menuPackageVersion ? menuLauncherVersion : null;
     if (minimumLauncher && !versionAtLeast(installation.launcherVersion, minimumLauncher))
@@ -881,6 +884,9 @@
     const upgradingLegacyRun =
       (input.packageVersion === menuPackageVersion &&
         /^1\.0\.(?:0|[1-9][0-9]*)$/.test(pinnedVersion ?? "")) ||
+      (input.packageVersion === notificationPackageVersion &&
+        (pinnedVersion === serverWecomPackageVersion || pinnedVersion === menuPackageVersion ||
+          /^1\.0\.(?:0|[1-9][0-9]*)$/.test(pinnedVersion ?? ""))) ||
       (input.packageVersion === serverWecomPackageVersion &&
         (pinnedVersion === menuPackageVersion ||
           /^1\.0\.(?:0|[1-9][0-9]*)$/.test(pinnedVersion ?? "")));
@@ -1586,6 +1592,28 @@
         outcome: "sent",
       },
     };
+  }
+  async function handoffReview(session, item) {
+    const config = session.snapshot?.configuration;
+    const { storeName, feedbackId, syncActionId, recordId, draft } = item;
+    if (session.leaseLost || config?.type !== "meituan-review-operations" ||
+        !config.publication?.enabled || !config.publication.storeNames.includes(storeName) ||
+        !config.wecomNotification?.enabled ||
+        !config.wecomNotification.rules.some((rule) => rule.storeNames.includes(storeName)) ||
+        ![syncActionId, recordId, feedbackId, draft].every((s) => typeof s === "string" && s.trim()))
+      throw new Error("WORKFLOW_PERMISSION_DENIED: verified new review and destination required");
+    const binding = bind(session);
+    await mcp("manage_workflow_run", {
+      workflowId: session.workflowId, operation: { kind: "renew", ...binding },
+    });
+    const result = await mcp("manage_workflow_run", {
+      workflowId: session.workflowId,
+      operation: { kind: "handoff_review", ...binding, syncActionId, recordId, feedbackId, draft },
+    });
+    if (result.runId !== session.runId || result.workflowId !== session.workflowId)
+      throw new Error("WORKFLOW_ACTION_UNKNOWN: mismatched review handoff");
+    // A server handoff is not proof that the provider delivered the message.
+    return { runId: session.runId, recordId, syncActionId, accepted: true };
   }
   async function sendEmail(session, intent, mail) {
     if (
@@ -2911,6 +2939,7 @@
     reconcileMenu,
     findUploadJob,
     syncJobHistory,
+    handoffReview,
     sendEmail,
     reconcileEmail,
     deliverWeeklyReport,

@@ -58,6 +58,7 @@ pythonExecutable 先从实际 load_workspace_dependencies 取得并检查版本�
 
    `wecomDelivery.mode=server` 的企微周报不走 `wecom` 动作：服务会拒绝本地企微 intent。它在 `verify_final` 后用同一摘要调用官方 `manage_workflow_run` 的 `handoff_weekly`，并只读回 `get_workflow_status.runs[].wecomHandoff`。`host` 模式的原 `wecom` 动作不变。
 5. 原业务技能执行来源读取／导出、上传、评价与报告阶段。每一范围边界落盘，保留导出任务 ID 和来源完整筛选；故障只阻塞相关数据类／来源／邮件阶段。浏览器超时先读回原导出任务，不重复创建。
+   评价企微用 [新稿交接](wecom.md) 的 `native.handoffReview`，每日入库通知由服务端随定时运行的最终 finish 登记。两者均不得创建本机企微动作。
 6. 动作结果独立记录：accepted/queued/processing 不是完成；上传必须 published/applied，评价须核对准确来源身份及真实完整商家回复，邮件须已发送原件读回。`native.record` 只提交匹配 intent 的有限回执；外部请求结果不明记 unknown。正文或 artifact 重生成不换去重身份，通知按每评价×收件人保留声明，不能靠重分批次绕过去重。
 7. 已有 intent/unknown/confirmed 的 claim 返回不可重放。先按 action 状态和原 provider 标记／jobId 核对，确认成功才记录；未找到邮件不是未发送证明。明确未执行的失败才允许同一逻辑动作重试。需人工核对的旧项保留，不以本轮成功清空。
 8. 完成时 record_summary / `native.closeRun`，真实结果区分 succeeded、partial、needs_attention、failed、unknown；不把独立阶段成功说成整轮成功。报告和原件按下方规则处理；最后释放本机锁。中断保留锁和精确续跑依据，先核对旧轮状态再恢复，不并行开启第二轮。

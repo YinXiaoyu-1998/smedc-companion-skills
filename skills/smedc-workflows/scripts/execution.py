@@ -9,7 +9,7 @@ import re
 from workflow import digest, manifest, regular
 
 
-REPLY_STAGES = {"draft", "notify_new_drafts", "publish_authorized"}
+REPLY_STAGES = {"draft", "notify_new_drafts", "handoff_review_drafts", "publish_authorized"}
 
 
 def plan(value):
@@ -76,11 +76,19 @@ def plan(value):
                 applicable = bool(scope["storeNames"])
                 if stage == "notify_new_drafts":
                     applicable = applicable and config.get("draftNotification", {}).get("enabled", False)
+                elif stage == "handoff_review_drafts":
+                    # Both channels refer to the same frozen drafts. A blocked
+                    # mailbox cannot suppress delivery to configured conversations.
+                    delivery = config.get("wecomNotification", {})
+                    chosen = {s for rule in delivery.get("rules", []) for s in rule["storeNames"]}
+                    scope["storeNames"] = [s for s in scope["storeNames"] if s in chosen]
+                    applicable = delivery.get("enabled", False) and bool(scope["storeNames"])
+                    dependencies = ["workbook"]
                 elif stage == "publish_authorized":
                     # Mail failure must not block publication or synchronization.
                     dependencies = ["workbook"]
             elif stage == "archive_complete_run":
-                dependencies = ["sync_and_readback", "notify_new_drafts"]
+                dependencies = ["sync_and_readback", "notify_new_drafts", "handoff_review_drafts"]
             add(stage, stage, scope, dependencies, applicable)
             previous = [stage]
     else:

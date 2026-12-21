@@ -2683,3 +2683,33 @@ test("a recovered server handoff never re-freezes changed bytes or falls back to
   assert.equal(f.handoffCalls, 0);
   assert.equal(f.actionCalls, 0);
 });
+
+test("review handoff binds the frozen record, has no Gmail dependency and cannot override recipients", async () => {
+  const calls = [];
+  const native = factory()({
+    mcp__smedc__manage_workflow_run: async (input) => {
+      calls.push(input);
+      return { structuredContent: { runId: "run", workflowId: "workflow" } };
+    },
+  });
+  const session = {
+    workflowId: "workflow", runId: "run", installationId: "mac", assignmentEpoch: 1, controlVersion: 1,
+    snapshot: { configuration: {
+      type: "meituan-review-operations",
+      publication: { enabled: true, storeNames: ["A", "B"] },
+      draftNotification: { enabled: false },
+      wecomNotification: { enabled: true, rules: [{ storeNames: ["A"] }] },
+    } },
+  };
+  const draft = { recordId: "row", syncActionId: "sync", feedbackId: "feedback", draft: "reply" };
+  await assert.rejects(native.handoffReview(session, { ...draft, storeName: "B" }), /PERMISSION/);
+  assert.equal(calls.length, 0);
+  const outcome = await native.handoffReview(session, { ...draft, storeName: "A", botId: "wrong" });
+  assert.equal(outcome.accepted, true);
+  assert.equal(calls.length, 2);
+  assert.equal(calls[0].operation.kind, "renew");
+  assert.deepEqual(JSON.parse(JSON.stringify(calls[1].operation)), {
+    kind: "handoff_review", runId: "run", installationId: "mac", assignmentEpoch: 1,
+    controlVersion: 1, ...draft,
+  });
+});
