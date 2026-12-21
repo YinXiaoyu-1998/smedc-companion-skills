@@ -9,6 +9,7 @@
 | --- | --- | --- |
 | [smedc-workflows](skills/smedc-workflows/SKILL.md) | 企业智脑-工作流 | 分别选择每日入库、评价或自然周驾驶舱；包含版本化 Codex／Gmail 适配、准备检查、完整分批迁移与恢复。需要兼容服务与 launcher 已发布；安装不会启用任务。 |
 | [smedc-business-analysis](skills/smedc-business-analysis/SKILL.md) | 企业智脑-全景驾驶舱 | 基于受权的企业智脑数据生成经营诊断和企业全景驾驶舱 HTML（自然周或自然月）；需要核心 Skill 和已认证会话。 |
+| [smedc-site-selection](skills/smedc-site-selection/SKILL.md) | 企业智脑-餐饮选址报告 | 结合可比店、现场与公开证据，测算租金上限、经营门槛及资金缺口，生成可试算的离线 HTML。需要 Node.js 20+。读取企业智脑营业分区另需核心 Skill、授权会话及 Python 3.11+。 |
 | [smedc-delivery-ledger](skills/smedc-delivery-ledger/SKILL.md) | 企业智脑-配送台账 | 原始收货单上传、关联检疫照片、服务端每日 PDF／ZIP 交付；需要核心 Skill 及归档交付启用，不在本地生成台账。 |
 | [smedc-inspection](skills/smedc-inspection/SKILL.md) | 企业智脑-门店巡检 | 读取和填报授权巡检卷、附现场照片、创建生效模板或保存草稿。按实际动作核对所需工具，以及当前门店填写或模板管理权限。 |
 | [smedc-restaurant-pos-cleaning](skills/smedc-restaurant-pos-cleaning/SKILL.md) | 企业智脑-菜单分析数据准备 | 菜单分析数据准备。核对用户指定的 POS 附件或企业智脑授权下载，生成单店事实。单独整理时交付 Excel。 |
