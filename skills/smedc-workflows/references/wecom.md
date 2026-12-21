@@ -6,7 +6,7 @@
 
 ## 服务端模式（wecomDelivery.mode=server）
 
-1. 机器人连接、密钥、配对和接收范围只在企业智脑管理端维护。工作流详情的 `serverWecomDiscovery` 是已按当前门店过滤的候选（`installationId: "server"`），不是本机发现，也不要写入 `wecomDiscovery`。
+1. 管理员在「管理设置 → 第三方接入」选择业务企业，接入机器人、绑定群聊或单聊并验证。绑定不选择门店。管理员在「自动任务 → 企业全景驾驶舱（自然周）」决定整份报告发给哪些会话。工作流详情的 `serverWecomDiscovery` 返回本企业已绑定且验证可用的候选（`installationId: "server"`），不是本机发现，也不要写入 `wecomDiscovery`。
 2. 本模式不需要本机企微 CLI、Secret、官方企微 Skill 或近期会话检查：不调用 `wecom-cli`、`native.prepareWecomBot`、`native.probeWecom`、`native.refreshWecom`，也不创建 `wecom` 动作 intent 或回执。`workflow.py readiness` 传 `wecomMode: "server"`，检查结果不会包含 `wecom_cli`、`wecom_identity`、`wecom_targets`。旧 host 模式仍按原要求检查。
 3. 报告生成和 `verify_final` 不变。调用 `native.deliverWeeklyReport(session, {workspaceRoot, reportPath, verifiedArtifactHash, email})`，`email` 仅在开启邮件时提供。最终 HTML 的同一 SHA-256 用于邮件和服务端交接。
 4. 适配器先读 `get_workflow_status` 的 `runs[].wecomHandoff`：同摘要接管已存在则复用，不重复上传。只有原轮明确为无摘要的 pending 且仍有权执行，才调用官方 `manage_workflow_run` 的 `handoff_weekly` 分支：`{kind:"handoff_weekly", installationId, runId, assignmentEpoch, controlVersion, artifactHash, filePath}`，`filePath` 是长期留存目录中最终 HTML 的绝对路径。服务端重算摘要、校验本轮绑定、冻结范围与当前权限并建立逐目标预期。

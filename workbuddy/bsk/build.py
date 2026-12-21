@@ -393,7 +393,7 @@ FULL_FILE_REPLACEMENTS = {
 
 自然周驾驶舱支持企业微信单聊和群聊。WorkBuddy 支持 `wecomDelivery.mode=server` 的企业智脑服务端接管；旧 `host` 模式依赖 Codex 原生定时运行入口，在 WorkBuddy 不执行，配置打开该模式时请在企业智脑的「自动任务」页把工作流指定给已验证的 Codex 安装。两种模式随冻结轮次快照，不能互改；Gmail 与企微仍相互独立。
 
-服务端模式要求工作流包 1.2.0、launcher 0.34.0、服务 `capability.serverWecom === true`，且冻结窗口起始日不早于配置的 `effectiveFrom`（周一）。机器人和绑定在企业智脑管理端维护；工作流详情的 `serverWecomDiscovery`（installationId 为 server）只是候选，不写入本机 wecomDiscovery。此模式不检查本机 wecom_cli、wecom_identity、wecom_targets，不调用 wecom-cli、prepareWecomBot、probeWecom 或 refreshWecom，也不创建 `wecom` 动作。
+服务端模式要求工作流包 1.2.0、launcher 0.34.0、服务 `capability.serverWecom === true`，且冻结窗口起始日不早于配置的 `effectiveFrom`（周一）。管理员在「管理设置 → 第三方接入」管理机器人和会话，绑定不选择门店。在「自动任务 → 企业全景驾驶舱（自然周）」选择整份报告的接收会话。工作流详情的 `serverWecomDiscovery`（installationId 为 server）只是候选，不写入本机 wecomDiscovery。此模式不检查本机 wecom_cli、wecom_identity、wecom_targets，不调用 wecom-cli、prepareWecomBot、probeWecom 或 refreshWecom，也不创建 `wecom` 动作。
 
 `verify_final` 后仍由本机保存唯一最终 HTML 和它的 SHA-256。调用原生 `mcp__smedc__manage_workflow_run` 前先读 `get_workflow_status` 的 `runs[].wecomHandoff`：同摘要已接管就复用，不再上传。仅当原轮明确为无摘要的 pending 且仍有权执行时调用以下操作。
 
