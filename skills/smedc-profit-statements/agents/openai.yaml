@@ -1,0 +1,4 @@
+interface:
+  display_name: "企业智脑-门店利润表"
+  short_description: "本地清洗多种门店月度利润表，核对门店归属和科目，向企业智脑提交标准数据并回查"
+  default_prompt: "请用 $smedc-profit-statements 识别这些门店利润表并将标准化月报写入企业智脑。"
