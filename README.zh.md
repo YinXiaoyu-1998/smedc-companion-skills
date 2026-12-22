@@ -11,6 +11,7 @@
 | [smedc-business-analysis](skills/smedc-business-analysis/SKILL.md) | 企业智脑-全景驾驶舱 | 基于受权的企业智脑数据生成经营诊断和企业全景驾驶舱 HTML（自然周或自然月）；需要核心 Skill 和已认证会话。 |
 | [smedc-delivery-ledger](skills/smedc-delivery-ledger/SKILL.md) | 企业智脑-配送台账 | 原始收货单上传、关联检疫照片、服务端每日 PDF／ZIP 交付；需要核心 Skill 及归档交付启用，不在本地生成台账。 |
 | [smedc-inspection](skills/smedc-inspection/SKILL.md) | 企业智脑-门店巡检 | 读取和填报授权巡检卷、附现场照片、创建生效模板或保存草稿。按实际动作核对所需工具，以及当前门店填写或模板管理权限。 |
+| [smedc-profit-statements](skills/smedc-profit-statements/SKILL.md) | 企业智脑-门店利润表 | 本地解析 XLS/XLSX，按门店 UUID 提交标准月报并回查。需要兼容的核心技能、服务和财务授权。 |
 | [smedc-restaurant-pos-cleaning](skills/smedc-restaurant-pos-cleaning/SKILL.md) | 企业智脑-菜单分析数据准备 | 菜单分析数据准备。核对用户指定的 POS 附件或企业智脑授权下载，生成单店事实。单独整理时交付 Excel。 |
 | [smedc-menu-profit-diagnosis-sop](skills/smedc-menu-profit-diagnosis-sop/SKILL.md) | 企业智脑-菜单盈利结构诊断 | 菜单盈利结构诊断。按营业额、毛利额、点单与价格带分析产品和板块。 |
 | [smedc-yishuai-jiujiang-design](skills/smedc-yishuai-jiujiang-design/SKILL.md) | 企业智脑-一帅九将产品结构设计 | 一帅九将。比较核心菜品组合、同桌联动、桌型消费与日销目标。 |
@@ -94,6 +95,7 @@ cp -R /tmp/smedc-companion-skills/skills/smedc-workflows ~/.agents/skills/smedc-
 cp -R /tmp/smedc-companion-skills/skills/smedc-business-analysis ~/.agents/skills/smedc-business-analysis
 cp -R /tmp/smedc-companion-skills/skills/smedc-delivery-ledger ~/.agents/skills/smedc-delivery-ledger
 cp -R /tmp/smedc-companion-skills/skills/smedc-inspection ~/.agents/skills/smedc-inspection
+cp -R /tmp/smedc-companion-skills/skills/smedc-profit-statements ~/.agents/skills/smedc-profit-statements
 cp -R /tmp/smedc-companion-skills/skills/smedc-restaurant-pos-cleaning ~/.agents/skills/smedc-restaurant-pos-cleaning
 cp -R /tmp/smedc-companion-skills/skills/smedc-menu-profit-diagnosis-sop ~/.agents/skills/smedc-menu-profit-diagnosis-sop
 cp -R /tmp/smedc-companion-skills/skills/smedc-yishuai-jiujiang-design ~/.agents/skills/smedc-yishuai-jiujiang-design
@@ -146,6 +148,7 @@ cp -R /tmp/smedc-companion-skills/skills/smedc-reply-meituan-reviews ~/.agents/s
 
 ```bash
 python3 -m pip install -r skills/smedc-business-analysis/requirements-dev.txt -r skills/smedc-reply-meituan-reviews/requirements-dev.txt -r skills/smedc-workflows/requirements-dev.txt
+python3 -m pip install -r skills/smedc-profit-statements/requirements.txt
 python3 scripts/validate_all_skills.py
 ```
 

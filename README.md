@@ -12,6 +12,7 @@ Each `skills/<name>/` subtree owns its guidance, references, scripts, configurat
 | [smedc-business-analysis](skills/smedc-business-analysis/SKILL.md) | Operating diagnosis and the weekly or monthly Enterprise Cockpit in offline HTML from authorized SMEDC data; requires the core Skill and an authenticated session. |
 | [smedc-delivery-ledger](skills/smedc-delivery-ledger/SKILL.md) | Original receipt uploads, linked quarantine photos and service-generated daily PDF/ZIP delivery; requires the core Skill and enabled archive delivery. No local ledger generation. |
 | [smedc-inspection](skills/smedc-inspection/SKILL.md) | Read and fill authorized inspection sheets, attach photos, and create active or draft templates. Check the tools required for the requested action and the current store or template permission. |
+| [smedc-profit-statements](skills/smedc-profit-statements/SKILL.md) | Prepare local XLS/XLSX monthly statements, submit approved metrics by store UUID and verify persisted data. Requires compatible core, service and financial grants. |
 | [smedc-restaurant-pos-cleaning](skills/smedc-restaurant-pos-cleaning/SKILL.md) | Prepare one store’s menu facts from selected POS files or authorized SMEDC downloads. Export Excel for standalone data preparation. |
 | [smedc-menu-profit-diagnosis-sop](skills/smedc-menu-profit-diagnosis-sop/SKILL.md) | Diagnose revenue, gross profit, ordering patterns and price bands by product and section. |
 | [smedc-yishuai-jiujiang-design](skills/smedc-yishuai-jiujiang-design/SKILL.md) | Compare lead dishes and supporting lineups, order overlap, party sizes and daily volume targets. |
@@ -99,6 +100,7 @@ cp -R /tmp/smedc-companion-skills/skills/smedc-workflows ~/.agents/skills/smedc-
 cp -R /tmp/smedc-companion-skills/skills/smedc-business-analysis ~/.agents/skills/smedc-business-analysis
 cp -R /tmp/smedc-companion-skills/skills/smedc-delivery-ledger ~/.agents/skills/smedc-delivery-ledger
 cp -R /tmp/smedc-companion-skills/skills/smedc-inspection ~/.agents/skills/smedc-inspection
+cp -R /tmp/smedc-companion-skills/skills/smedc-profit-statements ~/.agents/skills/smedc-profit-statements
 cp -R /tmp/smedc-companion-skills/skills/smedc-restaurant-pos-cleaning ~/.agents/skills/smedc-restaurant-pos-cleaning
 cp -R /tmp/smedc-companion-skills/skills/smedc-menu-profit-diagnosis-sop ~/.agents/skills/smedc-menu-profit-diagnosis-sop
 cp -R /tmp/smedc-companion-skills/skills/smedc-yishuai-jiujiang-design ~/.agents/skills/smedc-yishuai-jiujiang-design
@@ -158,6 +160,7 @@ section in each Skill.
 
 ```bash
 python3 -m pip install -r skills/smedc-business-analysis/requirements-dev.txt -r skills/smedc-reply-meituan-reviews/requirements-dev.txt -r skills/smedc-workflows/requirements-dev.txt
+python3 -m pip install -r skills/smedc-profit-statements/requirements.txt
 python3 scripts/validate_all_skills.py
 ```
 
