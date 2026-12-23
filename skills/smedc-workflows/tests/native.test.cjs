@@ -2843,3 +2843,151 @@ test("group review handoff preserves order, validates every row and bounds compl
   assert.deepEqual(additionalDrafts, items.slice(1).map(({ recordId, syncActionId, feedbackId, draft }) =>
     ({ recordId, syncActionId, feedbackId, draft })));
 });
+
+const dailySession = {
+  workflowId: "daily", runId: "day", installationId: "mac",
+  controlVersion: 1, assignmentEpoch: 2,
+  snapshot: { workflowType: "meituan-daily-ingestion" },
+};
+function dailySummary(count) {
+  return {
+    phase: "finished", status: "succeeded", cleanup: "retained", unresolved: [],
+    observations: Array.from({ length: count }, (_, i) => ({
+      dataset: "business", date: "2026-12-22", status: "confirmed", storeName: "门店" + i,
+    })),
+  };
+}
+function summaryDigest(summary) {
+  const sorted = JSON.stringify(summary, (_, value) =>
+    value && typeof value === "object" && !Array.isArray(value)
+      ? Object.fromEntries(Object.keys(value).sort().map((key) => [key, value[key]]))
+      : value);
+  return require("node:crypto").createHash("sha256").update(sorted).digest("hex");
+}
+function summaryFixture(summary, { intercept, changeRead, pageSize = 71 } = {}) {
+  const writes = [], reads = [];
+  const summaryHash = summaryDigest(summary);
+  const totalItems = summary.observations.length + summary.unresolved.length;
+  function view(offset, finished = true) {
+    const end = Math.min(offset + pageSize, totalItems);
+    const split = summary.observations.length;
+    return {
+      id: "day", runId: "day", workflowId: "daily", installationId: "mac",
+      finishedAt: finished ? "2026-12-23T00:01:00Z" : null, status: summary.status,
+      summary: {
+        ...summary, observations: summary.observations.slice(offset, end),
+        unresolved: summary.unresolved.slice(Math.max(0, offset - split), Math.max(0, end - split)),
+      },
+      summaryPage: { summaryHash, totalItems, offset, nextOffset: end < totalItems ? end : null },
+    };
+  }
+  let finished = false;
+  const native = factory()({
+    mcp__smedc__manage_workflow_run: async ({ workflowId, operation }) => {
+      writes.push(operation);
+      assert.equal(workflowId, "daily");
+      assert.equal(operation.runId, "day");
+      assert.equal(operation.installationId, "mac");
+      const batch = operation.summaryBatch;
+      if (!batch) return { summary: operation.summary };
+      assert.equal(batch.summaryHash, summaryHash);
+      assert.equal(batch.totalItems, totalItems);
+      assert.ok(Buffer.byteLength(JSON.stringify(operation.summary)) <= 262144);
+      assert.ok(operation.summary.observations.length + operation.summary.unresolved.length <= 100);
+      finished = operation.kind === "finish";
+      const ack = batch.index + 1 < batch.pageCount
+        ? { runId: "day", summaryBatch: { ...batch } } : view(0, finished);
+      return intercept ? intercept(ack, operation) : ack;
+    },
+    mcp__smedc__get_workflow_status: async ({ workflowId, runId, summaryPage }) => {
+      reads.push(summaryPage);
+      assert.equal(workflowId, "daily");
+      assert.equal(runId, "day");
+      if (summaryPage) assert.equal(summaryPage.summaryHash, summaryHash);
+      const row = view(summaryPage?.offset ?? 0, finished);
+      return { workflowId, runs: [changeRead ? changeRead(row) : row] };
+    },
+  });
+  return { native, writes, reads };
+}
+test("daily summaries use bounded writes and independently paged, verified readback", async () => {
+  for (const count of [100, 120, 1001]) {
+    const summary = dailySummary(count);
+    const { native, writes, reads } = summaryFixture(summary);
+    const result = await native.closeRun(dailySession, summary);
+    assert.equal(summaryDigest(result.summary), summaryDigest(summary));
+    assert.equal(writes.length, Math.ceil(count / 100));
+    assert.equal(writes.filter((op) => op.kind === "finish").length, 1);
+    assert.equal(writes.at(-1).kind, "finish");
+    assert.equal(summaryDigest(writes.flatMap((op) => op.summary.observations)),
+      summaryDigest(summary.observations));
+    if (count === 100) {
+      assert.equal(writes[0].summaryBatch, undefined);
+      assert.equal(reads.length, 0);
+    } else {
+      assert.equal(reads.length, Math.ceil(count / 71) - 1);
+      writes.forEach((op, index) => {
+        assert.equal(op.summaryBatch.index, index);
+        assert.equal(op.summaryBatch.pageCount, writes.length);
+        assert.equal(op.summaryBatch.target, "finish");
+      });
+    }
+  }
+});
+test("daily recordSummary splits on UTF-8 byte size, keeping observations before issues", async () => {
+  const summary = {
+    ...dailySummary(3), phase: "preparing", status: "running",
+    unresolved: Array.from({ length: 60 }, () => ({
+      code: "WORKFLOW_SOURCE_UNAVAILABLE", nextStep: "核".repeat(1900),
+    })),
+  };
+  const { native, writes } = summaryFixture(summary, { pageSize: 30 });
+  const result = await native.recordSummary(dailySession, summary);
+  assert.equal(summaryDigest(result.summary), summaryDigest(summary));
+  assert.equal(writes.length, 2);
+  assert.ok(writes.every((op) => op.kind === "record_summary" && op.summaryBatch.target === op.kind));
+  assert.equal(writes[1].summary.observations.length, 0);
+  assert.equal(writes.flatMap((op) => op.summary.unresolved).length, 60);
+});
+test("daily batching stops before finish on invalid acknowledgement or unsupported launcher", async () => {
+  for (const intercept of [
+    (ack) => ({ ...ack, runId: "another" }),
+    (ack) => ({ ...ack, summaryBatch: { ...ack.summaryBatch, index: 9 } }),
+    () => { throw new Error("MCP -32602"); },
+  ]) {
+    const summary = dailySummary(120);
+    const { native, writes } = summaryFixture(summary, { intercept });
+    await assert.rejects(native.closeRun(dailySession, summary));
+    assert.equal(writes.length, 1);
+    assert.equal(writes[0].kind, "record_summary");
+  }
+});
+test("daily summary rejects missing, corrupt, out-of-order, cross-run and changed pages", async () => {
+  for (const changeRead of [
+    (row) => ({ ...row, summaryPage: undefined }),
+    (row) => ({ ...row, id: "another" }),
+    (row) => ({ ...row, summaryPage: { ...row.summaryPage, offset: 0 } }),
+    (row) => ({ ...row, summaryPage: { ...row.summaryPage, summaryHash: "f".repeat(64) } }),
+    (row) => ({ ...row, summary: { ...row.summary, observations: row.summary.observations.slice(1) } }),
+    (row) => ({ ...row, summary: { ...row.summary, observations: row.summary.observations.toReversed() } }),
+  ]) {
+    const summary = dailySummary(120);
+    const { native, writes } = summaryFixture(summary, { changeRead });
+    await assert.rejects(native.closeRun(dailySession, summary));
+    assert.equal(writes.length, 2);
+  }
+});
+test("lost final acknowledgement reconciles the same finished daily run without replay", async () => {
+  const summary = dailySummary(120);
+  const { native, writes, reads } = summaryFixture(summary, {
+    intercept(ack, op) {
+      if (op.kind === "finish") throw new Error("transport interrupted");
+      return ack;
+    },
+  });
+  const result = await native.closeRun(dailySession, summary);
+  assert.ok(result.finishedAt);
+  assert.equal(summaryDigest(result.summary), summaryDigest(summary));
+  assert.equal(writes.length, 2);
+  assert.equal(reads[0], undefined);
+});

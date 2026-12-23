@@ -4,7 +4,7 @@
 
 `native-adapters.js` 是一个无依赖函数表达式，可在提供实际 `tools` 的宿主 JavaScript 执行环境中求值得到工厂。它直接调用已发现的官方 MCP、Codex 与 Gmail 工具，没有 HTTP、凭据或替代 MCP 客户端。首版只绑定核心已验证的 canonical smedc 入口：officialBinding={entryName:smedc,namespace:mcp__smedc__,serviceOrigin:官方origin}。由核心安装／登录核实后传入，不来自企业配置；其他命名空间、缺失绑定或跨服务器同名后缀一律拒绝，不猜第一个匹配。
 
-先通过本地文件工具读取安装锁哈希已核对的完整脚本；例如 Codex functions.exec 以安全单引号转义的 adapterPath 调用 exec_command 读取，max_output_tokens 设30000，检查退出码及无截断后 store('workflowAdapterSource',result.output)，只输出加载字节数。不要将模块全文打印到聊天。下一次调用：
+先通过本地文件工具读取安装锁哈希已核对的完整脚本；例如 Codex functions.exec 以安全单引号转义的 adapterPath 调用 exec_command 读取，max_output_tokens 设为 50000，检查退出码及无截断后 store('workflowAdapterSource',result.output)，只输出加载字节数。不要将模块全文打印到聊天。下一次调用：
 
 ```javascript
 const native = (0, eval)(load("workflowAdapterSource"))(tools, {
@@ -61,7 +61,13 @@ pythonExecutable 先从实际 load_workspace_dependencies 取得并检查版本�
    评价企微用 [新稿交接](wecom.md) 的 `native.handoffReview`，每日入库通知由服务端随定时运行的最终 finish 登记。两者均不得创建本机企微动作。
 6. 动作结果独立记录：accepted/queued/processing 不是完成；上传必须 published/applied，评价须核对准确来源身份及真实完整商家回复，邮件须已发送原件读回。`native.record` 只提交匹配 intent 的有限回执；外部请求结果不明记 unknown。正文或 artifact 重生成不换去重身份，通知按每评价×收件人保留声明，不能靠重分批次绕过去重。
 7. 已有 intent/unknown/confirmed 的 claim 返回不可重放。先按 action 状态和原 provider 标记／jobId 核对，确认成功才记录；未找到邮件不是未发送证明。明确未执行的失败才允许同一逻辑动作重试。需人工核对的旧项保留，不以本轮成功清空。
-8. 完成时 record_summary / `native.closeRun`，真实结果区分 succeeded、partial、needs_attention、failed、unknown；不把独立阶段成功说成整轮成功。报告和原件按下方规则处理；最后释放本机锁。中断保留锁和精确续跑依据，先核对旧轮状态再恢复，不并行开启第二轮。
+8. 中途用 `native.recordSummary(session, summary)` 登记进度，完成时用 `native.closeRun(session, summary)` 关轮，真实结果区分 succeeded、partial、needs_attention、failed、unknown；不把独立阶段成功说成整轮成功。报告和原件按下方规则处理；最后释放本机锁。中断保留锁和精确续跑依据，先核对旧轮状态再恢复，不并行开启第二轮。
+
+### 每日入库摘要
+
+按冻结范围核对每个数据集、正式门店和日期，保留全部观测与未解决项。同一数据集、门店、日期只登记一次观测。将完整摘要原子保存到本轮目录，用上面的入口一次传入。超过 100 项或 262144 个 UTF-8 字节时，适配器会按内容和条数自动分页。分页需要候选 launcher 0.37.0 及支持 `summaryBatch`、`summaryPage` 的服务，两者发布后核实实际能力再使用。旧端拒绝时保留原轮及完整材料，报告版本缺口，不能截取部分摘要关轮。
+
+适配器核对每页回执，再按同一摘要哈希读全并校验。中断后先用 `native.readSummary({workflowId, runId})` 核对原轮完整摘要和 `finishedAt`。已经关轮就复用结果。尚未提交完毕时，核实原轮、配置、权限和租约，使用已保存的同一份摘要继续，已确认的前缀页可幂等重报。遇到内容冲突、缺页或无法核实结果时保留证据，不重放关轮操作或业务上传。
 
 ## 回执、清理和归档
 
