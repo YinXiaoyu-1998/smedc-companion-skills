@@ -1715,6 +1715,94 @@ test("expired or missing checks stop a new run until actual results are recorded
   assert.equal(installation.readinessChecks.find(c => c.capability === "download").status, "unsupported");
 });
 
+function readinessStatus(installation = {}, status = {}) {
+  const mac = readyInstallation();
+  return {
+    workflowId: "flow", workflowType: "meituan-daily-ingestion",
+    assignedInstallationId: "mac", controlState: "active", observedAt: new Date().toISOString(),
+    version: 8, integration: { version: 10 }, controlVersion: 1, assignmentEpoch: 1,
+    installations: [{
+      ...mac, launcherVersion: "0.35.0", workflowPackageVersion: "1.3.0", version: 7,
+      readinessChecks: mac.readinessChecks.filter((check) => check.capability !== "workspace"),
+      ...installation,
+    }],
+    runs: [], nextCursor: null, ...status,
+  };
+}
+function checkReadiness({ pages, code = "WORKFLOW_SOURCE_UNAVAILABLE", failAgain = false }) {
+  const operations = [];
+  const native = factory()({
+    mcp__smedc__get_workflow_status: async () => {
+      assert.ok(pages.length, "unexpected status read");
+      return pages.shift();
+    },
+    mcp__smedc__manage_workflow_installation: async ({ operation }) => {
+      operations.push(operation);
+      if (operations.length === 1 || failAgain)
+        return { isError: true, structuredContent: { error: { code } } };
+      return { installationId: operation.installationId, readinessChecks: operation.checks };
+    },
+  });
+  const result = native.ensureRunReadiness({
+    workflowId: "flow", workflowType: "meituan-daily-ingestion",
+    installationId: "mac", packageVersion: "1.3.0",
+    refreshChecks: async (capabilities) => Array.from(capabilities, (capability) => ({
+      capability, status: "ready", checkedAt: new Date().toISOString(), nextStep: "",
+    })),
+  });
+  return { operations, result };
+}
+const previousSuccess = {
+  installationId: "mac", status: "succeeded", finishedAt: "2026-11-01T00:00:00Z",
+  configurationVersion: 7, integrationVersion: 9, workflowPackageVersion: "1.3.0",
+};
+test("stale verification reuses the exact checks once after a status readback", async () => {
+  for (const [code, firstRunVerification] of [
+    ["WORKFLOW_SOURCE_UNAVAILABLE", "verified"], ["WORKFLOW_VERSION_CONFLICT", "not_run"],
+  ]) {
+    const { operations, result } = checkReadiness({
+      code, pages: [readinessStatus(), readinessStatus({ firstRunVerification }, { runs: [previousSuccess] })],
+    });
+    await result;
+    assert.deepEqual(operations.map((op) => op.firstRunVerification), ["verified", "not_run"]);
+    assert.deepEqual(operations[1].checks, operations[0].checks);
+    assert.ok(operations[1].checks.some((check) => check.capability === "workspace"));
+  }
+});
+test("current success, incomplete history or binding changes on any page prevent a reset", async () => {
+  const success = { ...previousSuccess, configurationVersion: 8, integrationVersion: 10 };
+  for (const last of [
+    readinessStatus({}, { runs: [success] }),
+    readinessStatus({}, { version: 9 }),
+    readinessStatus({}, { integration: { version: 11 } }),
+    readinessStatus({ version: 8 }),
+    readinessStatus({ state: "paused" }),
+    readinessStatus({ workflowPackageVersion: "1.3.1" }),
+    readinessStatus({}, { assignedInstallationId: "other" }),
+    readinessStatus({}, { nextCursor: "page-2" }),
+    readinessStatus({}, { runs: undefined }),
+  ]) {
+    const pages = [readinessStatus(), readinessStatus({}, { runs: [previousSuccess], nextCursor: "page-2" }), last];
+    const { operations, result } = checkReadiness({ pages });
+    await assert.rejects(result, { code: "WORKFLOW_SOURCE_UNAVAILABLE" });
+    assert.equal(operations.length, 1);
+    assert.equal(pages.length, 0);
+  }
+});
+test("other errors and a failed fallback propagate without replay", async () => {
+  for (const [code, pages, count] of [
+    ["WORKFLOW_PERMISSION_DENIED", [readinessStatus()], 1],
+    ["WORKFLOW_SOURCE_UNAVAILABLE", [readinessStatus({ firstRunVerification: "not_run" })], 1],
+    ["WORKFLOW_VERSION_CONFLICT", [readinessStatus(), readinessStatus()], 1],
+    ["WORKFLOW_SOURCE_UNAVAILABLE", [readinessStatus(), readinessStatus()], 2],
+  ]) {
+    const { operations, result } = checkReadiness({ pages, code, failAgain: true });
+    await assert.rejects(result, { code });
+    assert.equal(operations.length, count);
+    assert.equal(pages.length, 0);
+  }
+});
+
 test("preserves a structured same-receipt rejection without inferring it from prose", () => {
   const native = factory()({});
   const failure = (body) => ({ isError: true, content: [{ type: "text", text: body }] });

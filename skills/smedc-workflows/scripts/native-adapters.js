@@ -707,15 +707,30 @@
       throw new Error("Expected fresh results for each requested readiness check");
 
     for (const check of refreshed) prior.set(check.capability, check);
-    const saved = await mcp("manage_workflow_installation", {
-      workflowId,
-      operation: {
-        kind: "record_checks",
-        installationId,
-        checks: [...prior.values()],
-        firstRunVerification: installation.firstRunVerification,
-      },
-    });
+    const checks = [...prior.values()];
+    const recordChecks = (firstRunVerification) =>
+      mcp("manage_workflow_installation", {
+        workflowId,
+        operation: {
+          kind: "record_checks",
+          installationId,
+          checks,
+          firstRunVerification,
+        },
+      });
+    let saved;
+    try {
+      saved = await recordChecks(installation.firstRunVerification);
+    } catch (error) {
+      if (
+        installation.firstRunVerification !== "verified" ||
+        (error.code !== "WORKFLOW_SOURCE_UNAVAILABLE" &&
+          error.code !== "WORKFLOW_VERSION_CONFLICT")
+      )
+        throw error;
+      if (!(await canResetVerification(status, installation, error.code))) throw error;
+      saved = await recordChecks("not_run");
+    }
     if (saved.installationId !== installationId)
       throw new Error("Readiness record acknowledgement mismatch");
     const savedChecks = new Map(
@@ -727,6 +742,47 @@
     });
     if (unavailable.length) throw needsRefresh(unavailable);
     return true;
+  }
+  // Legacy services return SOURCE_UNAVAILABLE for a verified flag left over from
+  // an earlier version. Never infer missing evidence from just the latest run.
+  async function canResetVerification(status, installation, code) {
+    const { workflowId, version, controlVersion, assignmentEpoch, integration } = status;
+    const { installationId, workflowPackageVersion } = installation;
+    if (![version, integration?.version, controlVersion, assignmentEpoch, installation.version]
+      .every(Number.isInteger)) return false;
+
+    let cursor;
+    const seen = new Set();
+    for (;;) {
+      const page = await mcp("get_workflow_status", {
+        workflowId, limit: 100, ...(cursor ? { cursor } : {}),
+      });
+      const current = page.installations?.find((row) => row.installationId === installationId);
+      if (
+        page.workflowId !== workflowId || page.workflowType !== status.workflowType ||
+        page.version !== version || page.integration?.version !== integration.version ||
+        page.controlVersion !== controlVersion || page.assignmentEpoch !== assignmentEpoch ||
+        page.controlState !== "active" || page.assignedInstallationId !== installationId ||
+        current?.state !== "enabled" || current.version !== installation.version ||
+        !current.hostSnapshot || current.launcherVersion !== installation.launcherVersion ||
+        current.workflowPackageVersion !== workflowPackageVersion ||
+        !["verified", "not_run"].includes(current.firstRunVerification) ||
+        (code === "WORKFLOW_VERSION_CONFLICT" && current.firstRunVerification !== "not_run") ||
+        !Array.isArray(page.runs)
+      ) return false;
+      for (const run of page.runs) {
+        if (
+          run.status === "succeeded" && run.finishedAt && run.installationId === installationId &&
+          (run.configurationVersion ?? run.snapshot?.configurationVersion) === version &&
+          (run.integrationVersion ?? run.snapshot?.integrationVersion) === integration.version &&
+          (run.workflowPackageVersion ?? run.snapshot?.workflowPackageVersion) === workflowPackageVersion
+        ) return false;
+      }
+      cursor = page.nextCursor;
+      if (cursor === null) return true;
+      if (typeof cursor !== "string" || !cursor || seen.has(cursor)) return false;
+      seen.add(cursor);
+    }
   }
   async function openRun(input) {
     const current = await getWorkflow({
