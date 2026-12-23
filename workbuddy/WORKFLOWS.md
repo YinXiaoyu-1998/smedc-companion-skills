@@ -61,6 +61,34 @@ Window: previous complete business day. Only the datasets enabled in
 - Zero-result is recorded as `observed_zero` with evidence; it is distinct from
   a missing source, a failed download or a missing column.
 
+### Daily summary submission and recovery
+
+Save one complete daily summary in the run directory. Keep one observation per
+dataset, exact store and date, followed by all unresolved entries. A single
+request supports 100 entries and 262144 bytes of UTF-8 JSON. Larger summaries
+require the candidate launcher 0.37.0 and a service supporting both
+`summaryBatch` and `summaryPage`. Check the installed capabilities after release.
+On unsupported versions, retain the full summary and report the version gap.
+
+1. Compute `summaryHash` as lowercase SHA-256 of the complete canonical JSON
+   (recursively sorted object keys, original array order, compact JSON in UTF-8).
+   Partition observations then unresolved entries by both limits. Keep the
+   same phase, status and cleanup on each page. The full summary can use up to
+   2048 pages and 32 MiB.
+2. With the live run binding, use native `manage_workflow_run` and pass each
+   page as `operation.summary`. Include `operation.summaryBatch` with
+   `summaryHash`, zero-based `index`, `pageCount`, `totalItems` and `target`
+   (`record_summary` for progress, `finish` for closure). Use `kind=record_summary`
+   until the last page and `kind=target` on the last one. Check each intermediate
+   acknowledgement against the run ID and all batch fields. Renew the lease as needed.
+3. Verify the returned run, or read the same workflowId and runId with
+   `get_workflow_status` after an interruption. When the run has `summaryPage`,
+   start at offset zero and pass `summaryPage: {summaryHash, offset: nextOffset}`
+   until nextOffset is null. Verify page order and identity, item total, full
+   summary hash and actual closure before marking the run finished. For an
+   unfinished run, resume with the saved unchanged summary and current binding.
+   Identical prefix pages are idempotent. Stop on conflicts or unverified outcomes.
+
 ### Menu sources in the daily run
 
 Use the installed workflow’s source mapping and recovery steps in `references/execution.md`

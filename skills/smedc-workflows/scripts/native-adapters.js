@@ -822,10 +822,10 @@
             ? { backfillConfirmationDigest: input.backfill.confirmationDigest }
             : {}),
         };
-    const run = await mcp("manage_workflow_run", {
+    const run = await completeSummary(await mcp("manage_workflow_run", {
       workflowId: current.workflowId,
       operation,
-    });
+    }));
     if (
       !run.snapshot ||
       run.snapshot.workflowType !== input.workflowType ||
@@ -907,7 +907,7 @@
         workflowId: input.workflowId,
         runId: latestForWindow.id,
         snapshot: latestForWindow.snapshot,
-        summary: latestForWindow.summary,
+        summary: (await completeSummary(latestForWindow)).summary,
         finishedAt: latestForWindow.finishedAt,
         ...(latestForWindow.wecomHandoff
           ? { wecomHandoff: latestForWindow.wecomHandoff }
@@ -2596,7 +2596,7 @@
       run.status !== "succeeded" ||
       !run.finishedAt ||
       !Array.isArray(run.summary?.unresolved) ||
-      run.summary.unresolved.length
+      (await completeSummary(run)).summary.unresolved.length
     )
       throw new Error("Completed successful central run required for temporary cleanup");
 
@@ -2614,6 +2614,128 @@
       expiresAt: new Date(Date.now() + 30000).toISOString(),
     };
   }
+  const summaryPageBytes = 262144;
+  const summaryFields = ["observations", "unresolved"];
+  const summarySize = (summary) => summary.observations.length + summary.unresolved.length;
+  function summaryDigest(summary) {
+    const bytes = utf8(canonical(summary));
+    if (bytes.length > 32 * 1024 * 1024) throw new Error("Daily summary exceeds 32 MiB");
+    return sha256(bytes);
+  }
+  function splitDailySummary(summary) {
+    const empty = { ...summary, observations: [], unresolved: [] };
+    const headerBytes = utf8(JSON.stringify(empty)).length;
+    const pages = [];
+    let page, size;
+    for (const field of summaryFields) {
+      for (const item of summary[field]) {
+        const bytes = utf8(JSON.stringify(item)).length;
+        if (bytes + headerBytes > summaryPageBytes)
+          throw new Error("Single summary item exceeds page capacity");
+        // Count a comma only when extending a nonempty array.
+        if (!page || summarySize(page) === 100 ||
+            size + bytes + Number(page[field].length > 0) > summaryPageBytes) {
+          if (pages.length === 2048) throw new Error("Daily summary exceeds page limit");
+          page = { ...empty, observations: [], unresolved: [] };
+          pages.push(page);
+          size = headerBytes;
+        }
+        size += bytes + Number(page[field].length > 0);
+        page[field].push(item);
+      }
+    }
+    return pages;
+  }
+  async function readSummaryRun(workflowId, runId, summaryPage) {
+    const status = await mcp("get_workflow_status", {
+      workflowId, runId, ...(summaryPage ? { summaryPage } : {}),
+    });
+    const run = status.runs?.[0];
+    if (status.workflowId !== workflowId || status.runs?.length !== 1 ||
+        run?.workflowId !== workflowId || run.id !== runId || run.runId !== runId)
+      throw new Error("Summary readback belongs to a different run");
+    return run;
+  }
+  async function completeSummary(first) {
+    if (!first.summaryPage) return first;
+    const { workflowId, runId, summaryPage, ...rest } = first;
+    const { summaryHash, totalItems } = summaryPage;
+    if (!workflowId || !runId || first.id !== runId || !/^[0-9a-f]{64}$/.test(summaryHash) ||
+        !Number.isInteger(totalItems) || totalItems < 1 || totalItems > 204800)
+      throw new Error("Invalid summary page inventory");
+    const summary = { ...first.summary, observations: [], unresolved: [] };
+    let row = first;
+    for (;;) {
+      const meta = row.summaryPage;
+      const part = row.summary;
+      if (!meta || meta.summaryHash !== summaryHash || meta.totalItems !== totalItems ||
+          meta.offset !== summarySize(summary) || row.finishedAt !== first.finishedAt ||
+          row.installationId !== first.installationId || row.status !== first.status ||
+          !part || summaryFields.some((key) => !Array.isArray(part[key])) ||
+          part.phase !== summary.phase || part.status !== summary.status || part.cleanup !== summary.cleanup ||
+          !summarySize(part) || summarySize(part) > 100 ||
+          (summary.unresolved.length && part.observations.length))
+        throw new Error("Inconsistent daily summary page");
+      for (const key of summaryFields) summary[key].push(...part[key]);
+      const offset = summarySize(summary);
+      if (offset > totalItems || meta.nextOffset !== (offset === totalItems ? null : offset))
+        throw new Error("Missing or out-of-order daily summary page");
+      if (meta.nextOffset === null) break;
+      row = await readSummaryRun(workflowId, runId, { summaryHash, offset });
+    }
+    if (summaryDigest(summary) !== summaryHash)
+      throw new Error("Daily summary readback hash mismatch");
+    return { ...rest, workflowId, runId, summary };
+  }
+  async function readSummary({ workflowId, runId }) {
+    return completeSummary(await readSummaryRun(workflowId, runId));
+  }
+  async function writeSummary(session, summary, target) {
+    const { workflowId, runId } = session;
+    const binding = bind(session);
+    const send = (kind, body, summaryBatch) => mcp("manage_workflow_run", {
+      workflowId, operation: { kind, ...binding, summary: body, ...(summaryBatch ? { summaryBatch } : {}) },
+    });
+    if (session.snapshot?.workflowType !== "meituan-daily-ingestion" ||
+        (summarySize(summary) <= 100 && utf8(JSON.stringify(summary)).length <= summaryPageBytes))
+      return send(target, summary);
+
+    const totalItems = summarySize(summary);
+    const pages = splitDailySummary(summary);
+    const summaryHash = summaryDigest(summary);
+    let renewed = Date.now();
+    for (const [index, page] of pages.entries()) {
+      if (session.leaseLost) throw new Error("Lost lease during summary submission");
+      if (Date.now() - renewed >= 30000) {
+        await mcp("manage_workflow_run", { workflowId, operation: { kind: "renew", ...binding } });
+        renewed = Date.now();
+      }
+      const batch = { target, summaryHash, totalItems, index, pageCount: pages.length };
+      if (index + 1 < pages.length) {
+        const ack = await send("record_summary", page, batch);
+        if (ack.runId !== runId || canonical(ack.summaryBatch) !== canonical(batch))
+          throw new Error("Daily summary page was not acknowledged");
+        continue;
+      }
+      let result;
+      try {
+        result = await send(target, page, batch);
+      } catch (error) {
+        // A lost terminal response is not permission to replay finish.
+        if (error.code) throw error;
+        result = await readSummaryRun(workflowId, runId);
+      }
+      if (result.workflowId !== workflowId || result.runId !== runId || result.id !== runId)
+        throw new Error("Unbound daily summary result");
+      const saved = await completeSummary(result);
+      if (saved.zeroConflicts?.length && saved.status === "needs_attention" && !saved.finishedAt)
+        return saved;
+      if (!saved.summary || Boolean(saved.finishedAt) !== (target === "finish") ||
+          summaryDigest(saved.summary) !== summaryHash)
+        throw new Error("Daily summary was not fully committed");
+      return saved;
+    }
+  }
   async function closeRun(session, summary) {
     const delivery = session.snapshot?.configuration?.wecomDelivery;
     if (summary.status === "succeeded" && delivery?.enabled && delivery.mode === "server") {
@@ -2621,10 +2743,7 @@
       verifiedHandoff(run.wecomHandoff, session.weeklyArtifactHash);
       if (run.finishedAt) return run;
     }
-    return mcp("manage_workflow_run", {
-      workflowId: session.workflowId,
-      operation: { kind: "finish", ...bind(session), summary },
-    });
+    return writeSummary(session, summary, "finish");
   }
   async function migrate(workflowId, bundle, saved, save) {
     const operate = (operation) =>
@@ -3017,6 +3136,8 @@
     probeWecom: (input) => localWecom(input, "probe"),
     prepareWecomBot: (input) => localWecom(input, "add_bot"),
     closeRun,
+    recordSummary: (session, summary) => writeSummary(session, summary, "record_summary"),
+    readSummary,
     cleanupProof,
     finishedCleanupProof,
     migrate,
