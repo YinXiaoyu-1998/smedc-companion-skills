@@ -1729,6 +1729,126 @@ function readinessStatus(installation = {}, status = {}) {
     runs: [], nextCursor: null, ...status,
   };
 }
+
+function activationFixture(state = "enabled", workflowType = "weekly-business-report") {
+  const actual = {
+    ...hostTask, execution_environment: "local", reasoning_effort: "high",
+    notification_policy: "failed_runs_only",
+  };
+  const status = readinessStatus({
+    state, hostSnapshot: { taskId: actual.id, state: "paused" },
+    readinessChecks: readyInstallation().readinessChecks,
+  }, { workflowType });
+  const row = status.installations[0];
+  const input = {
+    workflowId: "flow", installationId: "mac", workflowType, packageVersion: "1.3.0",
+    enterpriseKey: "demo", handoff: {
+      kind: "legacy_paused", acknowledged: true, proofHash: "a".repeat(64),
+      confirmedAt: status.observedAt,
+    },
+  };
+  const journal = { workflowId: "flow", taskId: actual.id, hostSnapshot: row.hostSnapshot };
+  const writes = [];
+  const native = factory()({
+    exec_command: async () => ({ exit_code: 0, output: JSON.stringify(actual) }),
+    mcp__smedc__query_enterprise_workflows: async () => ({
+      ...status, capability: {
+        id: "enterprise-workflows-v1", version: "1.2.0",
+        configurationSchemaVersion: 1, minimumLauncherVersion: "0.29.0",
+      },
+    }),
+    mcp__smedc__get_workflow_status: async () => structuredClone(status),
+    mcp__smedc__manage_workflow_installation: async ({ operation: op }) => {
+      writes.push(op.kind);
+      if (op.kind === "record_host") row.hostSnapshot = op.hostSnapshot;
+      if (op.kind === "record_checks") {
+        assert.equal(op.firstRunVerification, "not_run");
+        row.readinessChecks = op.checks;
+      }
+      if (op.kind === "set_state") {
+        assert.equal(op.expectedVersion, row.version);
+        row.state = op.state;
+      }
+      row.version++;
+      return structuredClone(row);
+    },
+    mcp__codex_app__automation_update: async (op) => {
+      writes.push(op.status);
+      actual.status = op.status;
+      return {};
+    },
+  }, { localScript: "/isolated/workflow.py" });
+  const activate = (refreshChecks) =>
+    native.activate({ ...input, refreshChecks }, journal, async () => {});
+  return { row, status, actual, writes, activate };
+}
+
+test("weekly upgrade reports stale capabilities and activates only with measured replacements", async () => {
+  const { row, status, actual, writes, activate } = activationFixture();
+  const expired = ["configuration", "permissions", "download"];
+  const boundary = new Date(Date.parse(status.observedAt) - 86400000).toISOString();
+  for (const check of row.readinessChecks)
+    if (expired.includes(check.capability)) check.checkedAt = boundary;
+  const optional = { capability: "email_identity", status: "ready", checkedAt: boundary };
+  row.readinessChecks.push(optional);
+  await assert.rejects(activate(), (error) => {
+    assert.equal(error.code, "WORKFLOW_READINESS_REFRESH_REQUIRED");
+    assert.deepEqual(Array.from(error.capabilities), expired);
+    return true;
+  });
+  assert.equal(actual.status, "PAUSED");
+  assert.deepEqual(writes, ["record_host"]);
+  await activate(async (names) => {
+    assert.deepEqual(Array.from(names), expired);
+    return Array.from(names, (capability) => ({
+      capability, checkedAt: new Date().toISOString(), status: "ready", nextStep: "",
+    }));
+  });
+  assert.deepEqual(writes.slice(1), ["record_host", "record_checks", "set_state", "ACTIVE", "record_host"]);
+  assert.deepEqual(row.readinessChecks.find(c => c.capability === optional.capability), optional);
+  assert.equal(row.readinessChecks.filter(c => c.capability === "assignment").length, 1);
+  assert.equal(row.hostSnapshot.state, "enabled");
+});
+
+test("activation supports first installs and paused hosts but never enables failed or changed checks", async () => {
+  for (const state of ["pending", "paused"]) {
+    const f = activationFixture(state);
+    await f.activate(() => assert.fail("current checks should be reused"));
+    assert.equal(f.actual.status, "ACTIVE");
+  }
+  for (const scenario of ["failed", "incomplete", "changed", "edited"]) {
+    const f = activationFixture("paused", "meituan-daily-ingestion");
+    f.row.readinessChecks = f.row.readinessChecks.filter(c => c.capability !== "meituan_erp");
+    await assert.rejects(f.activate(async (caps) => {
+      assert.deepEqual(Array.from(caps), ["meituan_erp"]);
+      if (scenario === "incomplete") return [];
+      if (scenario === "changed") f.status.integration.version++;
+      if (scenario === "edited") f.actual.rrule = "FREQ=WEEKLY";
+      return [{ capability: "meituan_erp", checkedAt: new Date().toISOString(),
+        status: scenario === "failed" ? "needs_login" : "ready", nextStep: "" }];
+    }), { failed: /REFRESH_REQUIRED.*meituan_erp/, incomplete: /fresh results/,
+      changed: /changed/, edited: /changed/ }[scenario]);
+    assert.equal(f.actual.status, "PAUSED");
+    assert.ok(!f.writes.includes("set_state"));
+  }
+});
+
+test("review activation rejects revoked installs and replaces future timestamps without requiring download", async () => {
+  const revoked = activationFixture("revoked");
+  await assert.rejects(revoked.activate(), /registered paused host/);
+  assert.deepEqual(revoked.writes, ["record_host"]);
+
+  const f = activationFixture("pending", "meituan-review-operations");
+  f.row.readinessChecks = f.row.readinessChecks.filter(c => c.capability !== "download");
+  f.row.readinessChecks.find(c => c.capability === "meituan_reviews").checkedAt =
+    new Date(Date.parse(f.status.observedAt) + 61000).toISOString();
+  await f.activate(async (caps) => {
+    assert.deepEqual(Array.from(caps), ["meituan_reviews"]);
+    return [{ capability: "meituan_reviews", status: "ready", checkedAt: new Date().toISOString() }];
+  });
+  assert.equal(f.actual.status, "ACTIVE");
+});
+
 function checkReadiness({ pages, code = "WORKFLOW_SOURCE_UNAVAILABLE", failAgain = false }) {
   const operations = [];
   const native = factory()({

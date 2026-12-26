@@ -568,34 +568,7 @@
       },
     });
     await save(journal);
-    const status = await mcp("get_workflow_status", {
-      workflowId: input.workflowId,
-      limit: 100,
-    });
-    const installation = status.installations.find(
-      (item) => item.installationId === input.installationId,
-    );
-    if (!installation) throw new Error("Installation registration unavailable");
-    const checks = [
-      ...(installation.readinessChecks ?? []).filter(
-        (check) => check.capability !== "assignment",
-      ),
-      {
-        capability: "assignment",
-        status: "ready",
-        nextStep: "",
-        checkedAt: now(),
-      },
-    ];
-    const checked = await mcp("manage_workflow_installation", {
-      workflowId: input.workflowId,
-      operation: {
-        kind: "record_checks",
-        installationId: input.installationId,
-        checks,
-        firstRunVerification: "not_run",
-      },
-    });
+    const checked = await ensureReadiness(input, requiredChecks(input.workflowType), actual);
     await mcp("manage_workflow_installation", {
       workflowId: input.workflowId,
       operation: {
@@ -630,9 +603,7 @@
       }),
     );
   }
-  async function ensureRunReadiness(input) {
-    const { workflowType, packageVersion } = input;
-    if (!packageVersion) throw new Error("Readiness package binding required");
+  function requiredChecks(workflowType) {
     const required = [
       "configuration", "permissions", "workspace", "dependencies",
       "host_schedule", "host_timezone", "host_model",
@@ -641,11 +612,29 @@
     else if (workflowType === "meituan-daily-ingestion") required.push("download", "meituan_erp");
     else if (workflowType === "weekly-business-report") required.push("download");
     else throw new Error("Unknown workflow type");
-
-    await ensureReadiness(input, required);
+    return required;
   }
-  async function ensureReadiness(input, required) {
-    const { workflowId, installationId, workflowType, packageVersion, refreshChecks } = input;
+  async function ensureRunReadiness(input) {
+    if (!input.packageVersion) throw new Error("Readiness package binding required");
+    await ensureReadiness(input, requiredChecks(input.workflowType));
+  }
+  // Browser checks can outlive the assignment or the local task they measured.
+  async function verifyActivationBinding(status, installation, host) {
+    const latest = await mcp("get_workflow_status", { workflowId: status.workflowId, limit: 1 });
+    const row = latest.installations?.find((item) => item.installationId === installation.installationId);
+    const actual = await readHostDefinition(host.id);
+    if (
+      latest.workflowId !== status.workflowId || latest.workflowType !== status.workflowType ||
+      latest.assignedInstallationId !== status.assignedInstallationId || latest.controlState !== "active" ||
+      latest.assignmentEpoch !== status.assignmentEpoch || latest.controlVersion !== status.controlVersion ||
+      latest.version !== status.version || latest.integration?.version !== status.integration?.version ||
+      !row || row.version !== installation.version || row.state !== installation.state ||
+      actual.status !== "PAUSED" || actual.id !== host.id || actual.updated_at !== host.updated_at ||
+      actual.rrule !== host.rrule || actual.prompt !== host.prompt
+    ) throw new Error("Activation binding changed during readiness checks");
+  }
+  async function ensureReadiness(input, required, pausedHost) {
+    const { workflowId, installationId, workflowType, refreshChecks } = input;
     const status = await mcp("get_workflow_status", { workflowId, limit: 1 });
     if (
       status.workflowId !== workflowId ||
@@ -657,8 +646,16 @@
     const installation = status.installations?.find(
       (item) => item.installationId === installationId,
     );
-    if (installation?.state !== "enabled" || !installation.hostSnapshot)
+    if (pausedHost) {
+      if (
+        !["pending", "paused", "enabled"].includes(installation?.state) ||
+        installation.hostSnapshot?.state !== "paused" ||
+        installation.hostSnapshot.taskId !== pausedHost.id
+      ) throw new Error("Activation requires the registered paused host");
+    } else if (installation?.state !== "enabled" || !installation.hostSnapshot) {
       throw new Error("Enabled installation with recorded host required");
+    }
+    const packageVersion = input.packageVersion ?? (pausedHost && installation.workflowPackageVersion);
     const minimumLauncher =
       packageVersion === notificationPackageVersion ? notificationLauncherVersion :
       packageVersion === serverWecomPackageVersion ? serverWecomLauncherVersion :
@@ -679,11 +676,18 @@
       const checkedAt = Date.parse(check?.checkedAt);
       return checkedAt > at - 86400000 && checkedAt <= at + 60000;
     };
+    function isReplacement(check) {
+      const previous = Date.parse(prior.get(check?.capability)?.checkedAt);
+      // A bad future timestamp must not prevent a correctly dated replacement.
+      return requiredRefresh.includes(check?.capability) &&
+        recent(check, Date.now()) &&
+        (!Number.isFinite(previous) || previous > observedAt + 60000 || Date.parse(check.checkedAt) > previous);
+    }
     const requiredRefresh = required.filter((name) => {
       const check = prior.get(name);
       return check?.status !== "ready" || !recent(check, observedAt);
     });
-    if (!requiredRefresh.length) return false;
+    if (!requiredRefresh.length && !pausedHost) return false;
 
     function needsRefresh(capabilities) {
       const error = new Error("WORKFLOW_READINESS_REFRESH_REQUIRED: " + capabilities.join(", "));
@@ -691,22 +695,25 @@
       error.capabilities = capabilities;
       return error;
     }
-    if (typeof refreshChecks !== "function") throw needsRefresh(requiredRefresh);
-    const refreshed = await refreshChecks([...requiredRefresh]);
-    const checkedNow = Date.now();
-    if (
-      !Array.isArray(refreshed) ||
-      refreshed.length !== requiredRefresh.length ||
-      new Set(refreshed.map((check) => check.capability)).size !== refreshed.length ||
-      refreshed.some((check) =>
-        !requiredRefresh.includes(check.capability) ||
-        !recent(check, checkedNow) ||
-        Date.parse(check.checkedAt) <= (Date.parse(prior.get(check.capability)?.checkedAt) || 0)
+    if (requiredRefresh.length) {
+      if (typeof refreshChecks !== "function") throw needsRefresh(requiredRefresh);
+      const refreshed = await refreshChecks([...requiredRefresh]);
+      if (
+        !Array.isArray(refreshed) ||
+        refreshed.length !== requiredRefresh.length ||
+        !refreshed.every(isReplacement) ||
+        new Set(refreshed.map((check) => check.capability)).size !== refreshed.length
       )
-    )
-      throw new Error("Expected fresh results for each requested readiness check");
+        throw new Error("Expected fresh results for each requested readiness check");
 
-    for (const check of refreshed) prior.set(check.capability, check);
+      for (const check of refreshed) prior.set(check.capability, check);
+      if (pausedHost) await verifyActivationBinding(status, installation, pausedHost);
+    }
+    if (pausedHost) {
+      prior.set("assignment", {
+        capability: "assignment", status: "ready", nextStep: "", checkedAt: now(),
+      });
+    }
     const checks = [...prior.values()];
     const recordChecks = (firstRunVerification) =>
       mcp("manage_workflow_installation", {
@@ -720,10 +727,10 @@
       });
     let saved;
     try {
-      saved = await recordChecks(installation.firstRunVerification);
+      saved = await recordChecks(pausedHost ? "not_run" : installation.firstRunVerification);
     } catch (error) {
       if (
-        installation.firstRunVerification !== "verified" ||
+        pausedHost || installation.firstRunVerification !== "verified" ||
         (error.code !== "WORKFLOW_SOURCE_UNAVAILABLE" &&
           error.code !== "WORKFLOW_VERSION_CONFLICT")
       )
@@ -731,17 +738,18 @@
       if (!(await canResetVerification(status, installation, error.code))) throw error;
       saved = await recordChecks("not_run");
     }
-    if (saved.installationId !== installationId)
+    if (saved.installationId !== installationId || (pausedHost && !Number.isInteger(saved.version)))
       throw new Error("Readiness record acknowledgement mismatch");
     const savedChecks = new Map(
       (saved.readinessChecks ?? []).map((check) => [check.capability, check]),
     );
-    const unavailable = required.filter((name) => {
+    const expected = pausedHost ? [...required, "assignment"] : required;
+    const unavailable = expected.filter((name) => {
       const check = savedChecks.get(name);
       return check?.status !== "ready" || !recent(check, Date.now());
     });
     if (unavailable.length) throw needsRefresh(unavailable);
-    return true;
+    return saved;
   }
   // Legacy services return SOURCE_UNAVAILABLE for a verified flag left over from
   // an earlier version. Never infer missing evidence from just the latest run.

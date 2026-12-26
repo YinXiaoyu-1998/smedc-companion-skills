@@ -65,7 +65,7 @@ SMEDC 基础接入的专属 Node 运行时、批准的 Launcher 版本和启动�
 1. **准确盘点。** 分页读取中央工作流和安装，对照本机 journal 与 `native.readHost(taskId)` 核对 `workflowId`、`installationId`、实际 `taskId` 及提示词绑定。journal 丢失时，可凭一致的中央登记与本机读回重建。只更新本机归属明确的现有任务，记录原启停状态、RRULE、名称、模型、推理档位、项目、工作目录、时区和通知设置。其他机器、仅有中央配置的项目及无法验证归属的任务按真实情况报告。
 2. **暂停后续触发并完成在途核对。** 在修改共用 launcher、工作流包或任务定义前，通过原生宿主暂停受影响的已启用任务，回读暂停状态。核对未结束轮、租约和未知动作。已切换到按业务配置执行的服务时，用兼容新包和重新登记的安装接续 1.0.0 至 1.0.20 未结束轮。保持原 runId、窗口和动作标记，并先读回原回执。其他未结束轮遵循原固定包版本。将任务清单和原状态写入非秘密接续记录，宿主重启后按该记录接着做。
 3. **原地更新同一任务。** 核心技能验证并接通批准的 launcher 后，按本节前面的安装检查更新已选依赖闭包与安装锁。以原任务实测设置和新包版本／源码 commit／锁路径生成新提示词，携带已有 `journal.taskId` 调用 `native.install(input,journal,save)`，设置 `update:true`，再回读同一个 ID。此路径使用 `failed_runs_only`。如果用户已自定义通知，使用宿主原生更新保留其当前设置，并执行相同的暂停、持久化更新意图和读回检查。
-4. **更新并读回中央登记。** 为原 `installationId` 提交 `register`，填已核实的 launcher／工作流包版本；原任务的实际宿主快照走 `record_host`。重新检查受影响的依赖和就绪项并保存 `record_checks`。版本变化后首次运行状态为 `not_run`，实际执行结果另行登记。当前中央控制与指定安装允许且原任务启用时，按原启停设置恢复同一任务并回读；原任务已暂停时保留暂停。
+4. **更新并读回中央登记。** 为原 `installationId` 提交 `register`，填已核实的 launcher／工作流包版本；原任务的实际宿主快照走 `record_host`。重新检查受影响的依赖和就绪项并保存 `record_checks`。版本变化后首次运行状态为 `not_run`，实际执行结果另行登记。当前中央控制与指定安装允许且原任务启用时，使用下文的 `native.activate` 恢复同一任务并回读。不要跳过准备检查直接启用。原任务已暂停时保留暂停。
 5. **逐任务验收。** 核对本机任务 ID、提示词版本及原设置、实际加载的安装锁与依赖，以及中央版本和宿主状态。只有这些检查通过才算该任务升级完成。报告已更新和待处理的任务及原因；不为验证升级重跑业务或发送通知。
 
 ## 非技术用户的运行组件准备
@@ -74,6 +74,12 @@ SMEDC 基础接入的专属 Node 运行时、批准的 Launcher 版本和启动�
 
 有可用 Python 但缺 openpyxl 时，用户已选择该工作流的安装授权内，可在专属工作目录创建当前用户 venv，再安装所选下载或评价 skill 的 requirements.txt；不做全局 pip、不修改系统 Python 或其他任务环境。优先复用已验证的 bundled 库。复制原版工作簿 MJS 到专属 builder，核对 SHA，node_modules 只链接当前宿主实际返回的只读库目录。缺 Python、artifact 模块或导出／预览能力且没有宿主支持的安装方式时，精确记录 dependencies=unavailable，向用户说明“当前运行组件不可用，任务保持暂停；请启用或更新相应 Codex 组件后继续”，不能假完成，也不让用户手工编辑 JSON。基础 SMEDC 继续可用。
 
-最终启用统一调用 native.activate。它先验证明确旧任务暂停／退役（或无旧任务）的证据与实际新宿主 PAUSED 状态，再确认当前指定安装和 control.active 权限、记录 assignment 准备检查、set_state enabled，最后原生启用和回读。control.active 本身只是运行许可；只有满足新服务的完整就绪／指定／启用条件且选择店内订单的每日任务才切换来源要求。驾驶舱、评价和普通草案不会触发该切换；切换前不得擅自调用 set_state enabled。
-
 代理先调用 native.prepareWorkspace({path,workflowId,installationId})，得到真实写入探针通过的 workspaceRoot/statePath/runsDirectory/builderDirectory；返回值均为规范物理路径。用户选择的 /tmp 等系统别名或文件夹别名先在此明确解析，随后所有状态、锁、原件与清理仍使用严格规范路径保护，不放宽 saveLocal 的符号链接限制。已有非空无归属目录、共享根目录或其他安装的目录会阻塞，代理应选择专属子目录，不让用户手工修路径。
+
+## 启用与升级后的恢复
+
+首次启用和升级恢复统一调用 `native.activate(input, journal, save)`。input 使用本机安装锁的 packageVersion、当前 workflowType、workflowId、enterpriseKey、installationId 和已核实的 handoff。它先验证明确旧任务暂停／退役（或无旧任务）的证据与实际新宿主 PAUSED 状态，再确认当前指定安装和 control.active 权限、检查必需项、登记 assignment、set_state enabled，最后原生启用和回读。control.active 本身只是运行许可；只有满足新服务的完整就绪／指定／启用条件且选择店内订单的每日任务才切换来源要求。驾驶舱、评价和普通草案不会触发该切换；切换前不得擅自调用 set_state enabled。
+
+必需项的检查时间必须在中央时钟过去 24 小时内。旧记录即使标为 ready 也可能已过期。若收到 `WORKFLOW_READINESS_REFRESH_REQUIRED`，保持本机暂停，按错误的 `capabilities` 和[每任务准备检查](#每任务准备检查)逐项实测。自然周任务的 download 需要实测门店范围内的官方下载，不能用读取配置代替。为同一任务提供异步回调 `input.refreshChecks(capabilities)` 并重试 `native.activate`。回调只返回本次要求的真实检查数组，每项包含 capability、status、checkedAt、nextStep，时间取实际检查时刻，禁止给旧结果改时间。已提供回调时入口直接请求缺项，无需先失败一次。
+
+未通过时按具体缺项处理，不执行正式业务或发送测试通知。复检期间若配置、安装归属或本机任务改变，重新核对最新状态再继续。运行期的 `ensureRunReadiness` 要求中央安装已启用，不能替代首次启用入口。
