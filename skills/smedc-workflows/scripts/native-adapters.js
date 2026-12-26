@@ -4,10 +4,6 @@
   const names = {
     projects: "mcp__codex_app__list_projects",
     automation: "mcp__codex_app__automation_update",
-    profile: "mcp__codex_apps__gmail_get_profile",
-    send: "mcp__codex_apps__gmail_send_email",
-    search: "mcp__codex_apps__gmail_search_email_ids",
-    read: "mcp__codex_apps__gmail_read_email_thread",
     archive: "mcp__codex_app__set_thread_archived",
   };
   const now = () => new Date().toISOString();
@@ -84,10 +80,9 @@
     }
     return data.data ?? data;
   }
-  async function call(name, input, onDispatch) {
+  async function call(name, input) {
     if (typeof tools[name] !== "function")
       throw new Error("unsupported: missing native tool " + name);
-    onDispatch?.();
     return unwrap(await tools[name](input));
   }
   async function mcp(name, input) {
@@ -103,6 +98,8 @@
     const actual = options.smedcTools?.[name] ?? expected;
     if (actual !== expected)
       throw new Error("Nonofficial or ambiguous SMEDC tool binding");
+    if (name === "manage_workflow_installation" && input.operation?.kind === "migration_preview")
+      checkMigrationPolicy(input.operation.manifest);
     return call(actual, input);
   }
   function bind(session) {
@@ -286,6 +283,7 @@
     "核验安装锁和依赖，加载锁定版本的 smedc-workflows 定时运行入口及 native adapter。",
     "使用下方绑定的 workflowId，先调用 native.beginGoal({ workflowId, goalRequested: true })。本定时任务明确授权由该入口创建或复用持久 Goal。",
     "不要直接调用 create_goal。入口成功后再按定时运行流程核对中央运行并开始业务。",
+    "自动任务禁用邮件，旧邮件动作只读核对中央历史。不检查或调用邮箱工具。按已保存的企微配置交接。",
     "",
     "",
   ].join("\n");
@@ -633,6 +631,9 @@
       actual.rrule !== host.rrule || actual.prompt !== host.prompt
     ) throw new Error("Activation binding changed during readiness checks");
   }
+  function currentChecks(checks = []) {
+    return checks.filter(({ capability }) => !["email_identity", "sent_mail_lookup"].includes(capability));
+  }
   async function ensureReadiness(input, required, pausedHost) {
     const { workflowId, installationId, workflowType, refreshChecks } = input;
     const status = await mcp("get_workflow_status", { workflowId, limit: 1 });
@@ -670,7 +671,7 @@
     const observedAt = Date.parse(status.observedAt);
     if (!Number.isFinite(observedAt)) throw new Error("Central readiness clock unavailable");
     const prior = new Map(
-      (installation.readinessChecks ?? []).map((check) => [check.capability, check]),
+      currentChecks(installation.readinessChecks).map((check) => [check.capability, check]),
     );
     const recent = (check, at) => {
       const checkedAt = Date.parse(check?.checkedAt);
@@ -997,7 +998,7 @@
         ": execute the installed workflow for its frozen window, " +
         "resuming the central unfinished run if present. Complete the required source scopes, " +
         "verify SMEDC uploads/synchronization and authorized publication, verify any enabled " +
-        "email delivery or an evidenced no-new-draft/already-delivered result, and finish the " +
+        "WeCom handoff or delivery. Workflow email is disabled. Finish the " +
         "central run with its actual outcome. Use the execution plan and original provider " +
         "receipts to choose remaining work. Follow current workflow settings and reconcile unknown actions.",
     });
@@ -1203,7 +1204,13 @@
     if (thrown) throw thrown;
     return result;
   }
+  function emailDisabled() {
+    return Object.assign(new Error("自动任务暂不支持邮件通知，请使用企业微信"), {
+      code: "WORKFLOW_EMAIL_DISABLED",
+    });
+  }
   async function check(session, intent) {
+    if (intent.identity?.kind === "email") throw emailDisabled();
     if (session.leaseLost)
       throw new Error("Run lease lost; reconcile before new actions");
     await mcp("manage_workflow_run", {
@@ -1441,222 +1448,6 @@
     }
     return h.map((v) => (v >>> 0).toString(16).padStart(8, "0")).join("");
   }
-  function bodyBytes(body) {
-    if (typeof body?.content === "string") return utf8(body.content);
-    const encoded = body?.base64_url_content ?? body?.data;
-    if (typeof encoded !== "string") return null;
-    const alphabet =
-      "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    let buffer = 0,
-      bits = 0;
-    const bytes = [];
-    for (const c of encoded
-      .replace(/-/g, "+")
-      .replace(/_/g, "/")
-      .replace(/=+$/, "")) {
-      const n = alphabet.indexOf(c);
-      if (n < 0) return null;
-      buffer = (buffer << 6) | n;
-      bits += 6;
-      if (bits >= 8) {
-        bits -= 8;
-        bytes.push((buffer >>> bits) & 255);
-      }
-    }
-    return bytes;
-  }
-  function hasArtifact(payload, hash) {
-    const bytes = bodyBytes(payload?.body);
-    return (
-      (bytes !== null && sha256(bytes) === hash) ||
-      (payload?.parts ?? []).some((p) => hasArtifact(p, hash))
-    );
-  }
-  function attachments(payload) {
-    return [
-      ...(payload?.content_disposition === "attachment" || payload?.filename
-        ? [payload]
-        : []),
-      ...(payload?.parts ?? []).flatMap(attachments),
-    ];
-  }
-  function addresses(value) {
-    if (Array.isArray(value)) return value.flatMap(addresses);
-    if (value && typeof value === "object")
-      return addresses(
-        value.email_address ??
-          value.emailAddress ??
-          value.email ??
-          value.address ??
-          value.value ??
-          "",
-      );
-    return [
-      ...String(value ?? "").matchAll(
-        /[A-Z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi,
-      ),
-    ].map((match) => match[0].toLowerCase());
-  }
-  function attachmentIdentity(part) {
-    const bytes = bodyBytes(part.body);
-    return {
-      filename: part.filename ?? part.file_name ?? "",
-      mimeType: String(
-        part.mime_type ?? part.mimeType ?? part.content_type ?? "",
-      )
-        .split(";")[0]
-        .toLowerCase(),
-      size:
-        part.size ??
-        part.byte_size ??
-        part.byteSize ??
-        part.body?.size ??
-        (bytes === null ? undefined : bytes.length),
-      attachmentId:
-        part.attachment_id ??
-        part.attachmentId ??
-        part.body?.attachment_id ??
-        part.body?.attachmentId,
-    };
-  }
-  async function emailReadback(intent, action, providerId, evidence = {}) {
-    const read = await call(names.read, {
-      message_id: providerId,
-      max_messages: 20,
-    });
-    const messages = Array.isArray(read)
-      ? read
-      : (read.messages ??
-        read.thread?.messages ??
-        read.emails ??
-        read.thread?.emails ??
-        (read.message
-          ? [read.message]
-          : (read.id ?? read.message_id) === providerId
-            ? [read]
-            : []));
-    const message = messages.find(
-      (item) => (item.id ?? item.message_id) === providerId,
-    );
-    if (!message) return null;
-    const mime =
-      message.payload ?? message.api_content?.payload ?? message.api_content;
-    const headers = Object.fromEntries(
-      (mime?.headers ?? message.headers ?? []).map((header) => [
-        header.name.toLowerCase(),
-        header.value,
-      ]),
-    );
-    const header = (name, alias) => headers[name] ?? message[alias];
-    const sender = addresses(header("from", "from")),
-      recipients = addresses(header("to", "to")).sort();
-    const expected = [...intent.identity.recipients]
-      .map((value) => value.toLowerCase())
-      .sort();
-    const labels = (
-      message.label_ids ??
-      message.labelIds ??
-      message.labels ??
-      []
-    ).map((value) => String(value.id ?? value.name ?? value).toUpperCase());
-    const clearReceipt = evidence.clearSendReceiptId === providerId;
-    if (labels.includes("DRAFT") && !labels.includes("SENT")) return null;
-    const sentObserved =
-      labels.includes("SENT") ||
-      evidence.sentSearchVerified === true ||
-      (clearReceipt && !labels.includes("DRAFT"));
-    const subject = String(header("subject", "subject") ?? "");
-    if (
-      !sentObserved ||
-      JSON.stringify(sender) !==
-        JSON.stringify([intent.identity.sender.toLowerCase()]) ||
-      JSON.stringify(recipients) !== JSON.stringify(expected) ||
-      addresses(header("cc", "cc")).length ||
-      addresses(header("bcc", "bcc")).length ||
-      !subject.includes(intent.correlationMarker) ||
-      (evidence.subject && subject !== evidence.subject)
-    )
-      return null;
-    const actualParts = Array.isArray(message.attachments)
-      ? message.attachments
-      : attachments(mime);
-    const actualAttachments = actualParts.map(attachmentIdentity);
-    const expectedAttachments = attachments(evidence.outgoingPayload).map(
-      attachmentIdentity,
-    );
-    const attachmentMatch =
-      clearReceipt &&
-      actualAttachments.length === expectedAttachments.length &&
-      expectedAttachments.every((wanted) => {
-        const matches = actualAttachments.filter(
-          (actual) => actual.filename === wanted.filename,
-        );
-        if (matches.length !== 1) return false;
-        const actual = matches[0];
-        return (
-          (!actual.mimeType || actual.mimeType === wanted.mimeType) &&
-          (actual.size === undefined ||
-            Number(actual.size) === Number(wanted.size)) &&
-          (actual.size !== undefined || Boolean(actual.attachmentId))
-        );
-      });
-    const candidates = [mime, { body: message.body }];
-    if (typeof message.body === "string")
-      candidates.push({ body: { content: message.body } });
-    if (typeof message.body_html === "string")
-      candidates.push({ body: { content: message.body_html } });
-    const providerBytesVerified = candidates.some((payload) =>
-      hasArtifact(payload, intent.artifactHash),
-    );
-    // A definite native send response binds the known outgoing bytes to this exact provider id.
-    // Unknown recovery needs independently retrievable artifact bytes; metadata alone cannot resolve it.
-    if (!providerBytesVerified && !(clearReceipt && attachmentMatch))
-      return null;
-    const time = now();
-    if (typeof options.saveOutcome === "function")
-      await options.saveOutcome({
-        operationId:
-          "gmail-evidence-" +
-          Date.now().toString(36) +
-          "-" +
-          Math.random().toString(36).slice(2, 10),
-        meta: {
-          stage: "gmail_provider_evidence",
-          effect: "read",
-          actionId: intent.actionId,
-        },
-        state: "succeeded",
-        endedAt: time,
-        result: {
-          providerId,
-          sender,
-          recipients,
-          subject,
-          attachments: actualAttachments,
-          outgoingArtifactHash: intent.artifactHash,
-          providerBytesVerified,
-          verificationMode: clearReceipt
-            ? "clear_send_receipt"
-            : "independent_sent_readback",
-        },
-      });
-    return {
-      actionId: intent.actionId,
-      state: "confirmed",
-      evidence: "provider_readback",
-      receiptId: providerId,
-      resultHash: intent.artifactHash,
-      verifiedAt: time,
-      providerReadback: {
-        identityHash: action.identityHash,
-        artifactHash: intent.artifactHash,
-        correlationMarker: intent.correlationMarker,
-        providerReceiptId: providerId,
-        observedAt: time,
-        outcome: "sent",
-      },
-    };
-  }
   async function handoffReview(session, item) {
     const config = session.snapshot?.configuration;
     const items = Array.isArray(item) ? item : [item];
@@ -1693,205 +1484,6 @@
     return { runId: session.runId, recordId: first.recordId, syncActionId: first.syncActionId,
       recordIds: [...ids], accepted: true };
   }
-  async function sendEmail(session, intent, mail) {
-    if (
-      intent.identity.kind !== "email" ||
-      !intent.artifactHash ||
-      !intent.correlationMarker
-    )
-      throw new Error(
-        "Email requires frozen identity, artifact hash and marker",
-      );
-    if (!["weekly_report", "review_drafts"].includes(intent.identity.purpose))
-      throw Object.assign(new Error("No workflow delivery settings for this mail purpose"), {
-        code: "WORKFLOW_PERMISSION_DENIED",
-      });
-    if (
-      mail.artifactHash !== intent.artifactHash ||
-      mail.cc ||
-      mail.bcc ||
-      !mail.payload
-    )
-      throw new Error("Frozen artifact mismatch or forbidden recipients");
-    let preflightError;
-    try {
-      await check(session, intent);
-    } catch (error) {
-      if (error.code !== "WORKFLOW_SOURCE_UNAVAILABLE") throw error;
-      preflightError = error;
-    }
-    const isCockpit = intent.identity.purpose === "weekly_report";
-    const baseSubject = isCockpit
-      ? `企业全景驾驶舱｜自然周 · ${intent.identity.window.startDate} 至 ${intent.identity.window.endDate}`
-      : mail.subject;
-    if (typeof baseSubject !== "string" || /[\r\n]/.test(baseSubject))
-      throw new Error("Invalid mail subject");
-    const subject = baseSubject + " [" + intent.correlationMarker + "]";
-    if (!hasArtifact(mail.payload, intent.artifactHash))
-      throw new Error("Frozen MIME artifact differs");
-    if (isCockpit) {
-      const attached = attachments(mail.payload);
-      if (
-        attached.length !== 1 ||
-        !/\.html$/i.test(attached[0].filename ?? "") ||
-        !hasArtifact(attached[0], intent.artifactHash)
-      )
-        throw new Error(
-          "Weekly mail requires only the verified final HTML attachment",
-        );
-    }
-    const profile = await call(names.profile, {});
-    if (
-      (
-        profile.email_address ??
-        profile.emailAddress ??
-        profile.email
-      )?.toLowerCase() !== intent.identity.sender.toLowerCase()
-    )
-      throw new Error(
-        "needs_login: Gmail sender differs from configured account",
-      );
-    const identityCheckedAt = now();
-    let action;
-    try {
-      if (preflightError) throw preflightError;
-      action = await claim(session, intent);
-    } catch (error) {
-      // Both the preflight and the claim may reject stale readiness before dispatch.
-      // Refresh the two read-only checks before attempting the same intent again.
-      if (error.code !== "WORKFLOW_SOURCE_UNAVAILABLE") throw error;
-      const workflowType = intent.identity.purpose === "weekly_report"
-        ? "weekly-business-report"
-        : "meituan-review-operations";
-      const refreshed = await ensureReadiness({
-        workflowId: session.workflowId,
-        installationId: session.installationId,
-        workflowType,
-        packageVersion: session.installedPackageVersion ?? session.snapshot?.workflowPackageVersion,
-        refreshChecks: async (capabilities) => {
-          const checks = [];
-          if (capabilities.includes("email_identity")) {
-            checks.push({ capability: "email_identity", status: "ready", checkedAt: identityCheckedAt,
-              nextStep: "Gmail account matches the configured sender" });
-          }
-          if (capabilities.includes("sent_mail_lookup")) {
-            const result = await call(names.search, { query: "in:sent", max_results: 1 });
-            if (!Array.isArray(result.message_ids ?? result.messageIds ?? result.messages ?? result.ids))
-              throw new Error("Gmail sent-mail search returned no verifiable result");
-            checks.push({ capability: "sent_mail_lookup", status: "ready", checkedAt: now(),
-              nextStep: "Gmail sent-mail search verified" });
-          }
-          return checks;
-        },
-      }, ["email_identity", "sent_mail_lookup"]);
-      if (!refreshed) throw error;
-      action = await claim(session, intent);
-    }
-    if (!action.permitted) {
-      const partialOverlap =
-        action.claimedItems !== undefined &&
-        action.requestedItems !== undefined &&
-        action.claimedItems < action.requestedItems;
-      return {
-        state: partialOverlap ? "unknown" : action.state,
-        reconcile: true,
-        partialOverlap,
-        action,
-      };
-    }
-    let sent, refusal;
-    let dispatched = false;
-    try {
-      sent = await withLease(
-        session,
-        {
-          stage: "gmail_send",
-          effect: "external_write",
-          actionId: intent.actionId,
-        },
-        async () => {
-          // The journal write can outlast the current workflow settings.
-          try {
-            const permission = await check(session, intent);
-            if (permission.allowed !== true)
-              throw Object.assign(new Error("Gmail dispatch requires an allowed workflow action"), {
-                code: "WORKFLOW_PERMISSION_DENIED",
-              });
-            if (session.leaseLost)
-              throw Object.assign(new Error("Run lease lost before Gmail dispatch"), {
-                code: "WORKFLOW_CONTROL_REVOKED",
-              });
-          } catch (error) {
-            refusal = error;
-            throw error;
-          }
-          return call(names.send, {
-            to: intent.identity.recipients.join(", "),
-            from_address: intent.identity.sender,
-            subject,
-            payload: mail.payload,
-            response_fields: ["id", "thread_id"],
-          }, () => { dispatched = true; });
-        },
-        undefined,
-        () => dispatched,
-      );
-    } catch (error) {
-      if (!dispatched) {
-        const rejected = refusal ?? error;
-        try {
-          await record(session, {
-            actionId: intent.actionId,
-            state: "failed",
-            evidence: "request_rejected",
-            reason: "Gmail send was not started (" + (rejected.code ?? "preparation") + ")",
-            verifiedAt: now(),
-          });
-        } catch (receiptError) {
-          rejected.receiptError = receiptError;
-        }
-        throw rejected;
-      }
-      await record(session, {
-        actionId: intent.actionId,
-        state: "unknown",
-        evidence: "transport_unknown",
-        reason: "Native send response uncertain; reconcile original marker",
-        verifiedAt: now(),
-      });
-      return { state: "unknown", reconcile: true };
-    }
-    const providerId = sent.id ?? sent.message_id ?? sent.message?.id;
-    const receipt = providerId
-      ? await withLease(
-          session,
-          {
-            stage: "gmail_readback",
-            effect: "read",
-            actionId: intent.actionId,
-          },
-          () =>
-            emailReadback(intent, action, providerId, {
-              clearSendReceiptId: providerId,
-              outgoingPayload: mail.payload,
-              subject,
-            }),
-        )
-      : null;
-    if (!receipt) {
-      await record(session, {
-        actionId: intent.actionId,
-        state: "unknown",
-        evidence: "transport_unknown",
-        reason: "Sent identity/attachment readback not yet verified",
-        ...(providerId ? { receiptId: providerId } : {}),
-        verifiedAt: now(),
-      });
-      return { state: "unknown", providerId, reconcile: true };
-    }
-    await record(session, receipt);
-    return { state: "confirmed", receipt };
-  }
   const wecomCapabilities = ["wecom_cli", "wecom_identity", "wecom_targets"];
   const weeklyType = "weekly-business-report";
 
@@ -1925,7 +1517,7 @@
     if (status.assignedInstallationId !== installationId)
       throw new Error("Assign this installation before publishing WeCom candidates");
     const checks = [
-      ...(registration.readinessChecks ?? []).filter((check) => !wecomCapabilities.includes(check.capability)),
+      ...currentChecks(registration.readinessChecks).filter((check) => !wecomCapabilities.includes(check.capability)),
       ...observed.checks,
     ];
     const save = (firstRunVerification) => mcp("manage_workflow_installation", {
@@ -2225,13 +1817,13 @@
   }
 
   // This is the delivery entry point after the existing report verifier has
-  // completed verify_final. Both channels are bound to one retained HTML.
+  // completed verify_final. Freeze the HTML even if WeCom is disabled.
   async function deliverWeeklyReport(session, input) {
     const snapshot = session.snapshot;
     if (snapshot?.workflowType !== weeklyType || snapshot.configuration?.type !== weeklyType)
       throw new Error("Frozen weekly configuration is required");
     const { configurationVersion, configuration, window } = snapshot;
-    const { delivery, wecomDelivery } = configuration;
+    const { wecomDelivery } = configuration;
     const wecomMode = wecomDelivery?.mode ?? "host";
     if (wecomMode !== "host" && wecomMode !== "server")
       throw new Error("Unsupported WeCom delivery mode");
@@ -2241,7 +1833,7 @@
     if (serverWecom && session.weeklyArtifactHash &&
         session.weeklyArtifactHash !== input.verifiedArtifactHash)
       throw weeklyFailure("WORKFLOW_VERSION_CONFLICT", "本轮已有另一份核验报告，须恢复原件");
-    if ((delivery?.enabled || wecomDelivery?.enabled) && typeof options.saveOutcome !== "function")
+    if (wecomDelivery?.enabled && typeof options.saveOutcome !== "function")
       throw new Error("Durable weekly delivery evidence writer required");
     const local = {
       workflowId: session.workflowId, installationId: session.installationId,
@@ -2254,7 +1846,10 @@
     if (artifactHash !== input.verifiedArtifactHash)
       throw new Error("Final HTML differs from the verified artifact");
     if (serverWecom) session.weeklyArtifactHash = artifactHash;
-    const result = { artifactHash, email: null, wecom: [], unresolved: [] };
+    const result = {
+      artifactHash, email: { state: "not_applicable", reason: "WORKFLOW_EMAIL_DISABLED" },
+      wecom: [], unresolved: [],
+    };
     const deliveryActionIds = new Set();
     const addIssue = (actionId, issue, label) => {
       deliveryActionIds.add(actionId);
@@ -2270,34 +1865,6 @@
       result.unresolved.push({ actionId, code, nextStep: label + "：" + (issue.nextStep ?? next) });
     };
     const base = { window, storeNames: configuration.storeNames, deliveryVersion: configurationVersion };
-    if (delivery?.enabled) {
-      const outcomes = [];
-      for (const [index, recipient] of delivery.recipients.entries()) {
-        const intent = weeklyIntent(session, {
-          ...base, kind: "email", purpose: "weekly_report",
-          recipients: [recipient], sender: delivery.allowedSender,
-        }, artifactHash);
-        let outcome;
-        try {
-          outcome = await sendEmail(session, intent, { ...input.email, artifactHash });
-          if (outcome.reconcile && outcome.state !== "confirmed") {
-            const reconciled = await reconcileEmail(session, intent, outcome.action);
-            outcome = { ...outcome, ...reconciled, intent };
-          }
-        } catch (error) {
-          outcome = { ...outcome, state: "incomplete", intent,
-            reason: error.code ?? "Gmail send or verification unavailable" };
-        }
-        deliveryActionIds.add(intent.actionId);
-        const label = delivery.recipients.length > 1 ? `Gmail 周报附件 · 收件人 ${index + 1}` : "Gmail 周报附件";
-        addIssue(outcome.action?.actionId ?? intent.actionId, outcome, label);
-        outcomes.push(outcome);
-      }
-      result.email = outcomes.length === 1 ? outcomes[0] : {
-        state: outcomes.every((outcome) => outcome.state === "confirmed") ? "confirmed" : "incomplete",
-        outcomes,
-      };
-    }
     if (serverWecom) {
       try {
         const handoff = await handoffServerWeekly(session, input, artifactHash);
@@ -2348,7 +1915,7 @@
         result.wecom.push({ target, ...parts });
       }
     }
-    if (delivery?.enabled || wecomDelivery?.enabled) {
+    if (wecomDelivery?.enabled) {
       await options.saveOutcome({
         runId: session.runId,
         meta: { stage: "weekly_delivery", effect: "local" },
@@ -2401,85 +1968,6 @@
       }
     }
     return result;
-  }
-
-  async function reconcileEmail(session, intent, action, continuation) {
-    const originalActionId = action?.actionId ?? intent.actionId;
-    const persisted = await mcp("record_workflow_action", {
-      workflowId: session.workflowId,
-      operation: { kind: "get", actionIds: [originalActionId] },
-    });
-    const stored = persisted.actions.find(
-      (item) => item.actionId === originalActionId,
-    );
-    if (!stored) throw new Error("Original action metadata unavailable");
-    if (stored.state === "confirmed")
-      return { state: "confirmed", receipt: stored.receipt };
-    if (!stored.artifactHash || !stored.correlationMarker)
-      return { state: "unknown", needsLocalEvidence: true };
-    intent = {
-      actionId: stored.actionId,
-      identity: stored.identity,
-      artifactHash: stored.artifactHash,
-      correlationMarker: stored.correlationMarker,
-    };
-    action = stored;
-    const marker = intent.correlationMarker;
-    if (!/^[A-Za-z0-9_-]+$/.test(marker))
-      throw new Error("Unsafe correlation marker");
-    const pageToken =
-      typeof continuation === "string" ? continuation : continuation?.pageToken;
-    const previous =
-      typeof continuation === "object" ? (continuation.matchedIds ?? []) : [];
-    const historyKnown = typeof continuation !== "string";
-    const result = await call(names.search, {
-      query: "in:sent subject:" + marker,
-      max_results: 20,
-      ...(pageToken ? { next_page_token: pageToken } : {}),
-    });
-    const ids =
-      result.message_ids ??
-      result.messageIds ??
-      result.messages ??
-      result.ids ??
-      [];
-    const receipts = [];
-    for (const entry of ids) {
-      const r = await emailReadback(
-        intent,
-        action,
-        typeof entry === "string" ? entry : (entry.id ?? entry.message_id),
-        { sentSearchVerified: true },
-      );
-      if (r) receipts.push(r);
-    }
-    const next = result.next_page_token ?? result.nextPageToken;
-    const matchedIds = [
-      ...new Set([...previous, ...receipts.map((r) => r.receiptId)]),
-    ];
-    if (next)
-      return {
-        state: "unknown",
-        continuation: { pageToken: next, matchedIds },
-        matched: matchedIds.length,
-      };
-    if (historyKnown && matchedIds.length === 1) {
-      const receipt =
-        receipts.find((item) => item.receiptId === matchedIds[0]) ??
-        (await emailReadback(intent, action, matchedIds[0], {
-          sentSearchVerified: true,
-        }));
-      if (receipt) {
-        await record(session, receipt, true);
-        return { state: "confirmed", receipt };
-      }
-    }
-    // Zero matches is not evidence of not-executed. Duplicates/incomplete history stay unknown.
-    return {
-      state: "unknown",
-      matched: matchedIds.length,
-      needsCompleteSearch: !historyKnown,
-    };
   }
 
   async function verifyLocalReceipt(
@@ -2753,7 +2241,14 @@
     }
     return writeSummary(session, summary, "finish");
   }
+  function checkMigrationPolicy(manifest) {
+    for (const { configuration } of manifest.workflows) {
+      if (configuration.draftNotification?.enabled || configuration.delivery?.enabled)
+        throw emailDisabled();
+    }
+  }
   async function migrate(workflowId, bundle, saved, save) {
+    checkMigrationPolicy(bundle.manifest);
     const operate = (operation) =>
       mcp("manage_workflow_installation", { workflowId, operation });
     let state = saved.migration;
@@ -2804,6 +2299,7 @@
     save,
   ) {
     let state = saved.migration;
+    checkMigrationPolicy(bundle.manifest);
     if (!state || state.confirmationDigest !== confirmationDigest)
       throw new Error("Sealed migration confirmation required");
     do {
@@ -3137,8 +2633,6 @@
     findUploadJob,
     syncJobHistory,
     handoffReview,
-    sendEmail,
-    reconcileEmail,
     deliverWeeklyReport,
     refreshWecom,
     probeWecom: (input) => localWecom(input, "probe"),
@@ -3186,6 +2680,5 @@
       mcp("manage_workflow_installation", { workflowId, operation }),
     status: (input) => mcp("get_workflow_status", input),
     archive: (input) => call(names.archive, { ...input, archived: true }),
-    gmailIdentity: () => call(names.profile, {}),
   };
 });

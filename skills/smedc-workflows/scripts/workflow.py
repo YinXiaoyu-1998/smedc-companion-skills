@@ -98,8 +98,6 @@ def readiness(value):
     wecom_mode = value.get("wecomMode", "host")
     if wecom_mode not in {"host", "server"}:
         raise ValueError("Unsupported WeCom delivery mode")
-    if wecom_mode == "server" and value["workflowType"] != "weekly-business-report":
-        raise ValueError("Server WeCom delivery is only available for the weekly report")
     for capability in [
         *definition["capabilities"],
         *definition.get("optionalCapabilities", []),
@@ -148,20 +146,18 @@ def readiness(value):
         for c in checks
         if c["capability"] in definition["capabilities"]
     )
-    mail_ready = not value.get("mailEnabled") or all(
-        c["status"] == "ready"
-        for c in checks
-        if c["capability"] in {"email_identity", "sent_mail_lookup"}
-    )
-    wecom_ready = not value.get("wecomEnabled") or wecom_mode == "server" or (
-        value["workflowType"] == "weekly-business-report" and all(
-            c["status"] == "ready" for c in checks if c["capability"] in wecom_checks
-        )
+    # Ingestion summaries and review drafts are handed to the service.
+    # Only a host-mode weekly report has local WeCom prerequisites.
+    wecom_ready = (
+        not value.get("wecomEnabled")
+        or value["workflowType"] != "weekly-business-report"
+        or wecom_mode == "server"
+        or all(c["status"] == "ready" for c in checks if c["capability"] in wecom_checks)
     )
     return {
         "checks": checks,
         "localReady": local_ready,
-        "deliveryReady": mail_ready and wecom_ready,
+        "deliveryReady": wecom_ready,
         "firstRunVerification": "not_run",
         "installationState": "paused",
     }

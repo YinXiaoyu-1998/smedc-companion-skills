@@ -23,10 +23,10 @@ description: >-
 5. 在 `bsk` CLI 的 Agent Window 采集来源。每次按 `workbuddy/references/browser-skill.md` 第 6 节
    先选定触发方式再执行。美团「自助营业取数」iframe 使用 `evaluate --expect` 和 Chrome 临时文件
    校验落地，不借用员工标签页、不改扩展 Automation 设置。
-6. 邮件阶段按官方降级：`workbuddy/scripts/wb_mail.py plan` 记录 blocked 并本地交付，不发信。
+6. 自动任务禁用邮件，不检查或调用邮箱工具，旧轮回执只读核对中央记录。
    服务端企微（冻结的 `wecomDelivery.mode=server`）在 verify_final 后用同一最终 HTML 的摘要走原生
    `manage_workflow_run.handoff_weekly`，读回 `wecomHandoff`；不依赖本机企微 CLI。旧 `host` 模式在
    WorkBuddy 不执行，应转交已验证的 Codex 安装。
-7. 每日入库及评价新稿的企微投递读 [企业微信](references/wecom.md)，邮件受限不影响服务端企微。自动任务按中央业务设置运行。按采集范围入库。只有启用自动回复的白名单门店可拟稿、列入新稿通知和自动发布，其他门店不提醒审批。
+7. 每日入库及评价新稿的企微投递读 [企业微信](references/wecom.md)。自动任务按中央业务设置运行。按采集范围入库。只有启用自动回复的白名单门店可拟稿、列入新稿通知和自动发布，其他门店不提醒审批。
 
 正常完成只留简短结果；需要人工处理时指出精确缺项。

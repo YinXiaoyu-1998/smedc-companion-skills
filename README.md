@@ -8,7 +8,7 @@ Each `skills/<name>/` subtree owns its guidance, references, scripts, configurat
 
 | Skill | Purpose and prerequisites |
 | --- | --- |
-| [smedc-workflows](skills/smedc-workflows/SKILL.md) | Independently select daily ingestion, review operations or the weekly enterprise cockpit; versioned Codex/Gmail adapters, readiness, bounded migration and recovery. Requires compatible released service/launcher; installation does not enable tasks. |
+| [smedc-workflows](skills/smedc-workflows/SKILL.md) | Independently select daily ingestion, review operations or the weekly enterprise cockpit; versioned Codex and WeCom adapters, readiness, bounded migration and recovery. Requires compatible released service/launcher; installation does not enable tasks. |
 | [smedc-business-analysis](skills/smedc-business-analysis/SKILL.md) | Operating diagnosis and the weekly or monthly Enterprise Cockpit in offline HTML from authorized SMEDC data; requires the core Skill and an authenticated session. |
 | [smedc-delivery-ledger](skills/smedc-delivery-ledger/SKILL.md) | Original receipt uploads, linked quarantine photos and service-generated daily PDF/ZIP delivery; requires the core Skill and enabled archive delivery. No local ledger generation. |
 | [smedc-inspection](skills/smedc-inspection/SKILL.md) | Read and fill authorized inspection sheets, attach photos, and create active or draft templates. Check the tools required for the requested action and the current store or template permission. |
@@ -61,7 +61,7 @@ Distributed skills carry no tenant names, store rosters, source accounts, recipi
 publication whitelists or tenant schedules. Standalone skills use the current request and observed
 source scope; `smedc-workflows` supplies confirmed enterprise settings to the selected skills.
 Fresh schedules require user confirmation; migration preserves actual host readback without a
-package-wide default. macOS Codex, Gmail, Asia/Shanghai and Meituan report formats are supported
+package-wide default. macOS Codex, WeCom, Asia/Shanghai and Meituan report formats are supported
 product capabilities. The Chinese restaurant voice is a reusable default; brand facts, tone and
 publication authorization come from the caller. Synthetic identities and historical schedules in
 tests are regression fixtures, never installation inputs.
@@ -204,7 +204,7 @@ prompt, macOS keychain authorization and actual `mcp__smedc__*` tool calls are
 separate checks.
 
 WorkBuddy uses native MCP calls for central workflow operations and a local
-state file for continuation. Mail stages are blocked with local handoff.
+state file for continuation. Workflow email is disabled. Keep the local artifacts and follow the saved WeCom settings.
 Schedule specifications are generated as PAUSED for employee confirmation.
 A manual business-report download has been verified. Scheduled triggering
 still needs acceptance testing. See the [capability map](workbuddy/HOST_MAP.md).

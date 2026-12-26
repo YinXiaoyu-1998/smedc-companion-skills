@@ -72,7 +72,30 @@ class ExecutionTests(unittest.TestCase):
         publish = next(t for t in value["tasks"] if t["stage"] == "publish_authorized")
         self.assertEqual(publish["dependsOn"], ["workbook"])
 
-    def test_enabled_report_mail_is_remaining_work_after_report_verification(self):
+    def test_resume_after_server_masks_only_the_legacy_mail_switch(self):
+        for kind, field in [("weekly-business-report", "delivery"),
+                            ("meituan-review-operations", "draftNotification")]:
+            run = self.run_fixture(kind)
+            config = run["snapshot"]["configuration"]
+            config[field]["enabled"] = True
+            before = plan({"run": run})
+            with tempfile.TemporaryDirectory() as tmp:
+                proof = Path(tmp).resolve() / "original.json"
+                proof.write_text("{}")
+                first = before["next"]
+                progress = {"runId": run["runId"], "bindingHash": before["bindingHash"],
+                            "completed": {first["id"]: self.evidence(first, proof)}}
+                config[field]["enabled"] = False
+                result = plan({"run": run, "progress": progress})
+                self.assertEqual(result["bindingHash"], plan({"run": run})["bindingHash"])
+                self.assertNotEqual(result["next"]["id"], first["id"])
+                self.assertFalse(config[field]["enabled"])
+                self.assertEqual(result["email"]["state"], "not_applicable")
+                run["snapshot"]["configurationVersion"] = 999
+                with self.assertRaisesRegex(ValueError, "another frozen run"):
+                    plan({"run": run, "progress": progress})
+
+    def test_old_enabled_report_mail_does_not_delay_retention_after_verification(self):
         run = self.run_fixture("weekly-business-report")
         run["snapshot"]["configuration"]["delivery"]["enabled"] = True
         value = plan({"run": run})
@@ -85,11 +108,40 @@ class ExecutionTests(unittest.TestCase):
                     break
                 completed[item["id"]] = self.evidence(item, path)
             progress = {"runId": run["runId"], "bindingHash": value["bindingHash"], "completed": completed}
+            progress["blocked"] = {"deliver_optional": "Legacy mail login"}
             remaining = plan({"run": run, "progress": progress})
-            self.assertEqual(remaining["next"]["stage"], "deliver_optional")
+            self.assertEqual(remaining["next"]["stage"], "retain_final_report")
+            self.assertFalse(remaining["blocked"])
+            self.assertEqual(remaining["email"]["state"], "not_applicable")
+            self.assertEqual(run["snapshot"]["configuration"]["delivery"]["enabled"], True)
             self.assertFalse(remaining["readyToSummarize"])
 
-    def test_only_reply_stores_get_drafts_mail_and_publication(self):
+    def test_verified_weekly_report_has_independent_wecom_and_retention_work(self):
+        run = self.run_fixture("weekly-business-report")
+        run["snapshot"]["configuration"]["wecomDelivery"] = {"enabled": True, "mode": "server"}
+        tasks = {item["stage"]: item for item in plan({"run": run})["tasks"]}
+        self.assertTrue(tasks["deliver_optional"]["applicable"])
+        for stage in ("deliver_optional", "retain_final_report"):
+            self.assertEqual(tasks[stage]["dependsOn"], ["verify_final"])
+
+    def test_obsolete_mail_checkpoint_neither_blocks_nor_proves_handoff(self):
+        run = self.run_fixture("meituan-review-operations")
+        config = run["snapshot"]["configuration"]
+        config["wecomNotification"] = {"enabled": True, "rules": [{"storeNames": ["Demo"]}]}
+        current = plan({"run": run})
+        for bucket in ("blocked", "completed"):
+            progress = {"runId": run["runId"], "bindingHash": current["bindingHash"],
+                        bucket: {"notify_new_drafts": "legacy evidence"}}
+            resumed = plan({"run": run, "progress": progress})
+            self.assertFalse(resumed["blocked"])
+            self.assertIn("notify_new_drafts", progress[bucket])
+            tasks = {t["id"]: t for t in resumed["tasks"]}
+            self.assertNotIn("notify_new_drafts", tasks)
+            self.assertEqual(tasks["handoff_review_drafts"]["state"], "pending")
+            self.assertEqual(tasks["archive_complete_run"]["dependsOn"],
+                             ["sync_and_readback", "handoff_review_drafts"])
+
+    def test_only_reply_stores_get_drafts_and_publication(self):
         run = self.run_fixture("meituan-review-operations")
         snapshot = run["snapshot"]
         config = snapshot["configuration"]
@@ -123,7 +175,8 @@ class ExecutionTests(unittest.TestCase):
                 for stage in ("verify_identity", "workbook", "sync_and_readback"):
                     self.assertEqual(tasks[stage]["scope"]["storeNames"], stores)
                     self.assertTrue(tasks[stage]["applicable"])
-                for stage in ("draft", "notify_new_drafts", "publish_authorized"):
+                self.assertNotIn("notify_new_drafts", tasks)
+                for stage in ("draft", "publish_authorized"):
                     self.assertEqual(tasks[stage]["scope"]["storeNames"], reply_stores)
                     self.assertEqual(tasks[stage]["applicable"], bool(reply_stores))
 
@@ -133,7 +186,7 @@ class ExecutionTests(unittest.TestCase):
         ]}
         config["draftNotification"]["enabled"] = False
         tasks = {t["id"]: t for t in plan({"run": run})["tasks"]}
-        self.assertFalse(tasks["notify_new_drafts"]["applicable"])
+        self.assertNotIn("notify_new_drafts", tasks)
         self.assertTrue(tasks["handoff_review_drafts"]["applicable"])
         self.assertEqual(tasks["handoff_review_drafts"]["scope"]["storeNames"], ["B"])
         self.assertEqual(tasks["handoff_review_drafts"]["dependsOn"], ["workbook"])

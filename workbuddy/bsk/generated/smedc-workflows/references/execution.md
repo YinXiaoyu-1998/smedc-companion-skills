@@ -83,9 +83,9 @@ ID 时，可用已知导入类型与原 ID 重建同一引用。仅有当前工�
 
 采集、核验、九列审阅表和同步覆盖全部选定门店及渠道。仅当 `publication.enabled` 开启时，`task.json` 的 `draftStoreNames` 与 `replyWhitelist` 才取 `publication.storeNames`，否则均为空。起草前复核当前设置，只为仍在白名单内、已核验且未回复有正文的评价拟稿。名单外或关闭自动回复时，未回复有正文的行标为“未回复有正文（仅采集）”，第三列留空。包括续跑和页面补采在内，这些行不拟稿、不发邮件、不发布，也不在总结或其他渠道请求审批。
 
-冻结已核验的九列审阅表、文件版本与逐条发布清单，再按 [原生邮件](gmail.md) 通知本轮有效新稿。`draftNotification` 启用时，使用其发件人及显式收件人通知，按每评价×收件人去重。已回复、无正文或仅采集行不混入新稿。无合格新稿时记录不适用。通知失败或结果未知独立记录，先读回再恢复，继续其他已授权阶段。
+冻结已核验的九列审阅表、文件版本与逐条发布清单。自动任务不执行邮件通知，即使旧快照中 `draftNotification.enabled=true` 也不调用邮箱工具。无合格新稿时记录筛选结果和不适用原因。
 
-另按 [企业微信](wecom.md) 处理独立阶段 `handoff_review_drafts`。按保存的门店范围，从同一份新稿清单交接，不生成第二份草稿。先将这些评价的原始未回复事实按来源执行 `review_sync`，取得已核验的中央行 ID 和本轮确认回执，再按本轮新稿顺序合并交接。草稿不得作为商家已回复内容写入。邮件失败不跳过企微，企微失败不拦截已授权发布和后续真实回复同步。
+另按 [企业微信](wecom.md) 处理独立阶段 `handoff_review_drafts`。按保存的门店范围，从同一份新稿清单交接，不生成第二份草稿。先将这些评价的原始未回复事实按来源执行 `review_sync`，取得已核验的中央行 ID 和本轮确认回执，再按本轮新稿顺序合并交接。草稿不得作为商家已回复内容写入。企微失败不拦截已授权发布和后续真实回复同步。
 
 随后处理回复发布。自动发布按 `publication.enabled`、`publication.storeNames` 和采集渠道筛选有效新稿。发布前核对来源账号、POI、feedbackId、当前未回复状态和准确稿件，claim/check 后才点发布，发布后完整真实回复读回并按 intent artifactHash 提交 provider_readback。correlationMarker 仅在本地绑定该动作。已确认或 unknown 的发布身份不可重放。同步仅使用实际已观察并验证的原评与回复；全部现行门槛成功才整轮归档／清理，保留原忽略项和各自状态的历史事项。
 
@@ -111,7 +111,7 @@ build_query_plan 的 `--store-names` 传冻结的准确完整名称列表；官�
 
 可选 store-groups JSON 为 schemaVersion=1、groups={任意非空组名:[精确店名,...]}，来自中央 groups，不固定要求“大店／小店”。各店只归一个分组；分组不能扩大范围。未分组的已选门店继续纳入，并标未分组。报告 organization 仍来自当前认证账户，展示 company 不充当授权。
 
-沿用上一自然周、环比周、可比同比及既有趋势窗口定义；范围下载受数据权限和coverage约束，不自动补采历史。保留数据缺口、partial 和读取失败的区别。只有通过事实、经营建议和 HTML 完整性核验的最终报告可投递。留存唯一核验版 HTML，保存文件的 SHA-256。邮件和[企微](wecom.md)各按冻结配置投递该文件。两个渠道都关闭时仅在本机留存。
+沿用上一自然周、环比周、可比同比及既有趋势窗口定义；范围下载受数据权限和coverage约束，不自动补采历史。保留数据缺口、partial 和读取失败的区别。只有通过事实、经营建议和 HTML 完整性核验的最终报告可投递。留存唯一核验版 HTML，保存文件的 SHA-256。[企微](wecom.md)按冻结配置投递该文件。企微关闭时仅在本机留存，失败或未知时保留证据，不改发邮件。
 
 `wecomDelivery.mode=server` 时，`deliverWeeklyReport` 在 `verify_final` 后用同一 HTML 摘要调官方 `manage_workflow_run` 的 `handoff_weekly`，之后只读回 `get_workflow_status.runs[].wecomHandoff`。此模式不检查本机企微 CLI、不创建 `wecom` 动作、不调用本机企微发送；原 `host` 模式流程不变。
 

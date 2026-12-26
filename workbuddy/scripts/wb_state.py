@@ -178,6 +178,11 @@ def cmd_show(args: argparse.Namespace) -> int:
     return 0
 
 
+def active_blocks(state: dict) -> set[str]:
+    # Preserve old journals and evidence without scheduling retired mail tasks.
+    return set(state["blocked"]) - {"email", "notify_new_drafts"}
+
+
 def cmd_resume(args: argparse.Namespace) -> int:
     state = load(resolve_root(args.root))
     if state.get("status") != OPEN:
@@ -187,7 +192,7 @@ def cmd_resume(args: argparse.Namespace) -> int:
     print(json.dumps({"ok": True, "runId": state["runId"],
                       "revision": state["revision"],
                       "completed": sorted(state["completed"]),
-                      "blocked": sorted(state["blocked"])}, ensure_ascii=False))
+                      "blocked": sorted(active_blocks(state))}, ensure_ascii=False))
     return 0
 
 
@@ -225,7 +230,7 @@ def cmd_close(args: argparse.Namespace) -> int:
     state = load(root)
     if args.outcome not in OUTCOMES:
         raise ValueError(f"outcome must be one of {OUTCOMES}")
-    if state["blocked"] and args.outcome == "succeeded":
+    if active_blocks(state) and args.outcome == "succeeded":
         raise ValueError("a run with blocked stages cannot be closed as succeeded")
     state["status"] = CLOSED
     state["outcome"] = args.outcome
