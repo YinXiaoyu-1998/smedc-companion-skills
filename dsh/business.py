@@ -6,13 +6,17 @@ from contextlib import closing
 from datetime import date
 import hashlib
 import json
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 import re
 import stat
 import warnings
-from zipfile import ZipFile
 
 from openpyxl import load_workbook
+
+if __package__:
+    from .download import inspect_archive
+else:
+    from download import inspect_archive
 
 
 TITLE = "营业分组表"
@@ -67,25 +71,6 @@ def check_scope(text, expected):
         and {"营业日期", "门店名称"}.issubset(fields.get("统计维度", "").split("、"))
         and ("scope" not in expected or expected["scope"] == text)
     )
-
-
-def check_archive(path):
-    with ZipFile(path) as archive:
-        entries = archive.infolist()
-        names = set(archive.namelist())
-        if (len(names) != len(entries) or len(entries) > 4096
-                or sum(e.file_size for e in entries) > 1024**3
-                or not {"[Content_Types].xml", "xl/workbook.xml"} <= names):
-            raise ValueError("Invalid XLSX archive")
-        for entry in entries:
-            name = entry.filename
-            if (not name or "\\" in name or ":" in name or name.startswith("/")
-                    or ".." in PurePosixPath(name).parts or entry.flag_bits & 1
-                    or stat.S_ISLNK(entry.external_attr >> 16)
-                    or name.lower().endswith("vbaproject.bin")):
-                raise ValueError("Unsafe XLSX member")
-        if archive.testzip() is not None:
-            raise ValueError("Corrupt XLSX member")
 
 
 def inspect_sheet(sheet, expected, result, codes):
@@ -175,7 +160,7 @@ def verify(path, expected):
         with path.open("rb") as stream:
             result["sha256"] = hashlib.file_digest(stream, "sha256").hexdigest()
         failure = "INVALID_ARCHIVE"
-        check_archive(path)
+        inspect_archive(path)
         failure = "INVALID_WORKBOOK"
         with warnings.catch_warnings():
             warnings.simplefilter("ignore", UserWarning)  # Third-party warnings can include source text.

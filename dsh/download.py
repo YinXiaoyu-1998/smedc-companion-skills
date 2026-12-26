@@ -18,7 +18,7 @@ from pathlib import Path
 import stat
 import tempfile
 import time
-from typing import Protocol
+from typing import Callable, Protocol
 import unicodedata
 import zipfile
 import zlib
@@ -49,6 +49,7 @@ def _scan(stream, bundle, budget):
                 item.orig_filename == item.filename
                 and not {".", "..", ""}.intersection(name.split("/"))
                 and "\\" not in name and ":" not in name
+                and not name.lower().endswith("vbaproject.bin")
                 and mode in (0, stat.S_IFDIR if item.is_dir() else stat.S_IFREG)
                 and not item.flag_bits & 1,
                 "unsafe_member",
@@ -180,18 +181,30 @@ class Observation:
     panel: str = ""  # host verifies parent window and owning application
     focused: bool = False
     system_authorized: bool = False
+    # Complete ID sets for the exact report and scope, only when verifiable.
+    task_ids: tuple[str, ...] | None = None
 
 
 class Port(Protocol):
     """The host verifies target/scope/parent before reporting an observation.
 
     A complete event attests the exact armed path, after the transfer ends.
-    The host must recheck target, deadline and permission at actual dispatch.
+    The host must recheck the target and call permit() just before actual input,
+    including after any focus changes, prompts or other blocking operations.
     Only a proven non-dispatch permits upgrading input, never an uncertain result.
     """
     def observe(self) -> Observation | None: ...
     def capture(self, event: Observation, path: Path, wait_seconds: int) -> bool: ...
-    def dispatch(self, event: Observation, method: str, deadline: float) -> str: ...
+    def dispatch(self, event: Observation, method: str, deadline: float, permit: Callable[[], bool]) -> str: ...
+
+
+def _ids(event):
+    if event.task_ids is None:
+        return None
+    ids = event.task_ids
+    _check(len(ids) <= 2000 and all(isinstance(v, str) and v for v in ids)
+           and len(set(ids)) == len(ids), "ambiguous_task_list")
+    return sorted(hashlib.sha256(v.encode()).hexdigest() for v in ids)
 
 
 class Download:
@@ -252,8 +265,18 @@ class Download:
         if state.get("task"):
             _check((event.task, event.created) == (state["task"], state["created"]), "task_changed")
         elif event.kind in ("generating", "ready"):
-            _check(last == "export" and event.task and
-                   state["started"] <= event.created <= self.clock(), "unbound_task")
+            # Second-resolution lists may truncate the start of the same second.
+            # Require a unique new ID from a verified pre-click inventory in that case.
+            prior, current = state.get("prior"), _ids(event)
+            unique_new = False
+            if prior is not None and current is not None:
+                unique_new = set(current) - set(prior) == {
+                    hashlib.sha256(event.task.encode()).hexdigest()
+                }
+                _check(unique_new, "unbound_task")
+            earliest = math.floor(state["started"]) if unique_new else state["started"]
+            _check(last == "export" and event.task and earliest <= event.created <= self.clock(),
+                   "unbound_task")
             self._save(task=event.task, created=event.created)
         else:
             _check(not event.task, "unbound_task")
@@ -291,11 +314,12 @@ class Download:
         # Write ahead of dispatch. An exception, lost acknowledgement or crash
         # leaves an uncertain action which cannot be clicked again.
         self._save(last=event.kind, retry=False, panel=event.panel,
+                   prior=_ids(event) if event.kind == "export" else state.get("prior"),
                    started=self.clock() if event.kind == "export" else state["started"],
                    method="window")
         if self.clock() >= self.deadline:
             return "expired"
-        outcome = port.dispatch(event, method, self.deadline)
+        outcome = port.dispatch(event, method, self.deadline, lambda: self.clock() < self.deadline)
         if outcome == "not_dispatched" and method != "system":
             upgrade = "foreground" if method == "window" else "system"
             self._save(retry=True, method=upgrade)

@@ -163,6 +163,10 @@ python3 -m unittest discover -s tests -p test_menu_installation.py -v
 Delivery-ledger 测试仅使用 Python 标准库；business-analysis 元数据测试另用 PyYAML。
 运行和数据清理要求由各 Skill 维护。临时报表、下载数据和执行流水账不放入本仓库。
 
+## DeepSeek Harness 隔离验证
+
+[DSH 预检与下载演示](dsh/README.md)仅用于合成数据和获准的只读样本。当前不支持通过该入口登记安装、接管定时任务或写入生产业务。
+
 ## WorkBuddy 宿主支持
 
 使用现成附件分析菜单可直接按[本地菜单分析](workbuddy/INSTALL.md#本地菜单分析)安装和验证。以下浏览器步骤用于采集网页资料。

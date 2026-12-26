@@ -45,7 +45,9 @@ class FakePort:
         self.path = path
         return True
 
-    def dispatch(self, event, method, deadline):
+    def dispatch(self, event, method, deadline, permit):
+        if not permit():
+            return "stopped"
         self.calls.append(("click", event.kind, method))
         return self.outcome
 
@@ -237,6 +239,19 @@ class DownloadTests(unittest.TestCase):
         with patch.object(self.port, "dispatch", side_effect=concurrent):
             self.assertEqual(d.step(self.port), "waiting")
         self.assertEqual(self.resume().step(self.port), "unknown")
+
+    def test_same_second_async_row_requires_a_unique_inventory_delta(self):
+        self.now = 100.75
+        self.port.event = replace(self.port.event, task_ids=("old",))
+        d = self.resume()
+        d.step(self.port)
+        for ids in (None, ("old",), ("old", "new", "other")):
+            self.port.event = Observation(SOURCE, "ready", task="new", created=100, task_ids=ids)
+            with self.assertRaisesRegex(ValueError, "unbound_task"):
+                d.step(self.port)
+        self.port.event = replace(self.port.event, task_ids=("old", "new"))
+        self.assertEqual(d.step(self.port), "waiting")
+        self.assertEqual([c[1] for c in self.port.calls if c[0] == "click"], ["export", "ready"])
 
     def test_container_security_crc_and_limits(self):
         source, dest = self.root / "new.zip", self.root / "safe.zip"

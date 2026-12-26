@@ -12,11 +12,11 @@ from zipfile import ZipFile
 
 from openpyxl import Workbook
 
-from business_fixture import generate
+from dsh.tests.business_fixture import generate
+from dsh.probe import verify_download
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT))
-from business import verify
+from dsh.business import verify
 
 
 class BusinessTests(unittest.TestCase):
@@ -84,6 +84,19 @@ class BusinessTests(unittest.TestCase):
                     self.assertEqual(count, 1)
                 changed.writestr(entry, raw)
         self.assertTrue(verify(copy, self.spec)["ok"])
+
+    def test_combined_probe_requires_exact_bytes_and_an_independent_match(self):
+        expected = self.root / "small.json"
+        expected.write_text(json.dumps(self.spec))
+        source = self.make()
+        output = self.root / "isolated-copy.xlsx"
+        self.assertTrue(verify_download(source, output, expected)["ok"])
+        self.assertEqual(source.read_bytes(), output.read_bytes())
+        self.assertFalse(verify_download(source, output, expected)["ok"])
+        expected.write_text(json.dumps({**self.spec, "rows": 12}))
+        result = verify_download(source, self.root / "mismatch.xlsx", expected)
+        self.assertFalse(result["ok"])
+        self.assertIn("ROW_COUNT_MISMATCH", result["codes"])
 
     def test_per_store_counts_do_not_reduce_to_global_count(self):
         spec = {**self.spec, "storeCounts": dict(zip(self.stores, (1, 2)))}
