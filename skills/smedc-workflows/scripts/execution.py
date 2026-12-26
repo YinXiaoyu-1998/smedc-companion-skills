@@ -12,6 +12,18 @@ from workflow import digest, manifest, regular
 REPLY_STAGES = {"draft", "handoff_review_drafts", "publish_authorized"}
 
 
+def historical_mail_binding(snapshot, run_id, binding):
+    # A restored run exposes the effective mail switch. Accept an old checkpoint
+    # only if this exact run and every other frozen field still hash identically.
+    field = {"weekly-business-report": "delivery",
+             "meituan-review-operations": "draftNotification"}.get(snapshot["workflowType"])
+    config = snapshot["configuration"]
+    if not field or config.get(field, {}).get("enabled") is not False:
+        return False
+    original = {**config, field: {**config[field], "enabled": True}}
+    return binding == digest({"runId": run_id, "snapshot": {**snapshot, "configuration": original}})
+
+
 def plan(value):
     run = value["run"]
     snapshot = run["snapshot"]
@@ -24,7 +36,10 @@ def plan(value):
         raise ValueError("Central run ID required")
     binding = digest({"runId": run_id, "snapshot": snapshot})
     progress = value.get("progress", {})
-    if progress and (progress.get("runId") != run_id or progress.get("bindingHash") != binding):
+    if progress and (progress.get("runId") != run_id or (
+        progress.get("bindingHash") != binding
+        and not historical_mail_binding(snapshot, run_id, progress.get("bindingHash"))
+    )):
         raise ValueError("Progress belongs to another frozen run")
     tasks = []
     central_blocks = {}

@@ -72,6 +72,29 @@ class ExecutionTests(unittest.TestCase):
         publish = next(t for t in value["tasks"] if t["stage"] == "publish_authorized")
         self.assertEqual(publish["dependsOn"], ["workbook"])
 
+    def test_resume_after_server_masks_only_the_legacy_mail_switch(self):
+        for kind, field in [("weekly-business-report", "delivery"),
+                            ("meituan-review-operations", "draftNotification")]:
+            run = self.run_fixture(kind)
+            config = run["snapshot"]["configuration"]
+            config[field]["enabled"] = True
+            before = plan({"run": run})
+            with tempfile.TemporaryDirectory() as tmp:
+                proof = Path(tmp).resolve() / "original.json"
+                proof.write_text("{}")
+                first = before["next"]
+                progress = {"runId": run["runId"], "bindingHash": before["bindingHash"],
+                            "completed": {first["id"]: self.evidence(first, proof)}}
+                config[field]["enabled"] = False
+                result = plan({"run": run, "progress": progress})
+                self.assertEqual(result["bindingHash"], plan({"run": run})["bindingHash"])
+                self.assertNotEqual(result["next"]["id"], first["id"])
+                self.assertFalse(config[field]["enabled"])
+                self.assertEqual(result["email"]["state"], "not_applicable")
+                run["snapshot"]["configurationVersion"] = 999
+                with self.assertRaisesRegex(ValueError, "another frozen run"):
+                    plan({"run": run, "progress": progress})
+
     def test_old_enabled_report_mail_does_not_delay_retention_after_verification(self):
         run = self.run_fixture("weekly-business-report")
         run["snapshot"]["configuration"]["delivery"]["enabled"] = True
