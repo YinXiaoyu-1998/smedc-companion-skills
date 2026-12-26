@@ -22,8 +22,8 @@ description: 企业智脑（SMEDC）美团品项销售明细下载。按完整�
 - 定时与续轮：无 Goal 生命周期，用 `workbuddy/scripts/wb_state.py` 的本地 run 状态文件；
   时间表由员工确认后才通过宿主 `automation_update` 安装。定时触发时若 daemon/扩展不可用，
   来源阶段记为 blocked、整轮 partial。
-- 邮件：宿主邮件身份与中央冻结的 `allowedSender` 不一致，且缺原生读回能力，按官方降级
-  记为 blocked + 本地交付，见 `workbuddy/scripts/wb_mail.py`；不换发件人、不发信。
+- 自动任务禁用邮件。旧邮箱字段和回执只作历史记录，不检查或调用邮箱工具。
+  仅按已保存的企微配置交接，企微关闭时保留本地成果。
 - 中央动作仍只通过原生 `mcp__smedc__*` 工具完成；不另写 HTTP、JSON-RPC 或私有客户端。
 - 运行时：SMEDC 基础接入使用核心 Skill 管理的专属 Node 运行时、批准 Launcher 配置与登录，
   不要求系统 Node/npm；工作簿或文档任务仍用宿主提供的 Node.js 和库，不得调用专属 Node

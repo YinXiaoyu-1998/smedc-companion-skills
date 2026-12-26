@@ -1,6 +1,6 @@
 # 有状态的独立定时运行
 
-仅在调用方已配置周期任务时读取。这里优化执行方式，不授予发布、邮件、同步或删除权限；业务范围、授权及清理门槛以该任务保存的现行策略为准。真实企业、门店、邮箱、POI及业务内容放调用项目，不放技能。
+仅在调用方已配置周期任务时读取。自动任务禁用邮件，跳过邮箱授权、身份检查和历史邮件查询，不执行原定邮件任务。这里优化执行方式，不授予发布、邮件、同步或删除权限；业务范围、授权及清理门槛以该任务保存的现行策略为准。真实企业、门店、邮箱、POI及业务内容放调用项目，不放技能。
 
 ## 轻量启动与恢复
 
@@ -32,4 +32,4 @@
 结束时原子覆盖调用方紧凑state（目标约2KB，不含客户原评/回复全文）：最近runId/范围/结果/归档路径、未解决事项的精确记录路径、持久通知/忽略标记路径。先读并保留旧轮未解决事项，新增或有证据解决后再更新，不能用“本轮成功”清空历史异常。禁止向state/memory前插整份本轮报告或连续堆叠历史摘要。完整证据留本轮归档；通知去重台账永久沿用。
 
 
-企业工作流补充：`draftStoreNames` 与 `replyWhitelist` 共用已启用的自动回复白名单。名单外或关闭自动回复时照常采集入库，保留已有回复，不拟稿、发邮件、发布或提醒审批。task 的 sourceIdentityMappings 为中央冻结的 `{source,storeName}` 列表，export 的 sourceIdentity 为已核实的 product/accountRef/channel/sourceStoreId/sourceStoreName。不得以另一账号的同名门店匹配；原 source POI 和 channel 继续保留。run.json 的 workflowBinding 启用中央清理补充门槛，gate 中登记 centralProofPath/centralProofSha256/centralActionIds。中央证明仅补充原七项整轮门槛，不能取代 archive/lock/hash 验证。完整运行与迁移由 smedc-workflows 负责。
+企业工作流补充：`notificationsVerified` 按已配置的企微交接及其适用性证据核对，未启用或无合格稿件时记录依据，不要求邮件送达，不伪造已发送。旧邮件动作只读核对中央记录，未决证据不得清理。`draftStoreNames` 与 `replyWhitelist` 共用已启用的自动回复白名单。名单外或关闭自动回复时照常采集入库，保留已有回复，不拟稿、发邮件、发布或提醒审批。task 的 sourceIdentityMappings 为中央冻结的 `{source,storeName}` 列表，export 的 sourceIdentity 为已核实的 product/accountRef/channel/sourceStoreId/sourceStoreName。不得以另一账号的同名门店匹配；原 source POI 和 channel 继续保留。run.json 的 workflowBinding 启用中央清理补充门槛，gate 中登记 centralProofPath/centralProofSha256/centralActionIds。中央证明仅补充原七项整轮门槛，不能取代 archive/lock/hash 验证。完整运行与迁移由 smedc-workflows 负责。

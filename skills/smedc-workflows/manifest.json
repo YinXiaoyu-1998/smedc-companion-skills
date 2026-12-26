@@ -19,7 +19,7 @@
       "browser": "browser-skill"
     }
   },
-  "mailAdapters": ["gmail"],
+  "mailAdapters": [],
   "wecomAdapter": {
     "workflowType": "weekly-business-report",
     "minimumLauncherVersion": "0.29.0",
@@ -99,9 +99,7 @@
         "file_format"
       ],
       "optionalCapabilities": [
-        "download",
-        "email_identity",
-        "sent_mail_lookup"
+        "download"
       ],
       "publicationDefault": false,
       "stages": [
@@ -109,7 +107,6 @@
         "verify_identity",
         "draft",
         "workbook",
-        "notify_new_drafts",
         "handoff_review_drafts",
         "publish_authorized",
         "sync_and_readback",
@@ -136,7 +133,7 @@
         "assignment"
       ],
       "optionalCapabilities": [
-        "email_identity", "sent_mail_lookup", "wecom_cli", "wecom_identity", "wecom_targets"
+        "wecom_cli", "wecom_identity", "wecom_targets"
       ],
       "stages": [
         "query_coverage",
