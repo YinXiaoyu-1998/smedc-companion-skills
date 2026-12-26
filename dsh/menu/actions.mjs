@@ -1,3 +1,4 @@
+import { allowedControl, queryButton } from "../page/controls.mjs";
 // Reusable DSH page actions for the four menu sources (workstream 08).
 //
 // Public API only: cua.getCapabilities/listApps/getApp, app.getWindows, and
@@ -150,7 +151,7 @@ export function createSession({ app, window: descriptor, deadline, permit, now =
     // The app-level tree names one actual AXWindow.  It must correspond to
     // exactly one current window, or the target is not unambiguous.
     require(wins.filter((w) => sameWindow(w, tw)).length === 1, "AX_WINDOW_AMBIGUOUS");
-    current = { id: ++seq, tree, windowId: win.windowId, window: win };
+    current = Object.freeze({ id: ++seq, tree, windowId: win.windowId, window: win });
     return current;
   }
 
@@ -203,6 +204,9 @@ export function createSession({ app, window: descriptor, deadline, permit, now =
       return all[0]; })();
     assertOpen();
     require(now() < deadline, "SESSION_EXPIRED");
+    require(allowedControl(hit), "UNSAFE_CONTROL");
+    if (queryButton(hit)) require(parseNodes(snapshot.tree).filter(queryButton).length === 1,
+      "QUERY_AMBIGUOUS");
     const allowed = await permit({ windowId: snapshot.windowId, deadline, at: now(),
       role: hit.role, name: hit.name });
     require(allowed === true, "PERMIT_DENIED");
@@ -235,7 +239,7 @@ export function createSession({ app, window: descriptor, deadline, permit, now =
   }
 
   async function perform(snapshot, target, action) {
-    require(typeof action === "string" && action, "ACTION_NAME_REQUIRED");
+    require(/^(AX)?(Press|ScrollToVisible|ShowMenu)$/.test(action), "ACTION_NAME_REQUIRED");
     const hit = await enterInput(snapshot, target);
     require(Array.isArray(hit.actions) && hit.actions.includes(action), "ACTION_NOT_OBSERVED");
     dispatched(await app.performAction(hit.id, action));

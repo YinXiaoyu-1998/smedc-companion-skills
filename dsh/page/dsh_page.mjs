@@ -1,3 +1,4 @@
+import { allowedControl, queryButton } from "./controls.mjs";
 // DeepSeek Harness page adapter: parse the macOS accessibility text returned
 // by CuaWindow.getAccessibilityTree and dispatch observed element actions.
 //
@@ -216,7 +217,13 @@ export class DshPage {
     this.nodes = parseAccessibilityTree(text);
     this.epoch += 1;
     this.observedWindowId = this.win.windowId ?? null;
-    for (const node of this.nodes) node.observation = this.epoch;
+    for (const node of this.nodes) {
+      node.observation = this.epoch;
+      Object.freeze(node.attrs);
+      Object.freeze(node.actions);
+      Object.freeze(node);
+    }
+    Object.freeze(this.nodes);
     this.dirty = false;
     this.observedAt = this.now();
     this.issuedIds = new Set(this.nodes.filter((n) => n.id !== null).map((n) => `${this.epoch}:${n.id}`));
@@ -233,16 +240,17 @@ export class DshPage {
       if (!this.issuedIds.has(`${this.epoch}:${nodeOrSpec.id}`)) throw new PageError("stale_observation");
       return nodeOrSpec;
     }
+    if (nodeOrSpec?.nameIncludes != null) throw new PageError("exact_control_required");
     return findUnique(this.nodes, nodeOrSpec);
   }
 
-  _permit(permit) {
+  _permit(permit, control) {
     if (this.observedWindowId !== (this.win.windowId ?? null))
       throw new PageError("observed_window_changed");
     // Must be a callback evaluated at this exact input; no constant authorisation.
     if (typeof permit !== "function") throw new PageError("permit_callback_required");
     let ok;
-    try { ok = permit(); } catch { throw new PageError("input_permit_denied"); }
+    try { ok = permit(control); } catch { throw new PageError("input_permit_denied"); }
     if (ok && typeof ok.then === "function") throw new PageError("permit_async_not_allowed");
     if (ok !== true) throw new PageError("input_permit_denied");
   }
@@ -265,12 +273,15 @@ export class DshPage {
     if (ok !== true) throw new PageError("global_input_focus_denied");
   }
 
-  async _act(nodeOrSpec, operation, { permit, ...args } = {}) {
+  async _act(nodeOrSpec, operation, { permit, ...args } = {}, nativeSave = false) {
     if (this.uncertain) throw new PageError("reconcile_required", this.uncertain);
     const node = this._node(nodeOrSpec);
     if (node.id === null || !node.enabled) throw new PageError("control_not_actionable");
+    if (!allowedControl(node, {nativeSave})) throw new PageError("unsafe_control");
+    if (queryButton(node) && this.nodes.filter(queryButton).length !== 1)
+      throw new PageError("query_ambiguous");
     // The permission check happens in this call, not from an old snapshot.
-    this._permit(permit);
+    this._permit(permit, node);
     this.dirty = true; // in doubt once the operation is started
     try {
       const result = await operation(node, args);
@@ -317,13 +328,24 @@ export class DshPage {
   /** Use only an action the latest observation actually advertises for this node. */
   performAction(nodeOrSpec, action, options = {}) {
     const node = this._node(nodeOrSpec); // fail before wiring the closure
+    if (!/^(AX)?(Press|ScrollToVisible|ShowMenu)$/.test(action))
+      throw new PageError("action_not_advertised");
     const matched = node.actions.find((name) => name === action || name === "AX" + action);
     if (!matched) throw new PageError("action_not_advertised");
     return this._act(nodeOrSpec, (current) => this.win.performAction(current.id, matched, options.argument), options);
   }
 
   click(nodeOrSpec, options = {}) {
-    return this._act(nodeOrSpec, (node, extra) => this.win.click(node.id, extra), options);
+    return this._act(nodeOrSpec, (node) => this.win.click(node.id), options);
+  }
+
+  saveDownload(node, panel, parent, options) {
+    if (!panel?.windowId || panel.windowId !== this.win.windowId || !parent?.windowId ||
+        panel.parentWindowId !== parent.windowId || !panel.appName || parent.appName !== panel.appName ||
+        !["存储", "保存", "Save"].includes(node.name) || node.role !== "AXButton" ||
+        this.nodes.some(n => /查询方案|替换|覆盖|已存在|replace|overwrite/i.test(n.raw)))
+      throw new PageError("save_panel_unproven");
+    return this._act(node, (current) => this.win.invoke(current.id), options, true);
   }
 
   setValue(nodeOrSpec, value, options = {}) {

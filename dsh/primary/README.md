@@ -170,7 +170,7 @@ const windows = await (await cua.getApp('com.google.Chrome')).getWindows();
 // 验收会话自己核对标题/窗口后，明确选定 windowId；不由模块挑第一个。
 const s = await a.createSourceSession({
   cua, appId: 'com.google.Chrome', windowId: '<chosen>',
-  deadline: Date.now() + 600000, permit: () => budget.ok(),   // 必须是函数
+  deadline: stopAtMs, permit,   // 按 SKILL.md 的 runPermit 与该范围绑定
 });
 await a.enterSource(s, 'business');       // 已在该来源=只读 no-op；否则一次菜单点击
 const nodes = await s.observe();         // 先重查窗口，再重读最新树

@@ -207,10 +207,60 @@ test("a stop file cancels an already-issued local permit", async (t) => {
   writeFileSync(join(dir, "run.json"), JSON.stringify({runId:"run", bindingDigest:"abc",
     revision:"abc", deadlineEpoch:Date.now()/1000+120, state:"open", localOnly:true,
     uploaded:false, mode:"readonly_local_drill"}));
-  const permit = runPermit(dir, "run", Date.now()+10000);
+  const { mkdirSync } = await import("node:fs");
+  const { createHash } = await import("node:crypto");
+  const scopeId = "business";
+  const key = createHash("sha256").update(JSON.stringify({scopeId})).digest("hex").slice(0,24);
+  const record = {scopeId, scopeHash:"bound", local:true, planState:"ready"};
+  writeFileSync(join(dir, "plan.json"), JSON.stringify({items:[record]}));
+  mkdirSync(join(dir, "items"));
+  const checkpoint = (state, exportId) => writeFileSync(join(dir, "items", key + ".json"),
+    JSON.stringify({...record, state, exportId}));
+  const permit = runPermit(dir, "run", Date.now()+10000, scopeId);
+  checkpoint("not_started");
+  assert.equal(permit(), false);
+  checkpoint("in_progress");
+  assert.equal(permit({name:"导出"}), false);
+  checkpoint("awaiting_download", "intent");
+  assert.equal(permit({name:"导出"}), true);
+  checkpoint("unknown", "intent");
+  assert.equal(permit(), false);
+  checkpoint("in_progress");
   assert.equal(permit(), true);
-  assert.equal(runPermit(dir, "other", Date.now()+10000)(), false);
-  assert.equal(runPermit(dir, "run", Date.now()-1000)(), false);
+  assert.equal(runPermit(dir, "other", Date.now()+10000, scopeId)(), false);
+  assert.equal(runPermit(dir, "run", Date.now()-1000, scopeId)(), false);
   writeFileSync(join(dir, "CANCEL"), "");
   assert.equal(permit(), false);
+});
+
+test("a broad search must never dispatch a scheme update even with a valid permit", async () => {
+  const { clickQuery } = await import("../business_actions.mjs");
+  const win = new FakeWin([
+    '- [1] AXButton "更新当前查询方案" actions=["AXPress"]',
+    '- [2] AXButton "保存当前为查询方案" actions=["AXPress"]',
+    '- [3] AXButton "search 查询" actions=["AXPress"]',
+    '- [4] AXButton "收货" actions=["AXPress"]',
+    '- [5] AXButton "更新 当前 查 询 方 案" actions=["AXPress"]',
+    '- [6] AXButton "保存" actions=["AXPress"]',
+    '- [7] AXButton "意外操作" actions=["AXPress"]',
+  ].join("\n"));
+  const page = new DshPage({win});
+  const options = {permit: () => true};
+  await page.observe();
+  const unsafe = page.nodes.find(n => n.name.includes("查询"));
+  assert.equal(unsafe.name, "更新当前查询方案");
+  await assert.rejects(page.click(unsafe, options), /unsafe_control/);
+  await assert.rejects(page.invoke({nameIncludes:"查询"}, options), /exact_control_required/);
+  for (const node of page.nodes.filter(n => n.id !== "3")) {
+    await assert.rejects(page.invoke(node, options), /unsafe_control/);
+    await assert.rejects(page.performAction(node, "AXPress", options), /unsafe_control/);
+    await assert.rejects(page.setValue(node, "test", options), /unsafe_control/);
+  }
+  assert.deepEqual(win.calls, [["observe"]]);
+  await clickQuery(page, options);
+  assert.deepEqual(win.calls.at(-1), ["invoke", "3"]);
+  win.tree += '\n- [8] AXButton "查询" actions=["AXPress"]';
+  await page.observe();
+  await assert.rejects(clickQuery(page, options), /query_missing_or_ambiguous/);
+  await assert.rejects(page.click(page.nodes[2], options), /query_ambiguous/);
 });

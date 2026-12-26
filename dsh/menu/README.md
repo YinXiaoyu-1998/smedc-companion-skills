@@ -106,10 +106,9 @@ EXCEL 的列、行数、日期、店名、合计、筛选条件行等仍由原�
 实测当前 `cua` 只暴露 `getCapabilities/listApps/findApps/getState/getApp`；窗口描述取自
 `app.getWindows()`（含 windowId/title/bounds/isOnScreen/onCurrentSpace，但**没有焦点字段**），
 AX 读取和元素动作在 app 上：`app.getAccessibilityTree({details:true}) / invoke / setValue /
-performAction / listActions`。`app.getWindow()` 返回的对象没有 `getAccessibilityTree`；
-故旧说明里的 window-level 调用不可用。公开 API 无法核实前台焦点，因此本模块**完全不使用
+performAction / listActions`。仅在实测确认 app 级方法可用时走此适配器；窗口级方法须另外探测。公开 API 无法核实前台焦点，因此本模块**完全不使用
 系统键鼠**，也不提供地址栏导航动作（不调用 app.pressKey/typeText/activate）。
-导航只能由操作者在已确认的 Chrome 窗口手工完成；SOURCES 里仅保留 SKILL 的 URL 供人工使用
+导航要使用已确认的专用窗口及受保护的来源入口；SOURCES 里仅保留 SKILL 的 URL 供人工使用
 （`store_cost_cards` 的 URL 为空，不猜，走「供应链 → 门店成本卡设置」）。
 
 ```js

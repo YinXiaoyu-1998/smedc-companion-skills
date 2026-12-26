@@ -9,6 +9,9 @@ description: 企业智脑（SMEDC）每日美团入库的 DeepSeek Harness 专�
 
 ## 硬边界（先读）
 
+**候选版仅限隔离测试。** 实网验收未通过。禁止在正式业务会话继续运行本候选，直到负责人另行授权复验。发现持久方案变化、误写或目标窗口不符时立刻停止全部界面输入，保留证据并报告，不再次写入尝试恢复。只有普通局部读取失败才继续其他范围。
+- 必须先 begin 当前范围，并通过 runPermit 当场检查。禁止绕开适配器直接操作宿主输入、按子串或按第一个控件点击。只允许明确识别的查询按钮，禁止管理、更新或保存查询方案。无法可靠识别时阻塞。
+
 - **只做每日采集**。仅从列表选择日采集，待执行对象若为其他工作流类型立即停止；不生成评价任务，不生成周报。
 - **只读、不上传、不发通知**。不调用任何生产 `register`、`claim`、`renew`、
   `start`、`finish`、上传、发布、发送或调度接口。配置中的
@@ -124,7 +127,7 @@ cleanup_confirmed_files。
 4. 将真实页面读回按来源说明放入私有 JSON，**顶层另加 exportId 等于 dispatch 的动作键**，记录异步任务标识和时间。执行 `verify --observation <JSON> --file <verified 下的绝对路径>`。多份台账 ZIP 可逐份 capture，用专属 verified/delivery_ledger 目录校验单号并集。营业表另附同一份 baseline。零条用完整已结束的查询证据执行 `verify --observation <JSON>`，不带文件、导出或 exportId。保存最小独立原始读回截图或控件摘录供复核，严禁凭空表、加载中或缺店推断零。
 5. `unknown --reason <原因>` 用于派发结果未明。只允许查证原清单、面板和文件并核验，不能重复点击。明确阻塞时 `block --code <短码> --reason <原因>`。同一控件两次无进展就换可验证路径或让路，不要重复盯首表。按来源批量处理门店，逐项登记。留足末尾核对时间。局部阻塞继续其他来源。
 
-每次 cua_run_code 用 dsh/page/permit.mjs 的 `runPermit(RUN, runJson.runId, stopAtMs)` 作为输入许可回调。stopAtMs 为绝对截止毫秒，取预算与生产避让窗口中较早者。run.json 关闭、CANCEL 文件、失焦、切窗、截止或撤权即停止新输入。未受这些函数覆盖的宿主调用也须当场检查，不得宣称宿主全局强制拦截。只有证明目标焦点和前次确定未派发时才升级输入方式。先确认当前工具实际 API 可用。
+每次 cua_run_code 用 dsh/page/permit.mjs 的 `runPermit(RUN, runJson.runId, stopAtMs, scopeId)` 作为输入许可回调。stopAtMs 为绝对截止毫秒，取预算与生产避让窗口中较早者。run.json 关闭、CANCEL 文件、失焦、切窗、截止或撤权即停止新输入。不可使用未受这些函数覆盖的输入调用。这些函数不能拦截宿主原生工具的全部输入。只有证明目标焦点和前次确定未派发时才升级输入方式。先确认当前工具实际 API 可用。
 
 ## 3. 营业表页面动作（仅 business）
 
@@ -150,9 +153,9 @@ const win = await app.getWindow(rows[0].windowId);
 const page = new DshPage({ win, app });
 await page.observe();                       // 读取新快照，旧 element id 立即失效
 inspect(page.nodes.filter(n => n.name).slice(0, 80)); // 先观察再决定
-const query = findUnique(page.nodes, { name: "查询" });
+const { clickQuery } = await import("file:///ABS/PATH/dsh/page/business_actions.mjs");
 // permit 用上节 runPermit 生成。
-await page.invoke(query, { permit });
+await clickQuery(page, { permit });
 await page.observe();                       // 每次输入后必须重新观察
 ```
 

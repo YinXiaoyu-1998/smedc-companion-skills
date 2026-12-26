@@ -143,12 +143,12 @@ export async function createSourceSession({
   const win = await app.getWindow(windowId);
   const page = new DshPage({ win, app, now });
   const target = describeWindow(row);
-  const gate = () => now() < deadline && permit() === true;
+  const gate = (node) => now() < deadline && permit(node) === true;
 
   function permitFor(override) {
     if (override === undefined) return gate;
     requirePermit(override);
-    return () => gate() && override() === true;
+    return (node) => gate(node) && override(node) === true;
   }
 
   function spec(name, options) {

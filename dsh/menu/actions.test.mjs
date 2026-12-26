@@ -208,3 +208,12 @@ test("real directory inventory does not follow or delete files and reports exact
     assert.ok(inv[0].ino > 0 && inv[0].mtimeMs > 0 && inv[0].size === 1);
   } finally { await rm(dir, { recursive: true, force: true }); }
 });
+
+test("app-level AX refuses scheme mutations even when the caller supplies a matching id", async () => {
+  const state = fakeApp(tree(button(1, "更新当前查询方案") + "\n" + button(2, "search 查询")));
+  const s = session(state);
+  const snap = await s.observe();
+  const node = s.find(snap, {name:"更新当前查询方案",role:"AXButton"});
+  await assert.rejects(s.invoke(snap, node), /UNSAFE_CONTROL/);
+  assert.deepEqual(state.calls, []);
+});

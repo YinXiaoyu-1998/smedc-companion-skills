@@ -22,12 +22,16 @@ const rows = browserWindowCandidates(await app.getWindows());  // 可见且 titl
 if (rows.length !== 1) throw new Error("美团管家窗口不唯一/不可见");
 const page = new DshPage({ win: app.getWindow(rows[0].windowId), app });
 await page.observe();
-const query = findUnique(page.nodes, { name: "查询" });
-await page.invoke(query, { permit: () => Date.now() / 1000 < deadlineEpoch });
+const { runPermit } = await import("file:///ABS/PATH/dsh/page/permit.mjs");
+const { clickQuery } = await import("file:///ABS/PATH/dsh/page/business_actions.mjs");
+const permit = runPermit(RUN, runJson.runId, stopAtMs, scopeId);
+await clickQuery(page, { permit });
 await page.observe();                     // 每次输入后必须重新读取
 ```
 
-## 输入安全（本次加固）
+## 输入安全
+
+仅限隔离回放。输入前必须核实当前范围已开始。用 clickQuery 识别唯一可用的 AXButton，完整名称只接受「查询」和「search 查询」。动作层拒绝更新或保存方案、收货、未列入允许范围的按钮，禁止直接调用宿主绕过。
 
 - `permit` **必须是回调**，在真正调用窗口方法之前的同一调用内执行，返回值
   必须严格 `=== true`。常量 `true`、`Promise<false>`、异步函数、`1`/`"true"`
@@ -69,7 +73,7 @@ await page.observe();                     // 每次输入后必须重新读取
 | 刷新读回 | `refreshBusinessReadback(page,{permit,readState,sleep?,waitMs?,maxReads?})` | 点一次「查询」→ 反复只读 observe，直到 `readState(nodes,page).settled===true`。连续两次状态完全相同立即 `readback_no_progress`，绝不无限等。 |
 | 下载清单 | `uniqueNewDownloadRow({rows,taskIds,priorTaskIds,label,dateRange?})` | `rows` 必须为宿主给的结构化行 `{taskId,label,dateRange,status}`。`taskIds` 当前全集 − `priorTaskIds` 恰好 1 个新 ID；必须有且只有一行 `taskId` 等于该新 ID 且 `status==="导出完成"`。别的行写着导出完成不算；行缺 taskId `download_row_task_unbound`；多个新 ID `download_new_item_ambiguous`。 |
 | 保存面板 | `assertSavePanel(panel,parent,expectedAppName?)` | 拒绝只给 panel：必须同时有 parent。核对 appName 相同、非同一窗口；若 panel 带 `parentWindowId` 必须等于 parent.windowId；否则要求 panel bounds 在 parent bounds 内，否则 `save_panel_parent_unproven`。 |
-| 保存面板写文件名 | `saveWithNativePanel(panelPage,{filename,permit})` | 定位最新观察的唯一可写名称字段，setValue 后重新观察核对；发现 `替换/覆盖/已存在/replace` 立即 `save_panel_overwrite_prompt`（不自动覆盖）；点击唯一「存储/保存/Save」。不改目录、不点覆盖。 |
+| 保存面板写文件名 | `saveWithNativePanel(panelPage,{filename,permit,panel,parent})` | 要求系统明确提供父窗口 ID，只有几何位置不允许保存。定位最新观察的唯一可写名称字段，setValue 后重新观察核对；发现 `替换/覆盖/已存在/replace` 立即 `save_panel_overwrite_prompt`（不自动覆盖）；点击唯一「存储/保存/Save」。不改目录、不点覆盖。 |
 
 注意：`AX` details 的 bounds 是宿主给出的原生坐标；若与 DSH `window.scroll`
 要求的截图局部坐标有偏差，请通过 `scrollPoint` 传入刚刚截图后确认的窗口内

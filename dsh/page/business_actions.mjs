@@ -1,3 +1,4 @@
+import { queryButton } from "./controls.mjs";
 // Business (自助营业取数) helper actions on top of DshPage.
 // Labels come from the existing official business download skill; no screen
 // coordinate, row number or element id is persisted.  Every click needs the
@@ -62,7 +63,9 @@ export async function choosePlan(page, { permit, name = BUSINESS_LABELS.plan }) 
 }
 
 export async function clickQuery(page, { permit }) {
-  await page.invoke(nodeByName(page, BUSINESS_LABELS.query), { permit });
+  const hits = page.nodes.filter(queryButton);
+  if (hits.length !== 1) throw new PageError("query_missing_or_ambiguous");
+  await page.invoke(hits[0], { permit });
 }
 
 export async function clickExport(page, { permit }) {
@@ -408,7 +411,11 @@ export function assertSavePanel(panelWindow, parentWindow, expectedAppName = nul
  * click its Save control.  It refuses overwrite/replace prompts and cannot
  * change the directory.  Use assertSavePanel first with the parent window.
  */
-export async function saveWithNativePanel(panelPage, { filename, permit }) {
+export async function saveWithNativePanel(panelPage, { filename, permit, panel, parent }) {
+  assertSavePanel(panel, parent);
+  if (!panel.parentWindowId || panel.windowId !== panelPage.win.windowId ||
+      !/^[^/\\]+\.(xlsx|zip)$/i.test(filename))
+    throw new PageError("save_panel_unproven");
   if (!panelPage.nodes) throw new PageError("observe_required");
   if (panelPage.nodes.some((node) => /替换|覆盖|已存在|replace/i.test(textOf(node))))
     throw new PageError("save_panel_overwrite_prompt");
@@ -424,6 +431,6 @@ export async function saveWithNativePanel(panelPage, { filename, permit }) {
   const buttons = panelPage.nodes.filter((node) => ["AXButton"].includes(node.role)
     && ["存储", "保存", "Save"].includes(node.name) && node.enabled);
   if (buttons.length !== 1) throw new PageError("save_panel_button_ambiguous");
-  await panelPage.invoke(buttons[0], { permit });
+  await panelPage.saveDownload(buttons[0], panel, parent, { permit });
   return "dispatched";
 }
