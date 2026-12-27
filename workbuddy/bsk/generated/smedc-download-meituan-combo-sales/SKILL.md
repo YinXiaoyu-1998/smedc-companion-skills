@@ -62,4 +62,4 @@ description: 从美团管家「套餐销售统计」按营业日和门店导出�
 
 从技能目录运行 `python3 scripts/verify_combo_sales.py FILE --date YYYY-MM-DD`，每个指定门店传一次 `--store 门店原名`；明确全店时传 `--all-stores`。Python 依赖见 `requirements.txt`。
 
-仅退出 0 后用 JSON 汇报路径、营业日、行数和实际门店。单列 `requestedStoresWithoutRows`，无明细不能推断零销量。失败保留原件及错误，重新核对当日查询。
+仅退出 0 后保留 JSON 校验记录。按营业日给出可打开的文件、行数和实际门店。对 `requestedStoresWithoutRows` 列出的店先回查当日筛选和查询结果，分别说明已确认无明细和仍待核实的店，无明细不能推断零销量。失败保留原件和错误，续跑只补缺口。

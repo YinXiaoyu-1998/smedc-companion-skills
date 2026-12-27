@@ -23,13 +23,13 @@ modes. A saved draft may omit `targetType`, but activation requires one of the t
       "questions": [
         {
           "questionId": "15151515-1515-4515-8515-151515151515",
-          "title": "合成检查项",
+          "title": "开店前通道检查",
           "components": [
             {
               "componentId": "12121212-1212-4212-8212-121212121212",
               "kind": "sop",
-              "label": "合成依据",
-              "text": "按用户确认的合成步骤核对。"
+              "label": "检查方法",
+              "text": "沿通道走一遍，拍下全景。通道被堵得 0 分。通道畅通时满分 10 分，每处未归位的标识牌扣 1.5 分，最低 0 分。"
             },
             {
               "componentId": "13131313-1313-4313-8313-131313131313",
@@ -267,8 +267,8 @@ Call `write_inspections` with a readable absolute path. The launcher detects the
 ## Fill a blank score and attach a local photo in one call
 
 Call `write_inspections` after reading the sheet's fixed version ID and current photo component
-revision. The example assumes the evidence supports 8.5 points and the photo belongs to this
-component. Omit `photoIds` if there are no staged references to attach with the local original.
+revision. In this synthetic example the aisle is clear with one sign out of place, giving
+8.5 points. The photo belongs to this component. Omit `photoIds` if there are no staged references to attach with the local original.
 
 ```json
 {

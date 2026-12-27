@@ -39,7 +39,7 @@ description: 企业智脑（SMEDC）美团团购核销明细下载。按收银�
 
 ## 确定本次范围
 
-从用户请求或冻结任务确认账号、企业、集团／品牌、门店全名、核销自然日及保存目录，缺少范围时先确认。按北京时间处理。只读下载，不隐含上传或授权变更。默认存到 Downloads 的独立目录，任务用本轮 temporary。不要覆盖同名文件或改写原件。
+从用户请求或冻结任务确认账号、企业、集团／品牌、门店全名、核销自然日。按北京时间解析相对日期，续跑保留原范围。先核对已给条件和页面身份。手动任务只问仍有歧义的范围，自动任务有冲突时保留该来源待核实。只读下载，不隐含上传或授权变更。优先用指定目录，默认存到 Downloads 的独立目录，任务用本轮 temporary。不要覆盖同名文件或改写原件。
 
 用户明确要求手动补采多店或历史区间时，先读[批量补采](#独立手动批量补采)，按下文 v2 选择范围。定时任务和原单店单日流程继续用 v1，保持原安装、计划和动作绑定。
 
@@ -101,7 +101,7 @@ description: 企业智脑（SMEDC）美团团购核销明细下载。按收银�
 - `before` 和 `after` 按同一字段记录查询前后实际范围。另填 `rowCount` 和 `observedAt`，时刻统一 YYYY-MM-DDTHH:mm:ss+08:00。
 - `export` 含 `scope`（实际导出范围，同 expected 的结构）、`status`（完成为 complete）、`mode`（direct 或 async）、`requestedAt`、`downloadedAt`。异步另填申请返回的 `taskId`、清单行的 `downloadTaskId` 和 `taskRequestedAt`。时间或身份无法核对时停止。
 
-运行 `python3 scripts/verify.py --evidence evidence.json FILE.xlsx`。退出 0 后保留 JSON，报告路径、范围、行数和 SHA-256；错误时保留原件和核查原因。正式入库时由已授权任务按逐文件最终回执核对后清理。
+运行 `python3 scripts/verify.py --evidence evidence.json FILE.xlsx`。退出 0 后将 JSON 和 SHA-256 留作本地核验，交付文件入口、范围和行数。分开写已核验完整日和当天实际截止时刻，消费与撤销均计入记录数。校验失败保留原件，说明不符的条件和需重查的范围。正式入库时由已授权任务按逐文件最终回执核对后清理。
 
 ## 独立手动批量补采
 
@@ -109,4 +109,4 @@ description: 企业智脑（SMEDC）美团团购核销明细下载。按收银�
 
 证据文件顶层写 `menuSourceVersion: 2`。在 `expected`、`before`、`after`、`export.scope` 中用 `startDate` 和 `endDate`（YYYY-MM-DD）代替 `date`，`storeNames` 为 1–1,000 个不重复的门店全名。其余采集证据和校验命令同上。每份记录页面全量 `rowCount`，不填 `emptyResult`。原件条件行的“已选N个”或全名列表须匹配。每个声明门店至少有一条明细，重复行保留，合计行除外。保存 `storeDayRows` 与 `missingStoreDays` 逐店日核对。缺失组合须复查，不能推断零条。整店无明细时单独核实该店，再从平台重新导出有数据门店的原件。
 
-批量上传要求正式批准的 launcher 0.33.0 或更新兼容版本，且目标数据集的 `menuSourceVersions` 包含 2。获准入库后，由 `smedc-mcp` 使用 `upload_structured_dataset`，传入成功摘要的 `menuSource` 和外层 YYYYMMDD 起止日期。保留原件与幂等键，不带 `workflowAction`，遇到冲突先核对原分区。
+批量上传要求正式批准的 launcher 0.33.0 或更新兼容版本，且目标数据集的 `menuSourceVersions` 包含 2。获准入库后，由 `smedc-mcp` 使用 `upload_structured_dataset`，传入成功摘要的 `menuSource` 和外层 YYYYMMDD 起止日期。保留原件与幂等键，不带 `workflowAction`，遇到冲突先核对原分区。按核心技能凭各份 `jobRef` 追踪入库，仅 `published` 计入成功。保留待处理回执，分开说明已下载和已入库范围。
