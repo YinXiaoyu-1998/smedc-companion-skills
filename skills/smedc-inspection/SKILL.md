@@ -1,6 +1,6 @@
 ---
 name: smedc-inspection
-description: 使用企业智脑（SMEDC）查询门店巡检卷、按现场证据填报及补图，或把检查标准整理成模板草稿。 Use for SMEDC store inspections and inspection templates.
+description: 使用企业智脑（SMEDC）查询门店巡检卷、按现场证据填报及补图，或按检查标准整理草稿、创建和维护正式模板。 Use for SMEDC store inspections and inspection templates.
 ---
 
 # SMEDC Inspection
@@ -37,8 +37,9 @@ Use the active template's `targetType` when creating a sheet.
 Employee candidates depend on directory read access. With `partial` access, explain that
 the list is limited to visible employees and proceed if the requested target is unambiguous.
 If candidates are empty after paging or access is `none`, report that no eligible target
-is visible. When several candidates could match, ask which one and give their names and IDs.
-For same-name employees, also show their department names.
+is visible. Resolve unambiguous matches directly. For multiple candidates, show a short numbered list
+with names, stores and departments. Include the ID when needed to tell them apart. Accept
+a number or a name that uniquely matches, then resolve the ID yourself.
 
 Use a current directory result for the selector. The service rechecks template eligibility,
 store fill access, and the target's activity and ownership for a new create. Employee targets
@@ -55,8 +56,8 @@ Their `targetName` records the name at creation and can outlast directory change
 2. Use `day` with `enterpriseKey`, `storeId`, and `inspectionDate` to find sheets and eligible
    template entries. Page until `nextCursor` is null. Each template entry carries
    `targetType`. Each sheet summary carries the creation snapshot `targetType`, `targetId`,
-   and `targetName`. If several sheets match, ask which one by its target and `sheetId`. A
-   read request ends with the requested read results.
+   and `targetName`. If several sheets match, offer the template, target and progress for each. Keep
+   `sheetId` for disambiguation. A read request ends with the requested read results.
 3. When asked to create a sheet, use the scope, `templateId`, `requestId`, and the field for the
    template's `targetType`: `employeeUid` for employee, `departmentId` for department, or
    neither for store. Never send both target fields or a `name`. There is at most one active
@@ -123,9 +124,10 @@ each sheet atomically and returns results in request order.
 - The web app and MCP read and write the same sheet contract. A sheet created in either entry
   point appears in the other with the same `sheetId` and target snapshot.
 
-Report applied and pending work by sheet and target, including missing evidence and unassigned
-photos. Use the service's progress and scoring results. Pass/fail judgments, red lines, and
-on-site exceptions require the evidence and human decisions specified in the SOP.
+Lead with the store, date, target and saved progress. Group remaining evidence by question
+title and say which photo or on-site check will complete it. Report any unassigned photos.
+Keep trace IDs together after the employee-facing instructions. Use the service's progress
+and scoring results. Pass/fail judgments, red lines, and on-site exceptions require the evidence and human decisions specified in the SOP.
 
 ## Maintain templates and sheet versions
 
@@ -133,6 +135,20 @@ Template maintenance uses the selected enterprise's current permission. When dra
 provided rubric, extract the actual criteria, exclude sample answers and duplicate totals, and
 preserve conditional evidence and red-line guidance in the SOP. Flag unresolved criteria or
 score discrepancies to the maintainer.
+
+Before `create_active` or activation, check the whole definition against the connected schema.
+
+- Require a nonblank template title, one target type, 1–200 distinct stores and 1–200 questions.
+  Keep question IDs unique and component IDs unique across the template. Check the 512 KiB limit.
+- For **each question**, check its nonblank title, up to 12 components, nonblank labels and at least
+  one `kind: "sop"` with nonblank `text`. Extract the actual check from the rubric. A section
+  heading, a score or an SOP from a different question cannot fill that gap.
+- Across the template require at least one answerable component. Check each answerable
+  component's boolean `required`, integer score bounds in tenths (0 ≤ min ≤ max ≤ 1,000,000),
+  and 1–32 named options with distinct IDs for each status. Do not add `required` to SOPs.
+- Fix formatting from the supplied material yourself. Group genuinely missing standards or
+  scoring decisions by question title in one request. Do not invent criteria, publish a
+  partial template or silently save a draft. Drafts may be incomplete.
 
 For a new usable template, confirm the intended stores and `targetType`, then use
 `create_active` with a complete definition and a new `templateId`. A draft may omit

@@ -15,6 +15,12 @@ Generate an operating diagnosis or the 企业全景驾驶舱 (Enterprise Cockpit
 
 If `smedc-mcp` is not installed, do not begin report data access. Explain that it is required, identify the official source at <https://github.com/YinXiaoyu-1998/smedc-mcp-skill>, and offer to install it only if the employee explicitly authorizes that installation. Never install it silently. Never install or import `smedc-delivery-ledger` automatically.
 
+## 先确定员工要看什么
+
+单个指标查询沿用核心技能。员工要周报、月报或经营诊断时，按本轮要求识别报告类型、期间与门店。把“上周”“上月”换成明确起止日，续跑沿用。选择企业时核对下文要求的两份覆盖结果，唯一匹配且符合请求时直接使用。只将仍有歧义的企业、期间或同名门店集中列给员工选择，无需员工提供技术标识或选择下载方式。
+
+交付时给出带店期的成品入口，再用一项关键数字解释优先行动。改建议时复核本轮授权和事实，保留原版并重新验证修改后的成品。仅在请求包含对外投递或由已启用的工作流调用时，按相应授权和回执说明投递进度。
+
 ## Optional bundle download mode
 
 Range is the default. Add `--download-mode bundle` to `build_query_plan.py` only after the core-approved launcher is connected and the matching ZIP service deployment is known available. `--download-mode range` explicitly selects the foundation workflow. Tools/list alone cannot establish service availability: Launcher contracts are statically registered.

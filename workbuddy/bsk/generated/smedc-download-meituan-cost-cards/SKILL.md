@@ -39,7 +39,7 @@ description: 企业智脑（SMEDC）美团成本卡下载。从供应链分别�
 
 ## 确定本次范围
 
-从用户请求或冻结任务确认账号、企业、集团／品牌、集团范围或指定单店全名、实际观测日及保存目录，缺少范围时先确认。按北京时间处理。只读下载，不隐含上传或授权变更。默认存到 Downloads 的独立目录，任务用本轮 temporary。不要覆盖同名文件或改写原件。
+从用户请求或冻结任务确认账号、企业、集团／品牌、集团范围或指定单店全名、实际观测日。用本次实际导出时的北京时间记录观测日。当前快照不能补成过去的版本。先核对已给条件和页面身份。手动任务只问仍有歧义的范围，自动任务有冲突时保留该来源待核实。只读下载，不隐含上传或授权变更。优先用指定目录，默认存到 Downloads 的独立目录，任务用本轮 temporary。不要覆盖同名文件或改写原件。
 
 ## 浏览器选择（browser-skill 特化）
 
@@ -109,4 +109,4 @@ description: 企业智脑（SMEDC）美团成本卡下载。从供应链分别�
 - 记录页面独立读回的全量 SKU 数 `pageSkuCount`。页面不提供全表明细行数时省略 `rowCount`。校验器用去重 SKU 数核对页面总数，按原件统计全部业务行 `rowCount`，包括 `configuredRows` 和 `unconfiguredRows`。另列 `configuredSkuCount`、`unconfiguredSkuCount` 和 `skuCount`。若也传 `rowCount`，两项均须吻合。不能用原件反填页面总数。
 - `export` 含 `scope`（实际导出范围，同 expected 的结构）、`status`（完成为 complete）、`mode`（direct 或 async）、`requestedAt`、`downloadedAt`。异步另填申请返回的 `taskId`、清单行的 `downloadTaskId` 和 `taskRequestedAt`。时间或身份无法核对时停止。
 
-运行 `python3 scripts/verify.py --evidence evidence.json FILE.xlsx`。退出 0 后保留 JSON，报告路径、范围、行数和 SHA-256；错误时保留原件和核查原因。已授权任务中，门店成本卡按单店观测日核对分区 published，集团成本卡核对行导入 applied。两类各自核对周检与原件哈希后清理。
+运行 `python3 scripts/verify.py --evidence evidence.json FILE.xlsx`。退出 0 后将 JSON 和 SHA-256 留作本地核验，交付文件入口、范围和行数。分列集团和各门店已配置、未配置的规格数，指出需补配方的范围。校验失败保留原件，说明不符的条件和需重查的范围。已授权任务中，门店成本卡按单店观测日核对分区 published，集团成本卡核对行导入 applied。两类各自核对周检与原件哈希后清理。

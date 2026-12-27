@@ -188,7 +188,14 @@ HTML_TEMPLATE = r'''<!doctype html>
     }
     [hidden] { display: none !important; }
     * { box-sizing: border-box; }
-    html { scroll-behavior: smooth; }
+    html { scroll-padding-top: var(--report-nav-height, 80px); }
+    @media (prefers-reduced-motion: no-preference) {
+      .pill-button, th button, .nav a {
+        transition: background-color 120ms cubic-bezier(0.2, 0, 0, 1), color 120ms cubic-bezier(0.2, 0, 0, 1);
+      }
+      .pill-button:active, th button:active, .nav a:active { transition-duration: 80ms; }
+      .tooltip { transition: opacity 120ms cubic-bezier(0.2, 0, 0, 1); }
+    }
     body {
       margin: 0;
       color: var(--ink);
@@ -217,6 +224,7 @@ HTML_TEMPLATE = r'''<!doctype html>
       gap: 24px;
     }
     .brand {
+      overflow-wrap: anywhere;
       display: flex;
       align-items: center;
       gap: 12px;
@@ -224,6 +232,7 @@ HTML_TEMPLATE = r'''<!doctype html>
       font-weight: 760;
     }
     .brand-mark {
+      flex: none;
       width: 32px;
       height: 32px;
       border-radius: 8px;
@@ -252,6 +261,7 @@ HTML_TEMPLATE = r'''<!doctype html>
     }
     main { max-width: 1360px; margin: 0 auto; padding: 28px 24px 64px; }
     .hero {
+      overflow-wrap: anywhere;
       display: grid;
       grid-template-columns: minmax(0, 1.15fr) minmax(320px, 0.85fr);
       gap: 28px;
@@ -263,12 +273,6 @@ HTML_TEMPLATE = r'''<!doctype html>
       font-size: 40px;
       line-height: 1.12;
       font-weight: 800;
-    }
-    .hero-sub {
-      max-width: 780px;
-      margin: 0;
-      color: var(--muted);
-      font-size: 16px;
     }
     .hero-meta {
       display: flex;
@@ -317,12 +321,6 @@ HTML_TEMPLATE = r'''<!doctype html>
       align-items: end;
       margin-bottom: 18px;
     }
-    .section-kicker {
-      color: var(--teal);
-      font-size: 13px;
-      font-weight: 760;
-      text-transform: uppercase;
-    }
     .section h2 {
       margin: 3px 0 0;
       font-size: 26px;
@@ -331,6 +329,7 @@ HTML_TEMPLATE = r'''<!doctype html>
     .section-note { margin: 0; color: var(--muted); max-width: 600px; }
     .grid-4 { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; }
     .grid-3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
+    .grid-2 > :only-child, .grid-2 > :first-child:has(+ [hidden]), .grid-2 > [hidden] + :last-child { grid-column: 1 / -1; }
     .grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
     .tile, .panel, .insight {
       background: var(--surface);
@@ -343,13 +342,17 @@ HTML_TEMPLATE = r'''<!doctype html>
     .tile-value { margin-top: 8px; font-size: 28px; font-weight: 820; line-height: 1; }
     .tile-foot { margin-top: 12px; color: var(--muted); font-size: 13px; }
     .insight { padding: 16px; display: grid; gap: 10px; }
-    .insight-top { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+    .insight-top { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; }
     .insight-label { color: var(--muted); font-size: 12px; font-weight: 720; }
     .insight-metric { font-size: 24px; font-weight: 820; color: var(--teal); }
     .insight-title { font-size: 16px; font-weight: 760; line-height: 1.35; }
     .insight-note { color: var(--muted); font-size: 13px; }
     .panel { padding: 18px; min-width: 0; }
+    #stores > label { display: block; margin-bottom: 12px; color: var(--muted); }
+    #storeSizeSelect { padding: 7px; background: white; border: 1px solid var(--muted); border-radius: 9px; }
+    .segment, .insight { overflow-wrap: anywhere; min-width: 0; }
     .panel-head {
+      flex-wrap: wrap;
       display: flex;
       align-items: center;
       justify-content: space-between;
@@ -375,9 +378,8 @@ HTML_TEMPLATE = r'''<!doctype html>
       font-size: 12px;
       box-shadow: var(--shadow);
       opacity: 0;
-      transform: translate(-50%, -120%);
-      transition: opacity .12s ease;
-      max-width: 260px;
+      overflow-wrap: anywhere;
+      max-width: min(260px, calc(100vw - 16px));
     }
     .segment-grid {
       display: grid;
@@ -399,7 +401,13 @@ HTML_TEMPLATE = r'''<!doctype html>
     }
     table { width: 100%; border-collapse: collapse; min-width: 780px; }
     th, td { padding: 11px 12px; border-bottom: 1px solid var(--line); text-align: left; white-space: nowrap; }
-    th { position: sticky; top: 0; background: #fff6ed; color: var(--muted); font-size: 12px; cursor: pointer; }
+    th { position: sticky; top: 0; background: #fff6ed; color: var(--muted); font-size: 12px; }
+    th button { font: inherit; color: inherit; background: transparent; border: 0; border-radius: 6px; cursor: pointer; padding: 6px; }
+    th button:hover, th[aria-sort] button { background: var(--brand-soft); color: var(--brand-hover); }
+    th button::after { content: ' ↕'; }
+    th[aria-sort="ascending"] button::after { content: ' ↑'; }
+    th[aria-sort="descending"] button::after { content: ' ↓'; }
+    td:nth-child(n+3):nth-child(-n+7), th:nth-child(n+3):nth-child(-n+7) { text-align: right; font-variant-numeric: tabular-nums; }
     td { font-size: 13px; }
     tr:last-child td { border-bottom: 0; }
     .tag {
@@ -446,7 +454,10 @@ HTML_TEMPLATE = r'''<!doctype html>
       .hero, .grid-2, .grid-3 { grid-template-columns: 1fr; }
       .grid-4, .segment-grid, .matrix { grid-template-columns: repeat(2, minmax(0, 1fr)); }
       .topbar-inner { align-items: flex-start; flex-direction: column; }
-      .nav { justify-content: flex-start; }
+      .nav { width: 100%; flex-wrap: nowrap; overflow-x: auto; justify-content: flex-start; }
+      .nav a { flex: none; }
+      .nav a:focus-visible { outline-offset: -3px; }
+      .topbar-inner { gap: 8px; padding: 8px 14px; }
     }
     @media (max-width: 620px) {
       main { padding: 18px 14px 48px; }
@@ -480,9 +491,7 @@ HTML_TEMPLATE = r'''<!doctype html>
     <main id="top">
       <section class="hero" aria-labelledby="report-title">
         <div>
-          <div class="section-kicker">Management Diagnosis</div>
           <h1 id="report-title">__REPORT_TITLE__</h1>
-          <p class="hero-sub">基于营业分组数据形成第一版经营事实底稿，聚焦收入质量、门店组合、渠道结构、餐段机会与可执行经营杠杆。</p>
           <div class="hero-meta">
             <span class="meta-chip">周期：__PERIOD__</span>
             <span class="meta-chip">门店：__STORE_COUNT__ 家</span>
@@ -505,7 +514,6 @@ HTML_TEMPLATE = r'''<!doctype html>
       <section class="section" id="summary">
         <div class="section-head">
           <div>
-            <div class="section-kicker">01 Executive Summary</div>
             <h2>先看经营事实，再选择追踪方向</h2>
           </div>
           <p class="section-note">每条结论都来自聚合事实表；下一轮可用访谈和成本数据验证根因。</p>
@@ -516,7 +524,6 @@ HTML_TEMPLATE = r'''<!doctype html>
       <section class="section" id="baseline">
         <div class="section-head">
           <div>
-            <div class="section-kicker">02 Baseline</div>
             <h2>收入基线：规模、趋势与折扣</h2>
           </div>
           <div class="control-row" role="group" aria-label="趋势指标">
@@ -534,7 +541,7 @@ HTML_TEMPLATE = r'''<!doctype html>
         <div class="grid-2" style="margin-top:16px;">
           <div class="panel">
             <div class="panel-head">
-              <div><div class="panel-title">月度经营趋势</div><div class="panel-caption">支持切换收入、订单、折扣率</div></div>
+              <div class="panel-title" id="month-title" aria-live="polite">月度经营趋势</div>
             </div>
             <div class="chart" id="monthlyChart"></div>
           </div>
@@ -551,17 +558,16 @@ HTML_TEMPLATE = r'''<!doctype html>
       <section class="section" id="stores">
         <div class="section-head">
           <div>
-            <div class="section-kicker">03 Store Portfolio</div>
             <h2>门店组合：同规模比较收入与客单</h2>
           </div>
-          <p class="section-note">门店分型基于收入、折后单均、折扣率和收入结构，可点进门店核对变化。</p>
+          <p class="section-note">门店分型依据收入、折后单均、折扣率和收入结构。</p>
         </div>
         <label>门店规模 <select id="storeSizeSelect" aria-label="门店规模"></select></label>
         <div class="grid-2">
           <div class="panel">
             <div class="panel-head">
-              <div><div class="panel-title">门店收入排名</div><div class="panel-caption">点击切换收入、折扣率、客单</div></div>
-              <div class="control-row">
+              <div id="store-rank-title" class="panel-title" aria-live="polite">门店收入排名</div>
+              <div class="control-row" role="group" aria-label="门店排名指标">
                 <button class="pill-button active" data-store-metric="net_revenue">收入</button>
                 <button class="pill-button" data-store-metric="discount_rate">折扣</button>
                 <button class="pill-button" data-store-metric="post_discount_aov">客单</button>
@@ -599,7 +605,6 @@ HTML_TEMPLATE = r'''<!doctype html>
       <section class="section" id="channels">
         <div class="section-head">
           <div>
-            <div class="section-kicker">04 Channel Quality</div>
             <h2>渠道结构：对比收入贡献、客单与折扣强度</h2>
           </div>
           <p class="section-note">渠道诊断优先看三件事：收入贡献、折后单均、折扣率。</p>
@@ -623,7 +628,6 @@ HTML_TEMPLATE = r'''<!doctype html>
       <section class="section" id="dayparts">
         <div class="section-head">
           <div>
-            <div class="section-kicker">05 Daypart Opportunity</div>
             <h2>餐段机会：用时段热力图定位高峰与折扣压力</h2>
           </div>
           <p class="section-note">热力图按餐段和时段展示订单营业收入，深色表示收入高。</p>
@@ -647,7 +651,6 @@ HTML_TEMPLATE = r'''<!doctype html>
       <section class="section" id="opportunities">
         <div class="section-head">
           <div>
-            <div class="section-kicker">06 Opportunity Pool</div>
             <h2>机会池：先用数据找抓手，再用业务访谈验证根因</h2>
           </div>
           <p class="section-note">按各项测算假设比较改善方向，优先选择影响较大、容易验证的一项开展试点。</p>
@@ -683,11 +686,16 @@ HTML_TEMPLATE = r'''<!doctype html>
 
     function showTip(event, html) {
       tooltip.innerHTML = html;
-      tooltip.style.left = `${event.clientX}px`;
-      tooltip.style.top = `${event.clientY}px`;
+      const {offsetWidth: width, offsetHeight: height} = tooltip;
+      const left = Math.min(innerWidth - width - 8, event.clientX - width / 2);
+      const top = event.clientY >= height + 16 ? event.clientY - height - 8 : event.clientY + 8;
+      tooltip.style.left = `${Math.max(8, left)}px`;
+      tooltip.style.top = `${Math.max(8, Math.min(innerHeight - height - 8, top))}px`;
       tooltip.style.opacity = 1;
     }
     function hideTip() { tooltip.style.opacity = 0; }
+    addEventListener('scroll', hideTip, {capture: true, passive: true});
+    addEventListener('keydown', event => { if (event.key === 'Escape') hideTip(); });
     function svgEl(name, attrs = {}) {
       const el = document.createElementNS('http:' + '//www.w3.org/2000/svg', name);
       Object.entries(attrs).forEach(([k, v]) => el.setAttribute(k, v));
@@ -729,6 +737,8 @@ HTML_TEMPLATE = r'''<!doctype html>
 
     function renderMonthly(metric = 'net_revenue') {
       const host = clear('monthlyChart');
+      const label = document.querySelector(`[data-month-metric="${metric}"]`).textContent;
+      document.getElementById('month-title').textContent = `月度${label}趋势`;
       const w = host.clientWidth || 620, h = 320, pad = {t: 18, r: 24, b: 44, l: 58};
       const rows = data.monthly;
       if (!rows.some(r => known(r[metric]))) return;
@@ -860,6 +870,7 @@ HTML_TEMPLATE = r'''<!doctype html>
     function renderStoreBar(metric = 'net_revenue') {
       const rows = [...selectedStores()].sort((a, b) => metricValue(b, metric) - metricValue(a, metric));
       const labels = {net_revenue: '收入', discount_rate: '折扣率', post_discount_aov: '折后单均'};
+      document.getElementById('store-rank-title').textContent = `门店${labels[metric]}排名`;
       renderHorizontalBars('storeBarChart', rows, metric, r => r.short_name, {tipLabel: labels[metric], left: 92, color: metric === 'discount_rate' ? '#d96b3b' : '#006d77'});
     }
 
@@ -901,9 +912,12 @@ HTML_TEMPLATE = r'''<!doctype html>
     function renderSegments() {
       const order = ['明星店', '稳定现金流', '结构机会店', '低效待改善', '数据不足'];
       const grid = document.getElementById('segmentGrid');
+      const rows = selectedStores();
       grid.innerHTML = order.map(name => {
-        const count = selectedStores().filter(s => s.segment === name).length;
-        const stores = selectedStores().filter(s => s.segment === name).map(s => s.short_name).join('、') || '暂无';
+        const group = rows.filter(s => s.segment === name);
+        const count = group.length;
+        if (!count) return '';
+        const stores = group.map(s => s.short_name).join('、');
         return `<div class="segment"><span class="tile-label">${esc(name)}</span><b>${count} 家</b><div class="tile-foot">${esc(stores)}</div></div>`;
       }).join('');
     }
@@ -913,19 +927,51 @@ HTML_TEMPLATE = r'''<!doctype html>
       const option = document.createElement('option'); option.value = size; option.textContent = size; storeSizeSelect.appendChild(option);
     });
     function selectedStores() { return data.stores.filter(r => r.store_size === storeSizeSelect.value); }
-    function updateStoreControls() {
-      document.querySelectorAll('[data-store-metric]').forEach(btn => {
-        btn.disabled = !selectedStores().some(r => known(r[btn.dataset.storeMetric]));
-        btn.classList.toggle('active', btn.dataset.storeMetric === 'net_revenue');
+    if (storeSizeSelect.options.length < 2) {
+      storeSizeSelect.hidden = true;
+      storeSizeSelect.parentNode.append(storeSizeSelect.value || '未分组');
+    }
+    function selectMetric(buttons, active) {
+      buttons.forEach(btn => {
+        btn.classList.toggle('active', btn === active);
+        btn.setAttribute('aria-pressed', String(btn === active));
       });
     }
-    updateStoreControls();
-    storeSizeSelect.addEventListener('change', () => { updateStoreControls(); renderStoreBar(); renderScatter(); renderSegments(); renderStoreTable(); });
+    function updateStoreControls() {
+      const rows = selectedStores();
+      const buttons = [...document.querySelectorAll('[data-store-metric]')];
+      buttons.forEach(btn => { btn.hidden = !rows.some(r => known(r[btn.dataset.storeMetric])); });
+      const choices = buttons.filter(btn => !btn.hidden);
+      const selected = choices.find(btn => btn.classList.contains('active')) || choices[0];
+      selectMetric(buttons, selected);
+      buttons[0].parentElement.hidden = choices.length < 2;
+      document.getElementById('storeBarChart').closest('.panel').hidden = !selected;
+      if (selected) renderStoreBar(selected.dataset.storeMetric);
+    }
+    storeSizeSelect.addEventListener('change', () => { updateStoreControls(); renderScatter(); renderSegments(); renderStoreTable(); });
     let storeSort = {key: 'net_revenue', dir: -1};
     function renderStoreTable() {
       const tbody = document.querySelector('#storeTable tbody');
-      const rows = [...selectedStores()].sort((a, b) => {
+      const stores = selectedStores();
+      document.querySelectorAll('#storeTable th[data-sort]').forEach(th => {
+        const key = th.dataset.sort;
+        const button = th.querySelector('button');
+        const values = new Set(stores.map(store => store[key]));
+        const sortable = values.size > 1;
+        const selected = sortable && storeSort.key === key;
+        if (selected) th.setAttribute('aria-sort', storeSort.dir > 0 ? 'ascending' : 'descending');
+        else th.removeAttribute('aria-sort');
+        if (!sortable && button) th.textContent = button.textContent;
+        if (!sortable) return;
+        const control = button || document.createElement('button');
+        control.type = 'button';
+        control.textContent = th.textContent;
+        control.title = selected && storeSort.dir < 0 ? '按升序排列' : '按降序排列';
+        if (!button) th.replaceChildren(control);
+      });
+      const rows = stores.sort((a, b) => {
         const av = a[storeSort.key], bv = b[storeSort.key];
+        if (av == null || bv == null) return (av == null) - (bv == null);
         if (typeof av === 'number' && typeof bv === 'number') return (av - bv) * storeSort.dir;
         return String(av).localeCompare(String(bv), 'zh-CN') * storeSort.dir;
       });
@@ -1042,20 +1088,19 @@ HTML_TEMPLATE = r'''<!doctype html>
     function bindControls() {
       document.querySelectorAll('[data-month-metric]').forEach(btn => {
         btn.addEventListener('click', () => {
-          document.querySelectorAll('[data-month-metric]').forEach(b => b.classList.remove('active'));
-          btn.classList.add('active');
+          selectMetric(document.querySelectorAll('[data-month-metric]'), btn);
           renderMonthly(btn.dataset.monthMetric);
         });
       });
       document.querySelectorAll('[data-store-metric]').forEach(btn => {
         btn.addEventListener('click', () => {
-          document.querySelectorAll('[data-store-metric]').forEach(b => b.classList.remove('active'));
-          btn.classList.add('active');
+          selectMetric(document.querySelectorAll('[data-store-metric]'), btn);
           renderStoreBar(btn.dataset.storeMetric);
         });
       });
       document.querySelectorAll('#storeTable th[data-sort]').forEach(th => {
         th.addEventListener('click', () => {
+          if (!th.querySelector('button')) return;
           const key = th.dataset.sort;
           storeSort.dir = storeSort.key === key ? storeSort.dir * -1 : -1;
           storeSort.key = key;
@@ -1065,7 +1110,8 @@ HTML_TEMPLATE = r'''<!doctype html>
       window.addEventListener('resize', () => {
         renderMonthly(document.querySelector('[data-month-metric].active').dataset.monthMetric);
         renderMix();
-        renderStoreBar(document.querySelector('[data-store-metric].active').dataset.storeMetric);
+        const selected = document.querySelector('[data-store-metric].active');
+        if (selected) renderStoreBar(selected.dataset.storeMetric);
         renderScatter();
         renderChannelChart();
         renderMemberChart();
@@ -1083,14 +1129,17 @@ HTML_TEMPLATE = r'''<!doctype html>
         channelChart: data.channels.some(r => known(r.net_revenue)), memberChart: data.members.some(r => known(r.net_revenue))};
       Object.entries(panels).forEach(([id, enabled]) => { if (!enabled) document.getElementById(id).closest('.panel').hidden = true; });
       document.querySelectorAll('[data-format]').forEach(el => { if (!known(el.dataset.value)) { const tile = el.closest('.tile, .score-mini'); if (tile) tile.hidden = true; } });
-      document.querySelectorAll('[data-month-metric]').forEach(btn => { btn.disabled = !data.monthly.some(r => known(r[btn.dataset.monthMetric])); });
+      const monthly = [...document.querySelectorAll('[data-month-metric]')];
+      monthly.forEach(btn => { btn.hidden = !data.monthly.some(r => known(r[btn.dataset.monthMetric])); });
+      monthly[0].parentElement.hidden = !panels.monthlyChart || monthly.filter(btn => !btn.hidden).length < 2;
+      selectMetric(monthly, monthly[0]);
     }
     applyAvailability();
     fillNumbers();
     renderInsights();
     renderMonthly();
     renderMix();
-    renderStoreBar();
+    updateStoreControls();
     renderScatter();
     renderSegments();
     renderStoreTable();
@@ -1100,6 +1149,9 @@ HTML_TEMPLATE = r'''<!doctype html>
     renderDaypartBar();
     renderOpportunities();
     bindControls();
+    new ResizeObserver(([entry]) => {
+      document.documentElement.style.setProperty('--report-nav-height', `${entry.target.offsetHeight + 8}px`);
+    }).observe(document.querySelector('.topbar'));
   </script>
 </body>
 </html>

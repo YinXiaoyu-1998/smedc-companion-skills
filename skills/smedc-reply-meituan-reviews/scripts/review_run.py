@@ -476,7 +476,7 @@ def verify(a):
                 r["reviewerName"],
                 r.get("content"),
                 reply,
-                r.get("scores", {}).get("总评"),
+                (r.get("scores") or {}).get("总评"),
                 date,
                 r["storeName"],
                 r["enterpriseName"],

@@ -114,6 +114,8 @@ class ReportHtmlTests(unittest.TestCase):
 
         assert_self_contained(self, html)
         self.assertIn("示例餐饮管理有限公司经营诊断", html)
+        self.assertNotIn("。；", strip_embedded_scripts(html))
+        self.assertIn("@media screen and (prefers-color-scheme: dark)", html)
         self.assertIn("2026-07-01", html)
         self.assertIn("2026-07-07", html)
         self.assertNotIn("doc_diagnosis_business", html)
@@ -351,7 +353,7 @@ const document = {
         functions = "".join(source[source.index(start):source.index(end)] for start, end in (
             ("  const num =", "  const link ="),
             ("  const measured =", "  function legacyKpis("),
-            ("  function cards()", "  function storeGrid()"),
+            ("  function cards()", "  function bindSearch()"),
         ))
         script = """
 const assert = require("node:assert/strict");
@@ -376,6 +378,43 @@ assert.ok(cards().includes("<strong>—</strong>"));
 storeQuery="二店"; storeGroup="小店";
 assert.doesNotMatch(cards(), /示例一店/);
 assert.match(cards(), /示例二店/);
+assert.doesNotMatch(cards(), /<p>。<[/]p>/);
+assert.match(storeGrid(), /data-group="小店" aria-pressed="true"/);
+storeQuery=" 二店 "; assert.match(cards(), /示例二店/);
+storeQuery="缺失"; assert.match(cards(), /未找到匹配门店/);
+rows[0].store_size_bucket="小店"; assert.doesNotMatch(storeGrid(), /data-group/);
+"""
+        result = subprocess.run(["node", "-e", script], text=True, capture_output=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    @unittest.skipUnless(shutil.which("node"), "Node.js is needed to execute the report renderer")
+    def test_meal_links_follow_store_specific_facts_and_advice_independently(self):
+        source = (ROOT / "assets/weekly/dashboard.js").read_text(encoding="utf-8")
+        script = """
+const assert = require("node:assert/strict");
+const rows = [{"门店名称":"一店"}], X = {meals: []};
+const D = {hourly_revenue_entities: [{key: "二店", rows: [{net_revenue: 5}]}]};
+let judgment = "", output;
+const shell = html => output = html, ptext = () => judgment, mealNode = () => null;
+const measured = Number.isFinite, route = (...parts) => parts.join("/"), link = href => href;
+const storeCrumbs = () => "", heading = () => "", summary = String;
+"""
+        script += source[source.index("  function mealSources("):source.index("  function storeWordCloud(")]
+        script += source[source.index("  function meals("):source.index("  function mealAdvice(")]
+        script += r"""
+meals(0);
+assert.doesNotMatch(output, /hourly|meal-advice/);
+D.hourly_revenue_entities.push({key: "一店", rows: [{net_revenue: 0}]});
+meals(0);
+assert.match(output, /hourly\/0/);
+assert.doesNotMatch(output, /meal-advice/);
+assert.equal(mealComparisonChart(mealSources("一店").comparisons), "");
+D.hourly_revenue_entities.pop();
+judgment = "核查晚餐点单";
+meals(0);
+assert.match(output, /核查晚餐点单/);
+assert.match(output, /meal-advice\/0/);
+assert.doesNotMatch(output, /hourly/);
 """
         result = subprocess.run(["node", "-e", script], text=True, capture_output=True)
         self.assertEqual(result.returncode, 0, result.stderr)

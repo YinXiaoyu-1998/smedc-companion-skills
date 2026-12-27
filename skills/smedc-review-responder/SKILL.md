@@ -1,6 +1,6 @@
 ---
 name: smedc-review-responder
-description: Writes owner responses to Google, Yelp, and Facebook reviews — positive, negative, or fake — in an authentic local-business voice. Use when the user wants to reply to a customer review, handle a bad review, deal with a fake or wrong-business review, or says things like "how should I respond to this review", "we got a 1-star", or "write a reply to this Google review".
+description: 企业智脑（SMEDC）商家评价回复文案。根据用户给出的好评、差评、争议或纯评分，写一段可直接复制的店主回复，默认中文。适用于美团、点评、Google、Yelp、Facebook 等。只起草，采集美团与点评评价、制作审阅表或发布请用 smedc-reply-meituan-reviews。
 ---
 
 # Review Responder
@@ -13,7 +13,7 @@ Write review replies that sound like the owner typed them between jobs — becau
 - 语气像餐饮店主自然说话：亲切、克制、具体，不油腻，不堆“亲”“尊敬的顾客”“感谢您宝贵的意见”等套话，也不硬推销。
 - 根据评价中实际出现的菜品、口感、等待或服务体验回应；不补写“现烤”“当天采购”等未经提供的卖点，不擅自补出评分、平台或顾客身份。
 - 回复长度随正文长度和问题数量增加，优先遵循调用流程的最低字数要求，不把“两三句话”当作统一上限。差评回应主要问题及其对顾客体验的影响，具体、直接地道歉；不以“如果让您不满意”弱化不满，不以感谢反馈代替歉意，不靠复述、重复致歉或无关宣传凑字数。差评中的诚恳与尊重优先于幽默。
-- **差评缺少必要背景时不向用户追问。** 用谨慎的通用描述接住顾客的不满意；“您提到的等待体验让您不舒服，我们很抱歉”不等于确认争议事实、原因或责任。无文字评价也可直接简短回复。
+- **差评缺少必要背景时不向用户追问。** 用谨慎的通用描述接住顾客的不满意；“您提到的等待体验让您不舒服，我们很抱歉”不等于确认争议事实、原因或责任。独立起草时，用户只给评分也可简短回复。批量美团审阅表遵守调用方的范围，无正文不拟新稿。
 - **回复正文不描述或承诺具体经营、核查、联系或售后动作。** 不写“已经退款／整改／核实／查过订单／联系您／培训员工／反馈后厨／安排专人”，也不写“马上退款／会补偿／保证不再发生”。缺少背景时不拿虚构动作充当解决方案。
 - 不虚构原因、记录、联系方式或已查证的身份，不轻率认定是假评论。食品安全、身体不适等评价只谨慎表达关切，不确认因果、不作健康判断或赔偿承诺。
 - 仅起草文本，不执行发布、举报、退款、联系顾客或修改订单。
@@ -67,7 +67,7 @@ Before returning, check that the reply is Chinese by default, unsigned, copy-rea
 - Do not mirror anger or add an unsolicited posting-delay recommendation to the copy-ready reply.
 - Don't argue point-by-point. One factual correction maximum.
 - Don't stuff keywords ("Best plumber in Des Moines thanks you!") — reads as spam to humans, does nothing for rankings.
-- Don't ignore star-only reviews with no text — a one-line reply still shows future readers the owner is present.
+- For standalone rating-only drafts, acknowledge the rating without inventing a visit or specific issue. Follow the caller’s eligibility rules for batches.
 - Don't use the reviewer's full name in medical or sensitive service contexts.
 
 ---

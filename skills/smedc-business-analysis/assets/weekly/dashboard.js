@@ -267,7 +267,7 @@
   const storeCrumbs = (i, ...extra) =>
     crumbs([[short(rows[i]['门店名称']), extra.length ? route('store', i) : null], ...extra]);
   let mounted = [];
-  let lastRoute = '';
+  let lastRoute = null;
   const saved = new Map();
   const listStates = new Map();
   let storeQuery = '',
@@ -349,12 +349,13 @@
   const sidebarLinks = [
     ['总览', ['home'], '▦'],
     ['门店', ['allstores'], '▤'],
-    ['经营建议', ['priorities'], '✓'],
-    ['顾客声音', ['reviews', 'all'], '◉'],
+    ...(findings.length ? [['经营建议', ['priorities'], '✓']] : []),
+    ...(V ? [['顾客声音', ['reviews', 'all'], '◉']] : []),
     ['跨店专题', ['topics'], '▥'],
   ];
 
   function sidebarActivePage(page) {
+    if (page === 'unknown') return null;
     if (['review_topic', 'review_evidence', 'review_word', 'reviews_store', 'reviews_all'].includes(page)) return 'reviews';
     if (['priorities', 'advice', 'advice_detail'].includes(page)) return 'priorities';
     if (['topics', 'chart', 'benchmark', 'trends'].includes(page)) return 'topics';
@@ -369,7 +370,12 @@
     document.body.classList.toggle('px-sidebar-open', open);
     const navigation = document.getElementById('px-sidebar-nav');
     navigation.inert = mobile && !open;
-    navigation.querySelector('button').setAttribute('aria-expanded', String(mobile ? open : !collapsed));
+    document.getElementById('px-reader').inert = open;
+    const toggle = document.getElementById('px-sidebar-toggle');
+    toggle.title = mobile ? '关闭导航' : collapsed ? '展开侧栏' : '收起侧栏';
+    toggle.setAttribute('aria-label', toggle.title);
+    toggle.querySelector('path').setAttribute('d', mobile ? 'M4 4l12 12M4 16L16 4' : 'M3 5h14M3 10h14M3 15h14');
+    toggle.setAttribute('aria-expanded', String(mobile ? open : !collapsed));
     document.getElementById('px-mobile-open').setAttribute('aria-expanded', String(open));
   }
 
@@ -381,33 +387,46 @@
   }
 
   mobileNavQuery.addEventListener('change', () => {
+    const moveFocus = document.activeElement.closest('.px-sidebar, .px-mobile-header');
     mobileNavOpen = false;
     syncSidebar();
+    if (moveFocus) document.getElementById(mobileNavQuery.matches ? 'px-mobile-open' : 'px-sidebar-toggle').focus();
   });
 
   document.addEventListener('keydown', (event) => {
-    if (event.key === 'Escape' && mobileNavOpen) setMobileNav(false, true);
+    if (!mobileNavOpen) return;
+    if (event.key === 'Escape') setMobileNav(false, true);
+    if (event.key !== 'Tab') return;
+    const first = app.querySelector('.px-sidebar-brand');
+    const last = app.querySelector('#px-sidebar-links a:last-child');
+    if (document.activeElement === (event.shiftKey ? first : last)) {
+      event.preventDefault();
+      (event.shiftKey ? last : first).focus();
+    }
   });
 
+  const menuIcon = '<svg aria-hidden="true" width="20" height="20" viewBox="0 0 20 20" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M3 5h14M3 10h14M3 15h14"/></svg>';
   function shell(body) {
     const current = sidebarActivePage(activeRouteId);
     app.innerHTML = `
   <aside id="px-sidebar-nav" class="px-sidebar" aria-label="企业全景驾驶舱导航">
    <div class="px-sidebar-head">
     <a class="px-sidebar-brand" href="${route('home')}" aria-label="企业全景驾驶舱"><img class="px-sidebar-logo" src="${esc(content.brandImage)}" alt="" width="224" height="320"></a>
-    <button id="px-sidebar-toggle" type="button" aria-controls="px-sidebar-links" aria-label="收起或展开侧栏" title="收起或展开侧栏"><span aria-hidden="true">☰</span></button>
+    <button id="px-sidebar-toggle" type="button" aria-controls="px-sidebar-links" aria-label="收起或展开侧栏" title="收起或展开侧栏">${menuIcon}</button>
    </div>
    <nav id="px-sidebar-links" aria-label="主导航">
     ${sidebarLinks.map(([label, path, icon]) => `<a href="${route(...path)}" aria-label="${label}" title="${label}" ${current === path[0] ? 'aria-current="page"' : ''}><span class="px-sidebar-icon" aria-hidden="true">${icon}</span><span class="px-sidebar-text">${label}</span></a>`).join('')}
    </nav>
   </aside>
   <button class="px-sidebar-scrim" type="button" aria-label="关闭导航" tabindex="-1"></button>
+  <div id="px-reader">
   <header class="px-mobile-header">
-   <button id="px-mobile-open" type="button" aria-label="打开导航" aria-controls="px-sidebar-nav"><span aria-hidden="true">☰</span></button>
+   <button id="px-mobile-open" type="button" aria-label="打开导航" aria-controls="px-sidebar-nav">${menuIcon}</button>
    <a href="${route('home')}" aria-label="企业全景驾驶舱"><img class="px-sidebar-logo" src="${esc(content.brandImage)}" alt="" width="224" height="320"></a>
   </header>
   ${body}
-  <footer class="px-footer"><span>${esc(dateRange('current', true))}</span><span><a href="${route('design')}">数据说明</a></span></footer>`;
+  <footer class="px-footer"><span>${esc(dateRange('current', true))}</span><span><a href="${route('design')}">数据说明</a></span></footer>
+  </div>`;
     document.body.classList.add('px-has-sidebar');
     mobileNavOpen = false;
     syncSidebar();
@@ -468,17 +487,19 @@
   }
 
   function cards() {
+    const query = storeQuery.trim().toLowerCase();
     return (
       rows
         .map((r, i) => ({ r, i }))
         .filter(
           ({ r }) =>
             (storeGroup === '全部' || r.store_size_bucket === storeGroup) &&
-            r['门店名称'].includes(storeQuery),
+            r['门店名称'].toLowerCase().includes(query),
         )
         .map(({ r, i }) => {
           const revenue = storeRevenue(r);
-          return `<a class="px-store" href="${route('store', i)}"><div class="px-store-top"><h3>${esc(r['门店名称'])}</h3><span class="px-chip">${esc(r.store_size_bucket)}</span></div><div class="px-store-revenue"><strong>${measured(revenue.value) ? wan(revenue.value) : '—'}</strong>${storeComparisons(revenue)}</div><p>${esc(ptext(mealNode(r['门店名称']), 1).split('。')[0])}。</p><div class="px-store-foot">进入门店 →</div></a>`;
+          const note = ptext(mealNode(r['门店名称']), 1).split('。')[0].trim();
+          return `<a class="px-store" href="${route('store', i)}"><div class="px-store-top"><h3>${esc(r['门店名称'])}</h3><span class="px-chip">${esc(r.store_size_bucket)}</span></div><div class="px-store-revenue"><strong>${measured(revenue.value) ? wan(revenue.value) : '—'}</strong>${storeComparisons(revenue)}</div>${note ? `<p>${esc(note)}。</p>` : ''}<div class="px-store-foot">进入门店 →</div></a>`;
         })
         .join('') || '<p class="px-empty">未找到匹配门店</p>'
     );
@@ -487,28 +508,44 @@
     return rows.map((row, i) => `<a href="${route('store', i)}"><b>${esc(short(row['门店名称']))}</b>${storeComparisons(storeRevenue(row))}<span aria-hidden="true">↗</span></a>`).join('');
   }
   function storeGrid() {
-    return `<section class="px-section"><div class="px-section-head"><h2>从一家门店开始</h2><div class="px-tools"><input aria-label="搜索门店" placeholder="搜索门店" value="${esc(storeQuery)}">${['全部', ...new Set(rows.map((row) => row.store_size_bucket))].map((g) => `<button data-group="${g}" aria-pressed="${storeGroup === g}">${g}</button>`).join('')}</div></div><div class="px-stores" id="px-stores">${cards()}</div></section>`;
+    const groups = [...new Set(rows.map((row) => row.store_size_bucket))];
+    const filters = groups.length > 1 ? ['全部', ...groups].map((g) =>
+      `<button type="button" data-group="${esc(g)}" aria-pressed="${storeGroup === g}">${esc(g)}</button>`).join('') : '';
+    return `<section class="px-section"><div class="px-section-head">
+      <h2 id="px-store-count" aria-live="polite"></h2>
+      <div class="px-tools"><input aria-label="搜索门店" placeholder="搜索门店" value="${esc(storeQuery)}">
+        ${filters}<button id="px-store-reset" type="button" hidden>清除筛选</button>
+      </div></div><div class="px-stores" id="px-stores"></div></section>`;
   }
   function bindSearch() {
     const input = app.querySelector('input[aria-label="搜索门店"]');
-    if (input)
-      input.addEventListener('input', () => {
-        storeQuery = input.value;
-        document.getElementById('px-stores').innerHTML = cards();
-      });
-    app.querySelectorAll('[data-group]').forEach(
-      (b) =>
-        (b.onclick = () => {
-          storeGroup = b.dataset.group;
-          app
-            .querySelectorAll('[data-group]')
-            .forEach((x) => x.setAttribute('aria-pressed', String(x === b)));
-          document.getElementById('px-stores').innerHTML = cards();
-        }),
-    );
+    const reset = document.getElementById('px-store-reset');
+    const stores = document.getElementById('px-stores');
+    function paint() {
+      storeQuery = input.value;
+      reset.hidden = !storeQuery && storeGroup === '全部';
+      app.querySelectorAll('[data-group]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.group === storeGroup)));
+      stores.innerHTML = cards();
+      const count = stores.querySelectorAll('.px-store').length;
+      document.getElementById('px-store-count').textContent = reset.hidden ? `共 ${count} 家门店` : `匹配 ${count} 家门店`;
+    }
+    input.oninput = paint;
+    reset.onclick = () => {
+      storeGroup = '全部';
+      input.value = '';
+      paint();
+      input.focus();
+    };
+    app.querySelectorAll('[data-group]').forEach((b) => {
+      b.onclick = () => {
+        storeGroup = b.dataset.group;
+        paint();
+      };
+    });
+    paint();
   }
   function topics() {
-    return `<div class="px-modules">${link(route('benchmark'), '门店横向对比', '按大小店看规模、增长和变化贡献', '▥')}${link(route('trends'), '收入趋势', '企业与单店，查看最近一年的变化', '⌁')}${link(route('reviews', 'all'), '顾客声音', '逐店核心判断 → 值得保持与优先核查 → 引用证据', '◎')}</div>`;
+    return `<div class="px-modules">${link(route('benchmark'), '门店横向对比', '按大小店看规模、增长和变化贡献', '▥')}${link(route('trends'), '收入趋势', '企业与单店，查看最近一年的变化', '⌁')}${V ? link(route('reviews', 'all'), '顾客声音', '逐店核心判断 → 值得保持与优先核查 → 引用证据', '◎') : ''}</div>`;
   }
   let dashboardObserver = null;
   let dashboardTrendObserver = null;
@@ -794,6 +831,8 @@
   function dashboardHours(w) {
     const entity =
       D.hourly_revenue_entities.find((e) => e.key === dashboardHour) || D.hourly_revenue_entities[0];
+    if (entity.rows.every((row) => row.net_revenue === 0))
+      return '<p class="px-module-empty">本期有记录的时段收入均为 0 元。</p>';
     const rs = entity.rows,
       left = 45,
       right = 12,
@@ -925,12 +964,12 @@
 
   function home(onlyStores = false) {
     if (onlyStores) {
-      shell(`${heading('门店概览', '点击一家门店进入第二层')}${storeGrid()}`);
+      shell(`${heading('门店概览', `${dateRange('current', true)} · 选择门店查看经营明细`)}${storeGrid()}`);
       bindSearch();
       return;
     }
     shell(
-      `<div class="dash-title"><h1 tabindex="-1">企业全景驾驶舱</h1><span>${periodKey === 'monthly' ? '月度' : '周度'} · ${esc(dateRange('current', true))} · ${rows.length} 家门店</span></div>${content.headline ? `<div class="dash-verdict"><span>${currentLabel}判断</span><p>${esc(content.headline)}</p><a href="${route('priorities')}">看依据 →</a></div>` : ''}${cockpitCards()}<div class="dash-grid" style="--dash-columns:${STRUCTURE.dashboard.desktopColumns}">${panels.map(dashPanel).join('')}</div><section class="dash-store-section"><div class="dash-section-heading"><h2>进入门店</h2></div><div class="dash-store-links">${storeLinks()}</div></section>`,
+      `<div class="dash-title"><h1 tabindex="-1">企业全景驾驶舱</h1><span>${periodKey === 'monthly' ? '月度' : '周度'} · ${esc(dateRange('current', true))} · ${rows.length} 家门店</span></div>${content.headline ? `<div class="dash-verdict"><span>${currentLabel}判断</span><p>${esc(content.headline)}</p>${findings.length ? `<a href="${route('priorities')}">看依据 →</a>` : ''}</div>` : ''}${cockpitCards()}<div class="dash-grid" style="--dash-columns:${STRUCTURE.dashboard.desktopColumns}">${panels.map(dashPanel).join('')}</div><section class="dash-store-section"><div class="dash-section-heading"><h2>进入门店</h2></div><div class="dash-store-links">${storeLinks()}</div></section>`,
     );
     if (document.getElementById('dash-trend-host')) {
       mountTrend({state: homeTrendState, target: 'dash-trend-host'});
@@ -986,9 +1025,24 @@
     }).join('')}</ul>`;
   }
 
+  function mealSources(name) {
+    const comparisons = X.meals.filter((row) => row.store === name &&
+      Object.values(row.periods).some((period) => Object.values(period).some(measured)));
+    const judgment = ptext(mealNode(name), 1).trim();
+    const hourly = D.hourly_revenue_entities?.some((entity) =>
+      entity.key === name && entity.rows.some((row) => measured(row.net_revenue)));
+    return { comparisons, judgment, hourly };
+  }
+
+  function mealSlots(name, meal) {
+    return (D.daypart_attribution?.comparison || []).filter((r) =>
+      r['门店名称'] === name && r['餐段'] === meal &&
+      [r.current_net_revenue, r.previous_net_revenue, r.yoy_net_revenue].some(measured));
+  }
+
   function mealComparisonChart(meals, format) {
     const entries = meals.filter((meal) => [meal.periods.current.revenue, meal.periods.previous.revenue].some(measured));
-    if (!entries.length) return '<p class="px-module-empty">暂无可用餐段数据</p>';
+    if (!entries.length) return '';
     const amounts = entries.flatMap((meal) => [meal.periods.current.revenue, meal.periods.previous.revenue]).filter(measured).map(Number);
     const low = Math.min(0, ...amounts), span = Math.max(0, ...amounts) - low || 1;
     return `<ul class="px-module-bars">${entries.map((meal) => {
@@ -1013,10 +1067,14 @@
     const row = rows[i], name = row['门店名称'];
     const revenue = (amount) => kpiValue(kpiCatalog.net_revenue, amount);
     const counts = (amount) => num(amount, 0) + ' 单';
-    const products = X.products.filter((item) => item.store === name && !item.fee)
+    const storeProducts = X.products.filter((item) => item.store === name);
+    const products = storeProducts.filter((item) => !item.fee)
       .map((item) => [item.name, productValue(item, 'current', 'revenue')])
       .filter((entry) => measured(entry[1])).sort((a, b) => b[1] - a[1]);
-    const meals = X.meals.filter((meal) => meal.store === name);
+    const { comparisons, judgment, hourly } = mealSources(name);
+    const mealChart = mealComparisonChart(comparisons, revenue);
+    const mealHint = mealChart ? '上条为本期收入，下条为上期收入' :
+      [comparisons.length && '餐段明细', hourly && '全天时段图', judgment && '经营判断与下一步'].filter(Boolean).join(' · ');
     const currentOrders = X.orders.filter((order) => order.store === name && order.period === 'current');
     const orderRows = currentOrders.map((order) => [order.group, order.records]);
     const channelRows = [
@@ -1029,12 +1087,13 @@
     const { observedDays, expectedDays } = currentOrders[0] || {};
     const orderCoverage = observedDays < expectedDays ? ` · 覆盖 ${observedDays}/${expectedDays} 天` : '';
     const orderHint = orderRows.length ? '按用餐人数 · 订单数' + orderCoverage : '缺少同期堂食订单明细';
+    const voice = voiceStore(i);
     const previews = [
-      ['餐段经营', '上条为本期收入，下条为上期收入', route('meals', i), mealComparisonChart(meals, revenue)],
-      ['菜品结构', '菜品收入前五', route('menu', i), miniBars(products, revenue)],
+      ...(mealHint ? [['餐段经营', mealHint, route('meals', i), mealChart]] : []),
+      ...(storeProducts.length ? [['菜品结构', '菜品收入前五', route('menu', i), miniBars(products, revenue)]] : []),
       ['堂食订单结构', orderHint, route('orders', i), miniBars(orderRows, counts)],
       ['外卖渠道与费用', '各平台外卖收入', route('takeaway', i), miniBars(channelRows, revenue)],
-      ['顾客声音', '本期评价提及的词语', route('reviews', i), storeWordCloud(voiceStore(i))],
+      ...(voice ? [['顾客声音', '本期评价提及的词语', route('reviews', i), storeWordCloud(voice)]] : []),
       ['收入趋势', '本期／同期', route('kpi', 'net_revenue', name), trend],
     ];
     shell(`${storeCrumbs(i)}${heading(name, `${periodKey === 'monthly' ? '月度' : '周度'} · ${dateRange('current', true)}`)}
@@ -1055,23 +1114,24 @@
     return groups;
   }
   function meals(i, meal) {
-    const name = rows[i]['门店名称'],
-      node = mealNode(name),
-      groups = evidenceGroups(name),
-      allMeals = X.meals.filter((r) => r.store === name);
+    const name = rows[i]['门店名称'];
+    const { comparisons, judgment, hourly } = mealSources(name);
+    const adviceLink = judgment ? link(route('meal-advice', i), '经营判断与下一步', '查看本店的判断、建议和引用依据', '↗') : '';
     if (meal) {
-      const r = allMeals.find((r) => r.meal === meal);
+      const r = comparisons.find((r) => r.meal === meal);
       const vals = r.periods;
-      const items = groups[meal] || [];
+      const items = evidenceGroups(name)[meal] || [];
+      const slotsLink = mealSlots(name, meal).length
+        ? link(route('slots', i, meal), '继续看小时分布', '查看这个餐段的分时收入', '◷') : '';
       shell(
-        `${storeCrumbs(i, ['餐段经营', route('meals', i)], [meal])}${heading(meal + ' · 经营事实', '本店整餐段汇总；可继续进入具体时段。', 'MEAL / 第三层')}${kpis(
+        `${storeCrumbs(i, ['餐段经营', route('meals', i)], [meal])}${heading(meal + ' · 经营事实', name)}${kpis(
           [
             [`${currentLabel}订单营业收入`, wan(vals.current.revenue), '整餐段合计'],
             [`${previousLabel}订单营业收入`, wan(vals.previous.revenue), '同一餐段'],
             [`${currentLabel}正向订单`, num(vals.current.orders, 0) + ' 单', '整餐段合计'],
             [`${currentLabel}折后单均`, num(vals.current.aov) + ' 元', '收入 / 正向订单'],
           ],
-        )}<div class="px-modules">${link(route('slots', i, meal), '继续看小时分布', `这个餐段${currentLabel}、${previousLabel}和同期的时段数值`, '◷')}${link(route('meal-advice', i), '餐段判断与行动', '查看本店跨餐段的完整判断与下一步', '↗')}</div>${detail(
+        )}${slotsLink || adviceLink ? `<div class="px-modules">${slotsLink}${adviceLink}</div>` : ''}${detail(
           '整餐段三期数值对照',
           table(
             ['指标', currentLabel, previousLabel, '去年同期'],
@@ -1108,9 +1168,13 @@
       );
       return;
     }
-    shell(
-      `${storeCrumbs(i, ['餐段经营'])}${heading('餐段经营', '先看整体判断，再选择要核查的餐段。', 'OPERATIONS / 第二层')}${summary(ptext(node, 1))}<div class="px-modules">${allMeals.map((r) => link(route('meals', i, r.meal), r.meal, `${currentLabel}收入 ${wan(r.periods.current.revenue)} · ${previousLabel} ${wan(r.periods.previous.revenue)}`, '◷')).join('')}${link(route('meal-advice', i), '经营判断与下一步', '本期表现、完整建议和全部引用依据', '↗')}${link(route('hourly', i), '全天时段图', '本店 24 小时收入分布', '⌁')}</div>`,
-    );
+    const modules = comparisons.map((r) => link(route('meals', i, r.meal), r.meal,
+      `${currentLabel}收入 ${wan(r.periods.current.revenue)} · ${previousLabel} ${wan(r.periods.previous.revenue)}`, '◷'));
+    if (adviceLink) modules.push(adviceLink);
+    if (hourly) modules.push(link(route('hourly', i), '全天时段图', '本店 24 小时收入分布', '⌁'));
+    shell(`${storeCrumbs(i, ['餐段经营'])}${heading('餐段经营', name)}
+      ${judgment ? summary(judgment, '经营判断') : ''}
+      ${modules.length ? `<div class="px-modules">${modules.join('')}</div>` : '<p class="px-empty">本店本期暂无餐段资料。</p>'}`);
   }
   function mealAdvice(i) {
     const n = mealNode(rows[i]['门店名称']);
@@ -1119,8 +1183,7 @@
     );
   }
   function slots(i, meal) {
-    const rs = D.daypart_attribution.comparison
-      .filter((r) => r['门店名称'] === rows[i]['门店名称'] && r['餐段'] === meal)
+    const rs = mealSlots(rows[i]['门店名称'], meal)
       .sort((a, b) => a['时段'].localeCompare(b['时段']));
     shell(
       `${storeCrumbs(i, ['餐段经营', route('meals', i)], [meal, route('meals', i, meal)], ['时段明细'])}${heading(meal + ' · 时段明细', '金额单位：元。时段用于定位变化，整餐段判断见上一层。')}${table(
@@ -1199,15 +1262,19 @@
             (productValue(a, 'current', 'revenue') ?? -Infinity),
         );
       shell(
-        `${storeCrumbs(i, ['菜品结构', route('menu', i)], [category])}${heading(category, `${list.length} 个原品项记录 · 选择一个菜品进入销量、收入与渠道明细。`)}<div class="px-tools" style="margin-bottom:16px"><input id="px-product-search" aria-label="搜索菜品" placeholder="搜索菜品名称"></div><div class="px-stores" id="px-products"></div><div class="px-tools" id="px-product-paging" style="margin-top:16px"></div>`,
+        `${storeCrumbs(i, ['菜品结构', route('menu', i)], [category])}${heading(category, `${list.length} 个原品项记录 · 选择一个菜品进入销量、收入与渠道明细。`)}<div class="px-tools" style="margin-bottom:16px"><input id="px-product-search" aria-label="搜索菜品" placeholder="搜索菜品名称"><button type="button" id="px-product-reset" hidden>清除搜索</button></div><div class="px-stores" id="px-products"></div><div class="px-tools" id="px-product-paging" style="margin-top:16px"></div>`,
       );
       const memory = listStates.get(lastRoute) || { page: 0, query: '' };
       let page = memory.page;
       const input = document.getElementById('px-product-search');
+      const reset = document.getElementById('px-product-reset');
+      const paging = document.getElementById('px-product-paging');
       input.value = memory.query;
       function paint() {
         listStates.set(lastRoute, { page, query: input.value });
-        const filtered = list.filter((p) => p.name.includes(input.value) || p.linked.includes(input.value));
+        reset.hidden = !input.value;
+        const query = input.value.trim().toLowerCase();
+        const filtered = list.filter((p) => [p.name, p.linked].some((name) => name?.toLowerCase().includes(query)));
         const part = filtered.slice(page * 12, page * 12 + 12);
         document.getElementById('px-products').innerHTML =
           part
@@ -1215,18 +1282,25 @@
               (p) =>
                 `<a class="px-store" href="${route('menu', i, category, p.id)}"><h3>${esc(p.name)}</h3><div class="px-store-revenue"><strong>${wan(productValue(p, 'current', 'revenue'))}</strong><span>${currentLabel}菜品收入</span></div><p>${previousLabel} ${wan(productValue(p, 'previous', 'revenue'))}</p>${p.linked && p.linked !== p.name ? `<p>关联：${esc(p.linked)}</p>` : ''}<div class="px-store-foot">查看销量与渠道 →</div></a>`,
             )
-            .join('') || '<p>没有匹配菜品</p>';
-        document.getElementById('px-product-paging').innerHTML =
+            .join('') || '<p class="px-empty" role="status">没有匹配菜品</p>';
+        paging.hidden = filtered.length <= 12;
+        if (paging.hidden) return;
+        paging.innerHTML =
           `<button id="px-prev" ${page === 0 ? 'disabled' : ''}>上一页</button><span class="px-muted">${page + 1} / ${Math.max(1, Math.ceil(filtered.length / 12))} · ${filtered.length} 项</span><button id="px-next" ${(page + 1) * 12 >= filtered.length ? 'disabled' : ''}>下一页</button>`;
-        document.getElementById('px-prev').onclick = () => {
-          page--;
-          paint();
-        };
-        document.getElementById('px-next').onclick = () => {
-          page++;
-          paint();
-        };
+        for (const [id, delta] of [['px-prev', -1], ['px-next', 1]]) {
+          document.getElementById(id).onclick = () => {
+            page += delta;
+            paint();
+            document.querySelector('#px-products a')?.focus();
+          };
+        }
       }
+      reset.onclick = () => {
+        input.value = '';
+        page = 0;
+        paint();
+        input.focus();
+      };
       input.oninput = () => {
         page = 0;
         paint();
@@ -1559,11 +1633,13 @@
     }
     mount(hourlyNode);
     const select = document.getElementById('hourlyStoreSelect');
-    const opt = [...select.options].find((o) => o.textContent === label);
-    if (opt) {
-      select.value = opt.value;
-      select.dispatchEvent(new Event('change'));
+    const key = i === 'all' ? '__all__' : label;
+    if (![...select.options].some((opt) => opt.value === key)) {
+      shell(`${storeCrumbs(Number(i), [title])}${heading(title, '本店本期暂无时段收入。')}`);
+      return;
     }
+    select.value = key;
+    select.dispatchEvent(new Event('change'));
   }
   function design() {
     shell(`${crumbs([['数据说明']])}${heading('数据说明')}
@@ -1581,21 +1657,29 @@
    ],
  )}`);
   }
+  // Two controls can open the same metric. Restore the one the reader used.
+  function linksTo(hash) {
+    const selector = '#px-stores a, #px-products a, .dash-store-links a, .px-store-chart, .px-cockpit-kpis .px-kpi, .px-modules a';
+    return [...app.querySelectorAll(selector)].filter((link) => link.hash === hash);
+  }
   function navigate() {
     document.querySelector('.px-dining-dialog[open]')?.close();
-    if (lastRoute)
+    if (lastRoute !== null) {
+      const origin = document.activeElement.closest('a[href]');
       saved.set(lastRoute, {
+        link: origin && { hash: origin.hash, index: linksTo(origin.hash).indexOf(origin) },
         scroll: scrollY,
         opens: [...app.querySelectorAll('details')].map((x) => x.open),
       });
+    }
     restore();
     const hash = location.hash;
-    let path = hash.startsWith('#/alpha/') ? hash.slice(8).split('/').map(decodeURIComponent) : ['home'];
-    const [page, arg, arg2, arg3] = path;
-    const routeRule = resolveRoute(path);
     lastRoute = hash;
-    activeRouteId = routeRule?.id;
     try {
+      const path = hash.startsWith('#/alpha/') ? hash.slice(8).split('/').map(decodeURIComponent) : ['home'];
+      const [page, arg, arg2, arg3] = path;
+      const routeRule = resolveRoute(path);
+      activeRouteId = routeRule?.id;
       if (!routeRule) throw Error('Unregistered page structure');
       if (page === 'home' || !page) home();
       else if (page === 'allstores') home(true);
@@ -1653,12 +1737,17 @@
       if (routeRule.template !== 'voice_evidence' && app.querySelector('.px-review-quote'))
         throw Error('Review quotes escaped evidence view');
     } catch (e) {
+      activeRouteId = 'unknown';
+      app.removeAttribute('data-template');
+      app.removeAttribute('data-page');
+      app.removeAttribute('data-depth');
       shell(`${crumbs([['页面未找到']])}${heading('此路径不可用', '请返回总览重新选择门店或模块。')}`);
       console.error(e);
     }
     const state = saved.get(hash);
     if (state) app.querySelectorAll('details').forEach((x, i) => (x.open = Boolean(state.opens[i])));
-    app.querySelector('h1')?.focus({ preventScroll: true });
+    const backLink = state?.link && linksTo(state.link.hash)[state.link.index];
+    (backLink || app.querySelector('h1'))?.focus({ preventScroll: true });
     window.scrollTo(0, state?.scroll || 0);
   }
   window.addEventListener('hashchange', navigate);

@@ -28,3 +28,20 @@ footer details{line-height:1.8}
 footer summary{display:list-item}
 .audit li span{font-variant-numeric:tabular-nums;text-align:right}
 @media print{footer details:not([open]){display:none}}
+
+th button{min-height:32px}
+th button:is(:hover,:focus-visible),th[aria-sort] button{color:var(--orange)}
+@media screen and (prefers-reduced-motion:no-preference){
+ th button,nav a{transition:color 120ms cubic-bezier(0.2,0,0,1),background-color 120ms cubic-bezier(0.2,0,0,1)}
+ th button:active,nav a:active{transition-duration:80ms}
+}
+@media screen and (prefers-color-scheme:dark){
+ .frame{background:#181816}
+ aside{background:#232321}
+ nav a[aria-current],nav a:hover{background:#482b1f;color:#ffae78}
+ aside :focus-visible{outline-color:#ffb578}
+ main{background:var(--bg)}
+ th{background:#30302d;color:#fbfaf7;border-color:#41413b}
+ th button:after,th button:is(:hover,:focus-visible),th[aria-sort] button,th[aria-sort] button:after{color:#ffae78}
+ th button:focus-visible{outline-color:#ffb578}
+}

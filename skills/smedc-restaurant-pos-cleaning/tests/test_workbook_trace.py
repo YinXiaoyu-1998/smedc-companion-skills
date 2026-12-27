@@ -188,6 +188,23 @@ class TraceWorkbookTests(unittest.TestCase):
             self.assertFalse(any(n.startswith("xl/worksheets/_rels/") for n in names))
             self.assertNotIn(b"r:id=", z.read("xl/worksheets/sheet1.xml"))
 
+    def test_opening_index_explains_partial_costs_and_freezes_each_dish(self):
+        self.assertEqual(self.book.active.title, "追溯索引")
+        summary = {r[0].value: r[1] for r in self.book.active.iter_rows()}
+        self.assertEqual(summary["结构营业额"].value, 100)
+        self.assertEqual(summary["有成本的营业额"].value, 70)
+        self.assertEqual(summary["成本覆盖率"].value, 0.7)
+        self.assertEqual(summary["成本覆盖率"].number_format, "0.00%")
+        self.assertEqual(summary["成本覆盖率"].hyperlink.location, "'成本异常'!A2")
+        self.assertEqual(summary["已覆盖部分毛利"].value, 70 - summary["覆盖成本"].value)
+        self.assertAlmostEqual(summary["人均"].value, 100 / 6)
+        self.assertIn(str(self.facts["summary"]["perPerson"]), summary["人均"].hyperlink.tooltip)
+        for sheet, pane in (("SKU索引", "C4"), ("SKU品项明细", "E4"),
+                            ("SKU订单明细", "B4"), ("成本原料", "B4")):
+            self.assertEqual(self.book[sheet].freeze_panes, pane)
+            self.assertEqual(self.book[sheet]["A1"].value, "返回索引")
+        self.assertNotIn("整单剔除", [c.value for c in self.book.active["B"]])
+
     def test_sku_filter_detail_and_anchors_line_up_by_sku(self):
         detail = self.book["SKU品项明细"]
         headers = [c.value for c in detail[3]]
@@ -304,6 +321,12 @@ class TraceWorkbookTests(unittest.TestCase):
             self.assertEqual(book["成本原料"].max_row, 3)
             text = [c for line in book["追溯索引"].iter_rows(values_only=True) for c in line if c]
             self.assertTrue(any("菜品汇总" in str(v) for v in text))
+            self.assertNotIn("SKU订单明细", text)
+            self.assertNotIn("成本原料", text)
+            summary = {r[0].value: r for r in book.active.iter_rows()}
+            self.assertEqual(summary["成本覆盖率"][1].value, 0)
+            self.assertIsNone(summary["已覆盖部分毛利"][1].value)
+            self.assertEqual(summary["已覆盖部分毛利"][3].value, "缺少计算依据")
         finally:
             book.close()
 
