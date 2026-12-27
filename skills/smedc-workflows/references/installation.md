@@ -4,7 +4,7 @@
 
 先使用核心技能完成官方安装／安全升级／登录。工作流包最低兼容 launcher 为 manifest 声明的版本；这不是安装批准 pin。核心仍批准较旧版本时，显示“工作流暂不可用，等待官方已验证发布”，不自行装候选版本、npm latest 或改现有 MCP 项。普通 SMEDC 功能继续可用。
 
-工作流包 1.3.0 的指定安装需要 launcher 0.35.0 或更新兼容版。`wecomDelivery.mode=server` 还要求服务 `capability.serverWecom === true`、已保存配置有周一 `effectiveFrom`，且冻结窗口不早于它。旧 1.1.0 和 1.2.0 冻结轮可在升级到 1.3.0 后按原快照续轮，沿用冻结的交付方式。原来是 `host` 的仍由宿主发送，1.2.0 已选 `server` 的仍由服务端接管。
+工作流包 1.3.0 的指定安装需要 launcher 0.35.0 或更新兼容版。`wecomDelivery.mode=server` 还要求服务 `capability.serverWecom === true`、已保存配置有周一 `effectiveFrom`，且冻结窗口不早于它。旧 1.1.0 和 1.2.0 冻结轮可在升级到 1.3.0 后按原快照续轮，沿用冻结的企微交付方式。即使旧轮开启了邮件，也不执行邮件任务。原来是 `host` 的仍由宿主发送，1.2.0 已选 `server` 的仍由服务端接管。
 
 ## 运行组件归属与预检
 
@@ -26,7 +26,7 @@ SMEDC 基础接入的专属 Node 运行时、批准的 Launcher 版本和启动�
 
 ## 每任务准备检查
 
-读取运行环境真实工具文档。检查结果用 `workflow.py readiness`，`checks` 按 manifest capability 名给出 `status/nextStep`，另给 `checkedAt/workflowType/mailEnabled/wecomEnabled` 与 `wecomMode`（`host` 或 `server`）。状态只能是 ready、needs_configuration、needs_login、permission_denied、unsupported、unavailable。未实际检查的能力是 unavailable，不能填 ready。
+读取运行环境真实工具文档。检查结果用 `workflow.py readiness`，`checks` 按 manifest capability 名给出 `status/nextStep`，另给 `checkedAt/workflowType/wecomEnabled` 与 `wecomMode`（`host` 或 `server`）。状态只能是 ready、needs_configuration、needs_login、permission_denied、unsupported、unavailable。未实际检查的能力是 unavailable，不能填 ready。
 
 - configuration：实时兼容服务、已保存精确企业／来源账号／来源集团品牌绑定、门店映射和独立任务选择。未知门店 needs_configuration；不是闭店。
 - permissions：用 `get_my_permissions` 核对当前有效 admin，以及任务需要读取的资料类别、门店和密级。每日入库从任务详情核对门店、数据集及来源映射，套餐销售仅在配置已选 `combo_sales` 时采集；店内订单使用 `settled_only`。驾驶舱核对已选门店的营业、菜品、店内订单读取权限。缺少业务设置记 `needs_configuration`，缺少账号访问权限记 `permission_denied`，读回失败记 `unavailable`。运行时每次动作仍经服务端检查。
@@ -36,9 +36,9 @@ SMEDC 基础接入的专属 Node 运行时、批准的 Launcher 版本和启动�
 - dependencies：所选技能完整子树、版本／哈希及运行依赖。表格和文档依赖通过宿主提供的 Node.js 与库构建（Codex 经 `load_workspace_dependencies` 获取），不硬编码库路径。菜单下载校验和评价解析需 openpyxl；工作簿复用 artifact-tool 构建器。SMEDC 专属 Node 仅服务核心 Launcher，不得用于工作簿替代宿主 Node。
 - host_schedule / host_timezone / host_model：原生独立本地 cron、系统 Asia/Shanghai、实际支持的模型与推理选项；缺失就暂停。迁移保留旧任务模型和推理设置，不擅自降级。
 - assignment：中央指定 installationId、epoch 与本机登记一致。到期租约不自动授权另一台机器。
-- email_identity / sent_mail_lookup：仅影响启用的邮件阶段，分别检查 Gmail 当前身份和可用的已发送查询／读回。Gmail 缺失仍允许本地报告和独立采集。收件人可为任何邮箱，不增加抄送、密送或隐式收件人。
+- 自动任务禁用邮件。旧安装的邮箱检查项不补查、不授权，也不作为启用或交付条件。服务返回 `capability.workflowMail=false` 表示禁用，旧版本未返回此字段时同样禁发。
 
-- wecom_cli / wecom_identity / wecom_targets：仅 host 模式的自然周驾驶舱在启用企微或管理员主动准备该渠道时检查。按[企业微信](wecom.md)核对独立机器人授权、官方 CLI／Skill 及已选目标。`wecomDelivery.mode=server` 不检查这些本机能力，调用 `workflow.py readiness` 时传 `wecomMode:"server"`；它只读 workflow 详情的 `serverWecomDiscovery`，不需要本机 CLI、Secret 或近期会话。企微依赖失败不阻塞本地报告及已授权的 Gmail。
+- wecom_cli / wecom_identity / wecom_targets：仅 host 模式的自然周驾驶舱在启用企微或管理员主动准备该渠道时检查。按[企业微信](wecom.md)核对独立机器人授权、官方 CLI／Skill 及已选目标。`wecomDelivery.mode=server` 不检查这些本机能力，调用 `workflow.py readiness` 时传 `wecomMode:"server"`；它只读 workflow 详情的 `serverWecomDiscovery`，不需要本机 CLI、Secret 或近期会话。企微依赖失败不阻塞本地报告。入库和评价的企微通知均由服务端处理，不检查本机企微能力。
 
 通过 `manage_workflow_installation` register / record_checks 保存随机非秘密 installationId、设备别名、包版本和真实检查。`firstRunVerification:not_run`；完成实际运行后才能记录 verified / partial / failed。不要为检查发送测试邮件或发布顾客回复。
 
@@ -50,7 +50,7 @@ SMEDC 基础接入的专属 Node 运行时、批准的 Launcher 版本和启动�
 
 一个工作流一个实际任务。分发包不提供全企业统一的默认运行时间。新安装按这台电脑通常保持开机的时段提出建议，取得用户对具体时间表的确认后再安装；未确认时保持待配置，不创建猜测日程。迁移和更新从原宿主实际读回日程，原样保留 RRULE，并核对预期发生时间；多个非整点时刻须正确保留组合，不扩成额外次数。时间只在 Codex 修改，修改后读回并 record_host；不另建中央调度。
 
-传给 native.install 的提示词提供工作流 ID、enterpriseKey、installationId、锁定包版本／Git commit、安装锁路径和本机专属工作路径。安装器给每日入库、评价处理和企业全景驾驶舱统一加上启动顺序，并读回完整提示词。agent 先核验安装锁和依赖，再调用 native.beginGoal，由该入口创建或复用持久 Goal。驾驶舱定时任务的展示名使用「企业全景驾驶舱（自然周）」，邮件主题使用「企业全景驾驶舱｜自然周 · 起止日期」。实际执行及完成后的临时文件清理由锁定版本的 [invocation](invocation.md) 接管。门店、邮箱、品牌策略和历史记录从工作流配置与回执读取。安装锁保存在专属安装目录，避免引用一次性修复目录；清空运行缓存仍须保留包／依赖锁。
+传给 native.install 的提示词提供工作流 ID、enterpriseKey、installationId、锁定包版本／Git commit、安装锁路径和本机专属工作路径。安装器给每日入库、评价处理和企业全景驾驶舱统一加上启动顺序，并读回完整提示词。agent 先核验安装锁和依赖，再调用 native.beginGoal，由该入口创建或复用持久 Goal。驾驶舱定时任务的展示名使用「企业全景驾驶舱（自然周）」。实际执行及完成后的临时文件清理由锁定版本的 [invocation](invocation.md) 接管。门店、品牌策略和历史记录从工作流配置与回执读取。安装锁保存在专属安装目录，避免引用一次性修复目录；清空运行缓存仍须保留包／依赖锁。
 
 `journal` 在首次创建前经 `save` 原子落盘。未知创建结果留 createPending；按本轮返回 ID 精确恢复，或在用户可见宿主中定位本次创建记录，不能重试制造重复。保存 readback hostSnapshot 到中央 `record_host`。缺项继续保存 PAUSED 任务；准备就绪后按中央配置确认、指定安装／接管、启用状态及宿主原生 update 的顺序激活。实际激活仍需读回，不把 register 当启用。
 

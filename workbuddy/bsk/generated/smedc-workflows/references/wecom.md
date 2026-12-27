@@ -8,7 +8,7 @@
 
 ## 周报投递
 
-自然周驾驶舱支持企业微信单聊和群聊。WorkBuddy 支持 `wecomDelivery.mode=server` 的企业智脑服务端接管；旧 `host` 模式依赖 Codex 原生定时运行入口，在 WorkBuddy 不执行，配置打开该模式时请在企业智脑的「自动任务」页把工作流指定给已验证的 Codex 安装。两种模式随冻结轮次快照，不能互改；Gmail 与企微仍相互独立。
+自然周驾驶舱支持企业微信单聊和群聊。WorkBuddy 支持 `wecomDelivery.mode=server` 的企业智脑服务端接管；旧 `host` 模式依赖 Codex 原生定时运行入口，在 WorkBuddy 不执行，配置打开该模式时请在企业智脑的「自动任务」页把工作流指定给已验证的 Codex 安装。两种模式随冻结轮次快照，不能互改。自动任务禁用邮件。
 
 服务端周报从工作流包 1.2.0、launcher 0.34.0 开始支持。新安装按 manifest 核对包版本及最低 launcher 版本。1.2.0 旧轮仍用冻结的模式。须核对服务 `capability.serverWecom === true`，且冻结窗口起始日不早于配置的 `effectiveFrom`（周一）。管理员在「管理设置 → 第三方接入」管理机器人和会话，绑定不选择门店。在「自动任务 → 企业全景驾驶舱（自然周）」选择整份报告的接收会话。工作流详情的 `serverWecomDiscovery`（installationId 为 server）只是候选，不写入本机 wecomDiscovery。此模式不检查本机 wecom_cli、wecom_identity、wecom_targets，不调用 wecom-cli、prepareWecomBot、probeWecom 或 refreshWecom，也不创建 `wecom` 动作。
 
@@ -20,4 +20,4 @@
 
 响应丢失时按原 runId 读回 `wecomHandoff`：满足上一步条件即已接管，不得重传；确认未接管且原轮仍有效才可重试同一摘要。已有不同摘要要报 WORKFLOW_VERSION_CONFLICT。接管后正常关轮；服务端可能显示 partial（等待发送或确认），这不是宿主失败，不轮询等待、不另开同窗口新轮。已结束但服务端仍交付中的轮次，`recoverRun` 返回 alreadyCompleted:true、serverDeliveryPending:true 和 wecomHandoff。
 
-WorkBuddy 的邮件阶段仍按原规则记录 blocked 并本地交付；不要为启用企微而伪造邮件成功。
+企微关闭时仅保留本地成果。失败或结果未知时保留证据，不改发邮件。

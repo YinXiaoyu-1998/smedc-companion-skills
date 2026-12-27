@@ -440,6 +440,11 @@ class WorkflowCliTests(unittest.TestCase):
                 "targetVersion": 0,
                 "workflows": workflows,
             }
+            for index, channel in ((1, "draftNotification"), (2, "delivery")):
+                result, _ = self.run_cli("migration", request)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("WORKFLOW_EMAIL_DISABLED", result.stderr)
+                workflows[index]["configuration"][channel]["enabled"] = False
             result, value = self.run_cli("migration", request)
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertEqual(value["recordCount"], 154)
@@ -513,7 +518,9 @@ class WorkflowCliTests(unittest.TestCase):
         )
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertTrue(value["localReady"])
-        self.assertFalse(value["deliveryReady"])
+        self.assertTrue(value["deliveryReady"])
+        self.assertFalse(any(c["capability"] in {"email_identity", "sent_mail_lookup"}
+                             for c in value["checks"]))
         self.assertEqual(value["firstRunVerification"], "not_run")
         self.assertFalse(any(c["capability"].startswith("wecom_") for c in value["checks"]))
 
@@ -540,6 +547,20 @@ class WorkflowCliTests(unittest.TestCase):
 
 
 
+
+    def test_business_notifications_need_no_mail_or_local_wecom_checks(self):
+        workflows = json.loads((ROOT / "manifest.json").read_text())["workflows"]
+        for kind in ("meituan-review-operations", "meituan-daily-ingestion"):
+            checks = {name: {"status": "ready"} for name in workflows[kind]["capabilities"]}
+            result, readiness = self.run_cli("readiness", {
+                "workflowType": kind, "checks": checks, "wecomEnabled": True,
+                "wecomMode": "server", "mailEnabled": True, "checkedAt": "2026-11-02T00:00:00Z",
+            })
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertTrue(readiness["localReady"])
+            self.assertTrue(readiness["deliveryReady"])
+            self.assertFalse(any(c["capability"].startswith("wecom_")
+                                 or "mail" in c["capability"] for c in readiness["checks"]))
 
     def test_server_wecom_readiness_skips_local_cli_checks(self):
         capabilities = [
@@ -573,6 +594,8 @@ class WorkflowCliTests(unittest.TestCase):
         package = json.loads((ROOT / "manifest.json").read_text())
         self.assertEqual(package["packageVersion"], "1.3.0")
         self.assertEqual(package["minimumLauncherVersion"], "0.35.0")
+        self.assertEqual(package["mailAdapters"], [])
+        self.assertNotIn("notify_new_drafts", package["workflows"]["meituan-review-operations"]["stages"])
         for workflow in package["workflows"].values():
             self.assertEqual(workflow["dependencyCompatibility"]["workflowPackageVersion"], "1.3.0")
 

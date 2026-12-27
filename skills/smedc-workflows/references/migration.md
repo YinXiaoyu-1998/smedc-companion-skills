@@ -10,7 +10,7 @@ agent 在私有目录生成迁移描述 JSON，用户只审阅业务差异，不
 
 描述字段：integration、targetVersion、workflows、sources。
 
-- workflows 为目标稳定 workflowId、严格中央 configuration 和 taskSource（来源 id）。复用已核实的采集、发布、邮件及企微设置。旧授权字段的去向记为 obsolete，原动作和回执继续保留。
+- workflows 为目标稳定 workflowId、严格中央 configuration 和 taskSource（来源 id）。复用已核实的采集、发布及企微设置。目标配置的 `draftNotification.enabled` 和 `delivery.enabled` 必须关闭。保留历史地址和回执，旧启用标志标为 obsolete。旧预览中仍开启邮件时，重新准备并核实关闭状态，不修改已封口内容。旧授权字段的去向记为 obsolete，原动作和回执继续保留。
 - sources 每项有随机／通用 `id`、`kind`、规范绝对 path、可选 expectedSha256、所属 workflowId。kind 只允许 task、settings、policy、groups、receipts、control、evidence。任一文件变化使来源摘要变化，不覆盖既有已确认预览。
 - task：完整真实 TOML，固定 observedAt。references 列出所需来源 id；promptDecisions 为 prompt 全部非空规则的精确 excerpt 及去向。不得只把 prompt 当完整配置。activeRun=true 立即阻塞，旧锁不能按年龄被夺取。
 - settings/groups：fields 对每一个顶层字段声明 source JSON pointer 和 destination。central 要求 target JSON pointer 及与目标完全相同的值；仅允许 identity、named_groups（旧 groups 字典→中央具名数组）、recipient_list、review_policy:字段名 和 ignored_review_identities 转换。四个已知 policy 字段各自核对精确语义，再映射到同一 executionPolicy 预设；忽略身份转换须显式 sourceAccountRef，唯一核对中央来源映射。local_evidence/obsolete 必须在预览说明原因；needs_review 阻塞。未处理字段、两份来源不一致都阻塞，不能默认后一份覆盖。
@@ -18,7 +18,7 @@ agent 在私有目录生成迁移描述 JSON，用户只审阅业务差异，不
 - receipts：recordsPointer 指向完整列表。每项保留稳定 legacyKey（或 legacyKeyHash）、规范 intent、receipt。已知旧 JSON 结构可用 recordFields 的明确 JSON pointer 映射，或 recordTemplate 闭合模板：$pointer 选原字段、$target 选已核对目标配置、$hash 计算摘要、$actionId 生成稳定非个人动作 ID、$map 将明确旧状态映射为已核对的状态枚举；没有脚本／表达式执行。完整列表逐项转换，不按正文猜状态。不可按文件名或请求已接受推断成功。只提交限定的身份、时间、哈希、状态和 provider/job 回执，正文与快照不进入中央。
 - control/evidence：用 recoveryLists 对 items/evidenceItems/resolvedItems/resolvedReviewIssues/waivedItems 的完整数组逐项选择同样的闭合模板，生成类型化 recoveryItems；非空旧数组未声明就阻塞。保留未解决、waived、归档和失败原件的精确证据指针／SHA；缺本地证据保持明确未恢复。unknown 必须绑定原 intent 和 unknown receipt，不能把 waived、已清理或缺文件都翻成成功。
 
-每日保留实际启用的数据集（含已选的套餐销售）、来源集团品牌／门店映射、settled_only 选择依据、逐类进度与已发布任务；旧来源口径无法证明的保持 unknown。评价保留多 POI、采集与回复白名单分离、当前日期窗口、品牌／语气／图形文字规则、新旧保护、完整同步读回、通知／发布持久去重、严格整轮清理和既有例外。驾驶舱保留准确分组、比较口径、允许发件身份和所有收件人、最终 HTML、部分数据标记及邮件去重。已识别四项通用规则映射为 executionPolicy={id:verified-review-operations,version:1}，忽略记录映射为 ignoredReviewIdentities（有意排除，不是完成动作）。不支持或冲突的例外阻塞，不能只留旧机文件后宣称新机可恢复。
+每日保留实际启用的数据集（含已选的套餐销售）、来源集团品牌／门店映射、settled_only 选择依据、逐类进度与已发布任务；旧来源口径无法证明的保持 unknown。评价保留多 POI、采集与回复白名单分离、当前日期窗口、品牌／语气／图形文字规则、新旧保护、完整同步读回、通知／发布持久去重、严格整轮清理和既有例外。驾驶舱保留准确分组、比较口径、历史发件身份和收件人、最终 HTML、部分数据标记及邮件去重。已识别四项通用规则映射为 executionPolicy={id:verified-review-operations,version:1}，忽略记录映射为 ignoredReviewIdentities（有意排除，不是完成动作）。不支持或冲突的例外阻塞，不能只留旧机文件后宣称新机可恢复。
 
 明确排除的来源店铺使用现有 integration.exclusions，每项保留 product/accountRef/channel、稳定来源 ID（有则优先）或精确全名及 reason；真实名单只保存企业配置。已有明确排除决定按原记录迁入，不因迁移再次要求选择；旧“所有未映射均闭店”规则需由用户确认改为有限排除名单＋未知店 needs_configuration。当前会话已有确认即复用，在迁移预览中记录依据，不重复确认。排除不等于闭店、不删除历史，不自动扩展到其他账号或渠道；已映射但未被任务选择也不等于闭店。未知来源保留待配置，不能暗中扩容或自动排除。
 
@@ -45,7 +45,7 @@ agent 在私有目录生成迁移描述 JSON，用户只审阅业务差异，不
 
 ## 切换及旧机丢失
 
-旧机可用：先用原生工具暂停旧实际任务，读回状态；等待已发动作核验、处理未知并释放租约。新机复用中央保存的企业、门店、邮箱、分组、发布及企微设置，完成官方登录、目录和宿主能力检查，并验证启用的来源、Gmail 和企微渠道。
+旧机可用：先用原生工具暂停旧实际任务，读回状态；等待已发动作核验、处理未知并释放租约。新机复用中央保存的企业、门店、分组、发布及企微设置，完成官方登录、目录和宿主能力检查，并验证启用的来源和企微渠道。旧邮件记录仅限中央只读核对，不验证邮箱。
 
 在目标机安装官方固定工作流包，由新提示词调用该包的 invocation，按 [临时文件清理](runtime.md#临时文件清理) 收尾。每日收货单按 [中央逐单对账](execution.md#收货单逐单对账) 查旧批次和状态。旧机已清理的临时副本无需复制，未完成轮仍保留恢复所需原件和采集证据。核对旧 prompt 中已由新包接管的留存规则后，在迁移清单登记为 obsolete。
 
@@ -88,7 +88,7 @@ const state = await native.restoreMachine(
 
 原始旧任务尚未采用中央租约；开发／安装都不得擅自暂停它们。先完成预检与 PAUSED 准备，最后在用户确认切换窗口核实旧任务暂停或旧设备退役。只撤销云端登记不能保证旧原始脚本停下。
 
-预检及早期暂停导入可以在旧任务仍运行时准备，但这不是最终移交快照。旧任务真正暂停／旧设备退役、最后在途动作核对后，必须重新核对全部来源哈希及最后的通知／发布／同步回执；有晚到变化则完成相应新预览、增量导入和全量读回，再启用。无法证明移交快照覆盖最后活动时，明确保留对应未知范围并阻塞相关邮件／发布，不能用旧封口清单冒充最新完成台账。
+预检及早期暂停导入可以在旧任务仍运行时准备，但这不是最终移交快照。旧任务真正暂停／旧设备退役、最后在途动作核对后，必须重新核对全部来源哈希及最后的通知／发布／同步回执；有晚到变化则完成相应新预览、增量导入和全量读回，再启用。无法证明移交快照覆盖最后活动时，明确保留对应未知范围并阻塞相关发布，不能用旧封口清单冒充最新完成台账。
 
 
 ## 原有企微周报换机

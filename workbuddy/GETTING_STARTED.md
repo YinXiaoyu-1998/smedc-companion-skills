@@ -92,4 +92,4 @@ python3 workbuddy/scripts/preflight.py --verified-core "$core_checkout/skills/sm
 按[网页操作手册](references/browser-skill.md)第 6 节对报表 iframe 触发一次导出。
 
 本次只做本地下载和校验，返回匹配日期、门店和查询范围的原件、绝对路径及验证结果。下载文件
-请保存在本地工作区或 `~/Downloads`。定时任务启用、上传、评价发布和发送邮件属于独立动作。
+请保存在本地工作区或 `~/Downloads`。定时任务启用、上传和评价发布属于独立动作。自动任务禁用邮件。

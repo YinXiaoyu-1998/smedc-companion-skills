@@ -9,7 +9,7 @@
 | 支持点选的其他直接下载 | `bsk download <trigger> --out <path>` 一次点击并捕获，完成后校验原件 |
 | 本地续轮 | `workbuddy/scripts/wb_state.py` 保存哈希链状态，中央关轮通过 MCP 读回 |
 | 定时规格 | `workbuddy/scripts/wb_schedule.py` 渲染 PAUSED 规格，时间表由员工确认 |
-| 邮件 | WorkBuddy 邮件身份与中央冻结的 `allowedSender` 不符，且缺逐字节 `provider_readback`，记录 blocked，文件本地交付 |
+| 自动任务通知 | 仅按企业微信配置交接。禁用邮件，不检查或授权邮箱，旧邮件回执仅查中央历史 |
 
 基础接入仅核对核心 Skill 的专属运行时与批准配置；需要工作簿或文档的任务仍使用宿主提供的
 Node.js 和库，不得调用 SMEDC 专属 Node 代替或加入 PATH。WorkBuddy 用户级和项目级入口按当前
@@ -18,7 +18,7 @@ Node.js 和库，不得调用 SMEDC 专属 Node 代替或加入 PATH。WorkBuddy
 
 浏览器操作以[网页操作手册](references/browser-skill.md)为准。每轮先检查 daemon、扩展连接和
 当前账户，使用自建 Agent Window。登录过期、扩展失联或 Chrome 退出时，保留待续范围，
-将来源阶段记为 `blocked`。邮箱阻塞的工作流保留审阅表或最终 HTML，以 `partial` 关轮。
+将来源阶段记为 `blocked`。企微关闭时保留本地审阅表或最终 HTML。邮箱状态不影响关轮。
 
 WorkBuddy 通过原生工具分步完成中央 claim/check/record。原宿主的 Goal 接口和注入工具对象的
 JS 适配器在这里无对应接口。浏览器 `evaluate` 仅用来操作已确认的页面控件。

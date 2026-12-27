@@ -85,7 +85,7 @@ class RepositoryInvariantTests(unittest.TestCase):
 
     def test_hard_limits_are_documented(self) -> None:
         text = (WORKBUDDY / "HOST_MAP.md").read_text(encoding="utf-8")
-        for marker in ("allowedSender", "Goal", "JS", "blocked"):
+        for marker in ("禁用邮件", "企业微信", "Goal", "JS", "blocked"):
             self.assertIn(marker, text)
 
 
@@ -163,7 +163,7 @@ class StateMachineTests(unittest.TestCase):
         with contextlib.redirect_stdout(io.StringIO()):
             wb_state.cmd_mark_blocked(parser.parse_args([
                 "mark-blocked", "--root", str(self.root),
-                "--task-id", "email", "--reason", "native mail unavailable"]))
+                "--task-id", "business", "--reason", "blocked collection"]))
         with self.assertRaises(ValueError):
             wb_state.cmd_close(parser.parse_args([
                 "close", "--root", str(self.root), "--outcome", "succeeded"]))
@@ -171,6 +171,21 @@ class StateMachineTests(unittest.TestCase):
             wb_state.cmd_close(parser.parse_args([
                 "close", "--root", str(self.root), "--outcome", "partial"]))
         self.assertEqual(wb_state.load(self.root)["outcome"], "partial")
+
+    def test_obsolete_email_blocks_remain_in_history_only(self):
+        self.init_state()
+        parser = wb_state.build_parser()
+        with contextlib.redirect_stdout(io.StringIO()):
+            wb_state.cmd_mark_blocked(parser.parse_args([
+                "mark-blocked", "--root", str(self.root),
+                "--task-id", "email", "--reason", "legacy mailbox unavailable"]))
+        with contextlib.redirect_stdout(io.StringIO()) as result:
+            wb_state.cmd_resume(parser.parse_args(["resume", "--root", str(self.root)]))
+        self.assertEqual(json.loads(result.getvalue())["blocked"], [])
+        with contextlib.redirect_stdout(io.StringIO()):
+            wb_state.cmd_close(parser.parse_args([
+                "close", "--root", str(self.root), "--outcome", "succeeded"]))
+        self.assertIn("email", wb_state.load(self.root)["blocked"])
 
     def test_rollback_is_detected_by_journal(self) -> None:
         self.init_state()
@@ -274,7 +289,7 @@ class BrowserBridgeTests(unittest.TestCase):
 
 
 
-class MailDegradationTests(unittest.TestCase):
+class DisabledMailTests(unittest.TestCase):
     def plan_args(self, artifact: Path, workspace: Path):
         return wb_mail.build_parser().parse_args([
             "plan", "--workflow", "weekly-business-report",
@@ -284,16 +299,22 @@ class MailDegradationTests(unittest.TestCase):
             "--recipients", json.dumps(["reader@example.invalid"]),
         ])
 
-    def test_plan_is_blocked_and_delivers_locally(self) -> None:
+    def test_legacy_plan_retains_locally_without_addresses(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             artifact = root / "weekly-report.html"
             artifact.write_text("<html>report</html>", encoding="utf-8")
             workspace = root / "runs" / "run-002"
             plan = wb_mail.build_plan(self.plan_args(artifact, workspace))
-            self.assertEqual(plan["status"], "blocked")
+            self.assertEqual(plan["status"], "not_applicable")
+            self.assertEqual(plan["reason"], "WORKFLOW_EMAIL_DISABLED")
             self.assertFalse(plan["sent"])
-            self.assertEqual(plan["providerReadback"], "unavailable")
+            self.assertNotIn("@example.invalid", json.dumps(plan))
+            local = wb_mail.build_parser().parse_args([
+                "plan", "--workflow", "weekly-business-report",
+                "--artifact", str(artifact), "--workspace", str(workspace),
+            ])
+            self.assertTrue(wb_mail.build_plan(local)["localDelivery"]["reused"])
             delivered = Path(plan["localDelivery"]["path"])
             self.assertTrue(delivered.is_file())
             self.assertEqual(plan["localDelivery"]["sha256"],
@@ -333,6 +354,8 @@ class ScheduleTests(unittest.TestCase):
             self.assertTrue(spec["requiresUserConfirmation"])
             self.assertEqual(spec["status"], "PAUSED")
             self.assertIn("wb_state.py", spec["prompt"])
+            self.assertIn("自动任务禁用邮件", spec["prompt"])
+            self.assertNotIn("wb_mail.py", spec["prompt"])
             self.assertIn("mcp__smedc__", spec["prompt"])
             self.assertIn("workbuddy/references/browser-skill.md", spec["prompt"])
             self.assertNotIn("web-access", spec["prompt"])

@@ -187,8 +187,8 @@ HOST_NOTE = f"""## WorkBuddy 宿主适配 · browser-skill profile（最高优�
 - 定时与续轮：无 Goal 生命周期，用 `workbuddy/scripts/wb_state.py` 的本地 run 状态文件；
   时间表由员工确认后才通过宿主 `automation_update` 安装。定时触发时若 daemon/扩展不可用，
   来源阶段记为 blocked、整轮 partial。
-- 邮件：宿主邮件身份与中央冻结的 `allowedSender` 不一致，且缺原生读回能力，按官方降级
-  记为 blocked + 本地交付，见 `workbuddy/scripts/wb_mail.py`；不换发件人、不发信。
+- 自动任务禁用邮件。旧邮箱字段和回执只作历史记录，不检查或调用邮箱工具。
+  仅按已保存的企微配置交接，企微关闭时保留本地成果。
 - 中央动作仍只通过原生 `mcp__smedc__*` 工具完成；不另写 HTTP、JSON-RPC 或私有客户端。
 - 运行时：SMEDC 基础接入使用核心 Skill 管理的专属 Node 运行时、批准 Launcher 配置与登录，
   不要求系统 Node/npm；工作簿或文档任务仍用宿主提供的 Node.js 和库，不得调用专属 Node
@@ -233,11 +233,11 @@ description: >-
 5. 在 `bsk` CLI 的 Agent Window 采集来源。每次按 `workbuddy/references/browser-skill.md` 第 6 节
    先选定触发方式再执行。美团「自助营业取数」iframe 使用 `evaluate --expect` 和 Chrome 临时文件
    校验落地，不借用员工标签页、不改扩展 Automation 设置。
-6. 邮件阶段按官方降级：`workbuddy/scripts/wb_mail.py plan` 记录 blocked 并本地交付，不发信。
+6. 自动任务禁用邮件，不检查或调用邮箱工具，旧轮回执只读核对中央记录。
    服务端企微（冻结的 `wecomDelivery.mode=server`）在 verify_final 后用同一最终 HTML 的摘要走原生
    `manage_workflow_run.handoff_weekly`，读回 `wecomHandoff`；不依赖本机企微 CLI。旧 `host` 模式在
    WorkBuddy 不执行，应转交已验证的 Codex 安装。
-7. 每日入库及评价新稿的企微投递读 [企业微信](references/wecom.md)，邮件受限不影响服务端企微。自动任务按中央业务设置运行。按采集范围入库。只有启用自动回复的白名单门店可拟稿、列入新稿通知和自动发布，其他门店不提醒审批。
+7. 每日入库及评价新稿的企微投递读 [企业微信](references/wecom.md)。自动任务按中央业务设置运行。按采集范围入库。只有启用自动回复的白名单门店可拟稿、列入新稿通知和自动发布，其他门店不提醒审批。
 
 正常完成只留简短结果；需要人工处理时指出精确缺项。
 """
@@ -399,7 +399,7 @@ FULL_FILE_REPLACEMENTS = {
 
 ## 周报投递
 
-自然周驾驶舱支持企业微信单聊和群聊。WorkBuddy 支持 `wecomDelivery.mode=server` 的企业智脑服务端接管；旧 `host` 模式依赖 Codex 原生定时运行入口，在 WorkBuddy 不执行，配置打开该模式时请在企业智脑的「自动任务」页把工作流指定给已验证的 Codex 安装。两种模式随冻结轮次快照，不能互改；Gmail 与企微仍相互独立。
+自然周驾驶舱支持企业微信单聊和群聊。WorkBuddy 支持 `wecomDelivery.mode=server` 的企业智脑服务端接管；旧 `host` 模式依赖 Codex 原生定时运行入口，在 WorkBuddy 不执行，配置打开该模式时请在企业智脑的「自动任务」页把工作流指定给已验证的 Codex 安装。两种模式随冻结轮次快照，不能互改。自动任务禁用邮件。
 
 服务端周报从工作流包 1.2.0、launcher 0.34.0 开始支持。新安装按 manifest 核对包版本及最低 launcher 版本。1.2.0 旧轮仍用冻结的模式。须核对服务 `capability.serverWecom === true`，且冻结窗口起始日不早于配置的 `effectiveFrom`（周一）。管理员在「管理设置 → 第三方接入」管理机器人和会话，绑定不选择门店。在「自动任务 → 企业全景驾驶舱（自然周）」选择整份报告的接收会话。工作流详情的 `serverWecomDiscovery`（installationId 为 server）只是候选，不写入本机 wecomDiscovery。此模式不检查本机 wecom_cli、wecom_identity、wecom_targets，不调用 wecom-cli、prepareWecomBot、probeWecom 或 refreshWecom，也不创建 `wecom` 动作。
 
@@ -411,7 +411,7 @@ FULL_FILE_REPLACEMENTS = {
 
 响应丢失时按原 runId 读回 `wecomHandoff`：满足上一步条件即已接管，不得重传；确认未接管且原轮仍有效才可重试同一摘要。已有不同摘要要报 WORKFLOW_VERSION_CONFLICT。接管后正常关轮；服务端可能显示 partial（等待发送或确认），这不是宿主失败，不轮询等待、不另开同窗口新轮。已结束但服务端仍交付中的轮次，`recoverRun` 返回 alreadyCompleted:true、serverDeliveryPending:true 和 wecomHandoff。
 
-WorkBuddy 的邮件阶段仍按原规则记录 blocked 并本地交付；不要为启用企微而伪造邮件成功。
+企微关闭时仅保留本地成果。失败或结果未知时保留证据，不改发邮件。
 """,
     "smedc-workflows/installation.md": """# WorkBuddy 安装与升级
 
@@ -525,7 +525,7 @@ def generate() -> dict[str, dict[str, str]]:
                     files[f"references/{ref.name}"] = FULL_FILE_REPLACEMENTS[key]
                     continue
                 text = ref.read_text(encoding="utf-8")
-                if has_host_marker(text):
+                if has_host_marker(text) or key == "smedc-workflows/migration.md":
                     files[f"references/{ref.name}"] = REFERENCE_NOTE + adapt_text(text)
         if files:
             result[name] = {rel: text.rstrip() + "\n" for rel, text in files.items()}

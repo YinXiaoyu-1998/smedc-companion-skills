@@ -50,7 +50,7 @@ def prompt_for(workflow: str, workspace: str) -> str:
         + "浏览器来源使用 BrowserSkill，按 workbuddy/references/browser-skill.md 确认 daemon、扩展和登录态。"
         "美团「自助营业取数」iframe 按手册第 6 节执行一次、校验落地；"
         "前置条件不满足时来源阶段记为 blocked、整轮 partial，如实报告，不空跑、不重放。\n"
-        "邮件阶段按官方降级处理：wb_mail.py plan 记录 blocked 并本地交付，不换发件人。\n"
+        "自动任务禁用邮件，不检查或调用邮箱工具。保留本地成果，仅按已保存的企微配置交接。\n"
         "仅在失败或需要人工处理时给出简短结果；完成后 wb_state.py close 并读回。\n"
         "不得安装/更新 skill、不得扩大门店或收件人范围、不得重放 unknown 动作。"
     )

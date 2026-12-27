@@ -1,8 +1,7 @@
 # Three runbooks on WorkBuddy
 
 The authoritative business definitions stay in the upstream workflow
-references (`execution.md`, `runtime.md`, `review-execution-policy.md` and
-`gmail.md`); the WorkBuddy overlay copies of those references carry a priority
+references (`execution.md`, `runtime.md` and `review-execution-policy.md`); the WorkBuddy overlay copies of those references carry a priority
 notice pointing here. When any upstream paragraph about browser choice, login
 state, save dialogs, download waits or host tools conflicts with this adapter,
 `HOST_MAP.md` and this file win. This file contains no tenant data: stores,
@@ -21,7 +20,7 @@ central snapshot at run time.
    permission card through native tools. Re-check the current business settings,
    control, assignment epoch and lease before any external write. Upgrade the
    official launcher and workflow package if the service reports incompatible versions.
-4. Central `upload` / `download` / `review_sync` / `review_publish` / `email`
+4. Central `upload` / `download` / `review_sync` / `review_publish`
    actions go through the native claim/check/record sequence. A long stage
    renews the lease at each bounded step; an unknown result is never replayed.
 5. Browser source reads use BrowserSkill and a single Agent Window session.
@@ -37,7 +36,11 @@ central snapshot at run time.
    readback) then updates progress with `save-progress`. Missing or partial
    scope stays pending; a blocked stage uses `mark-blocked`.
 7. Close with `wb_state.py close --outcome ...` only after the central run is
-   closed and read back. A blocked mail stage makes the outcome `partial`.
+   closed and read back. Workflow email is disabled even when a legacy
+   snapshot, prompt or checkpoint requests it. Never inspect, authorize or
+   call mail tools. Keep old addresses and receipts as history. Read only
+   central action records for unresolved email and preserve their evidence.
+   Do not resend, recreate a pending task, or treat it as a WeCom receipt.
 
 ## 1. Daily Meituan ingestion
 
@@ -127,17 +130,15 @@ scheduled-run reference before collecting.
   store is on the reply whitelist. Never request approval for collection-only rows.
 - `review_sync`: freeze the complete identity, payload and existingId; claim,
   then read back every page and compare full fields before recording.
-- Follow the generated WeCom guide for independent review draft handoff and scheduled ingestion summaries. Mail limitations do not block server-side WeCom delivery.
-- If mail notification is enabled and eligible drafts exist, record it as **blocked** on this host.
-  `wb_mail.py plan` writes a
-  hash-bound local delivery record; no mail is sent and no `email` intent is
-  claimed. The frozen workbook and the new-draft list are retained.
+- Follow the generated WeCom guide for independent review draft handoff and scheduled ingestion summaries.
+  Retain the frozen workbook and the new-draft list. A failed or uncertain
+  WeCom handoff must not trigger a fallback or block authorized publication.
 - `review_publish`: require `publication.enabled`, a store on
   `publication.storeNames`, and a selected collection channel. Claim/check, publish,
   read back the real merchant reply, then record `provider_readback`. A
   `partialOverlap` only occupies the listed identities; never resend the batch.
 - Archive/cleanup still requires the full seven-gate success check plus the
-  central unresolved-action proof. A blocked mail stage does not satisfy them.
+  central unresolved-action proof. Verify only applicable WeCom notifications.
 
 ## 3. Weekly business report
 
@@ -156,8 +157,7 @@ order: `build_query_plan` → official range download → `load_partition_extrac
 - Keep the existing association, quantity and tableware-fee rules. Keep data
   gaps, partial reads and failures distinct.
 - Only a report that passes fact/advisory/HTML integrity checks may enter
-  delivery. Evaluate each configured channel independently. For enabled mail,
-  `wb_mail.py plan` records the blocked stage.
+  delivery. Respect the saved WeCom settings and retain the verified HTML.
 - For `wecomDelivery.mode="server"` (the WeCom mode WorkBuddy supports), read
   the frozen snapshot and preserve its delivery mode on migration. Require
   at least workflow package 1.2.0 and launcher 0.34.0 for server reports,
@@ -176,12 +176,12 @@ order: `build_query_plan` → official range download → `load_partition_extrac
   copy of `references/wecom.md` has the details.
 - For legacy `host` mode, WorkBuddy has no local WeCom CLI path: report that
   channel blocked and point to a verified Codex installation; do not install or
-  invoke wecom-cli. Retain the final HTML locally, including when both channels
-  are disabled.
+  invoke wecom-cli. Retain the final HTML locally, including when WeCom
+  is disabled.
 
 ## Reporting
 
 A normal successful run leaves a short result. Report precisely which stage
 was blocked and why, which evidence files were retained, and the exact pending
-scope. Never describe a blocked mail stage or a local delivery as a sent
+scope. Never describe a local delivery as a sent
 message, and never describe a local state file as a central receipt.

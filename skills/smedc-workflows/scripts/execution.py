@@ -9,7 +9,19 @@ import re
 from workflow import digest, manifest, regular
 
 
-REPLY_STAGES = {"draft", "notify_new_drafts", "handoff_review_drafts", "publish_authorized"}
+REPLY_STAGES = {"draft", "handoff_review_drafts", "publish_authorized"}
+
+
+def historical_mail_binding(snapshot, run_id, binding):
+    # A restored run exposes the effective mail switch. Accept an old checkpoint
+    # only if this exact run and every other frozen field still hash identically.
+    field = {"weekly-business-report": "delivery",
+             "meituan-review-operations": "draftNotification"}.get(snapshot["workflowType"])
+    config = snapshot["configuration"]
+    if not field or config.get(field, {}).get("enabled") is not False:
+        return False
+    original = {**config, field: {**config[field], "enabled": True}}
+    return binding == digest({"runId": run_id, "snapshot": {**snapshot, "configuration": original}})
 
 
 def plan(value):
@@ -24,7 +36,10 @@ def plan(value):
         raise ValueError("Central run ID required")
     binding = digest({"runId": run_id, "snapshot": snapshot})
     progress = value.get("progress", {})
-    if progress and (progress.get("runId") != run_id or progress.get("bindingHash") != binding):
+    if progress and (progress.get("runId") != run_id or (
+        progress.get("bindingHash") != binding
+        and not historical_mail_binding(snapshot, run_id, progress.get("bindingHash"))
+    )):
         raise ValueError("Progress belongs to another frozen run")
     tasks = []
     central_blocks = {}
@@ -74,21 +89,17 @@ def plan(value):
             if stage in REPLY_STAGES:
                 scope = {**base, "storeNames": source_task["replyWhitelist"]}
                 applicable = bool(scope["storeNames"])
-                if stage == "notify_new_drafts":
-                    applicable = applicable and config.get("draftNotification", {}).get("enabled", False)
-                elif stage == "handoff_review_drafts":
-                    # Both channels refer to the same frozen drafts. A blocked
-                    # mailbox cannot suppress delivery to configured conversations.
+                if stage == "handoff_review_drafts":
                     delivery = config.get("wecomNotification", {})
                     chosen = {s for rule in delivery.get("rules", []) for s in rule["storeNames"]}
                     scope["storeNames"] = [s for s in scope["storeNames"] if s in chosen]
                     applicable = delivery.get("enabled", False) and bool(scope["storeNames"])
                     dependencies = ["workbook"]
                 elif stage == "publish_authorized":
-                    # Mail failure must not block publication or synchronization.
+                    # Only the verified workbook gates publication, independently of WeCom.
                     dependencies = ["workbook"]
             elif stage == "archive_complete_run":
-                dependencies = ["sync_and_readback", "notify_new_drafts", "handoff_review_drafts"]
+                dependencies = ["sync_and_readback", "handoff_review_drafts"]
             add(stage, stage, scope, dependencies, applicable)
             previous = [stage]
     else:
@@ -96,17 +107,22 @@ def plan(value):
         for stage in stages:
             applicable = True
             if stage == "deliver_optional":
-                applicable = config.get("delivery", {}).get("enabled", False) or config.get(
-                    "wecomDelivery", {}
-                ).get("enabled", False)
+                applicable = config.get("wecomDelivery", {}).get("enabled", False)
             if stage == "retain_final_report":
                 # Keep the verified file locally even when an enabled channel is unresolved.
                 previous = ["verify_final"]
             add(stage, stage, base, previous, applicable)
             previous = [stage]
 
-    completed = progress.get("completed", {})
+    # Keep the frozen snapshot, binding and old evidence intact. An obsolete
+    # checkpoint is neither executable work nor a receipt for a WeCom handoff.
+    completed = dict(progress.get("completed", {}))
     blocked = {**progress.get("blocked", {}), **central_blocks}
+    if kind == "meituan-review-operations":
+        completed.pop("notify_new_drafts", None)
+        blocked.pop("notify_new_drafts", None)
+    elif kind == "weekly-business-report" and not config.get("wecomDelivery", {}).get("enabled"):
+        blocked.pop("deliver_optional", None)
     known = {t["id"] for t in tasks}
     if (set(completed) | set(blocked)) - known or set(completed) & set(progress.get("blocked", {})):
         raise ValueError("Unknown or contradictory work item")
@@ -155,6 +171,7 @@ def plan(value):
     runnable = [t for t in tasks if t["state"] == "pending" and all(satisfied(d) for d in t["dependsOn"])]
     return {
         "schemaVersion": 1, "runId": run_id, "bindingHash": binding,
+        "email": {"state": "not_applicable", "reason": "WORKFLOW_EMAIL_DISABLED"},
         "tasks": tasks, "next": runnable[0] if runnable else None,
         "remaining": sum(s not in terminal for s in states.values()),
         "blocked": blocked, "readyToSummarize": all(s in terminal for s in states.values()),

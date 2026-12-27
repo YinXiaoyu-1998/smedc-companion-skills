@@ -389,6 +389,9 @@ def build(value):
         raise ValueError("Duplicate target workflow")
     initial_recovery = []
     for workflow in by_id.values():
+        config = workflow.get("configuration", {})
+        if any(config.get(key, {}).get("enabled") for key in ("draftNotification", "delivery")):
+            raise ValueError("WORKFLOW_EMAIL_DISABLED: 自动任务暂不支持邮件通知，请使用企业微信")
         workflow.pop("authorizations", None)
         for item in workflow.pop("recoveryItems", []):
             initial_recovery.append((workflow["workflowId"], "recoveryItems", item))
