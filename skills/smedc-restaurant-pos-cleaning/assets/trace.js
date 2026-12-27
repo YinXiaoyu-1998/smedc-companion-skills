@@ -20,14 +20,27 @@ const source=x=>String(x||'').split('#').at(-1);
 const product=(i,field='product',amt)=>row(field+':'+i,ps[i].label,amt??yuan(ps[i].revenue),'SKU '+ps[i].sku+' · '+unit(ps[i].qty,ps[i].unit));
 const lookup=new Map(), count=ids=>new Set(ids.map(i=>lines[i][1]).filter(x=>x!=null));
 const make=(k,t,ids,kind='sale',v=null,desc='')=>{lookup.set(k,{t,ids,kind,desc});return row(k,t,v??fmt(ids.length)+(kind==='order'?' 桌':kind==='product'?' 个':' 行'),desc)};
+let refreshList;
 const list=(a,ids,fn,day,search)=>{
- let items=ids,html='';
- if(day){const days=[...new Set(ids.map(day).filter(Boolean))].sort();html+='<label>营业日　<select id="trace-day"><option value="">整期</option>'+days.map(d=>'<option '+(d===a.day?'selected':'')+'>'+e(d)+'</option>').join('')+'</select></label>';if(a.day)items=items.filter(i=>day(i)===a.day)}
- if(search){html+='<input type="search" id="trace-query" placeholder="搜索品名、规格或编码" aria-label="搜索品名、规格或编码" value="'+e(a.query)+'">';if(a.query)items=items.filter(i=>search(i).toLowerCase().includes(a.query.trim().toLowerCase()))}
- const pages=Math.ceil(items.length/20);
- html+='<small>共 '+items.length+' 条</small>'+items.slice(a.page*20,a.page*20+20).map(i=>fn(i)).join('');
- if(pages>1)html+='<div class="pg">'+(a.page?'<button data-page="-1">上一页</button>':'<span></span>')+'<small>'+(a.page+1)+' / '+pages+'</small>'+(a.page+1<pages?'<button data-page="1">下一页</button>':'')+'</div>';
- return html;
+ if(!ids.length)return note('当前范围暂无记录。');
+ const days=day?[...new Set(ids.map(day).filter(Boolean))].sort():[];
+ let html='';
+ if(days.length>1)html+='<label>营业日　<select id="trace-day"><option value="">整期</option>'+days.map(d=>'<option '+(d===a.day?'selected':'')+'>'+e(d)+'</option>').join('')+'</select></label>';
+ if(search)html+='<input type="search" id="trace-query" placeholder="搜索品名、规格或编码" aria-label="搜索品名、规格或编码" value="'+e(a.query)+'">';
+ const results=()=>{
+  const query=a.query.trim().toLowerCase();
+  const items=ids.filter(i=>(!a.day||day(i)===a.day)&&(!query||search(i).toLowerCase().includes(query)));
+  const pages=Math.ceil(items.length/20);
+  const label=items.length?'共 '+items.length+' 条':'没有匹配的记录';
+  let body='<div class="pg"><small role="status">'+label+'</small>';
+  if(a.query||a.day)body+='<button type="button" id="trace-reset">清除筛选</button>';
+  body+='</div>'+items.slice(a.page*20,a.page*20+20).map(i=>fn(i)).join('');
+  if(pages>1)body+='<div class="pg">'+(a.page?'<button data-page="-1">上一页</button>':'<span></span>')+'<small>'+(a.page+1)+' / '+pages+'</small>'+(a.page+1<pages?'<button data-page="1">下一页</button>':'')+'</div>';
+  return body;
+ };
+ // Leave native inputs mounted throughout Chinese composition and caret changes.
+ refreshList=()=>{a.page=0; $('trace-results').innerHTML=results()};
+ return html+'<div id="trace-results">'+results()+'</div>';
 };
 const skuList=(a,ids)=>list(a,ids,i=>product(i),null,i=>[ps[i].label,ps[i].sku,ps[i].section].join(' '));
 const salesList=(a,ids)=>list(a,ids,i=>{const [p,o,d,r,q,v]=lines[i];return row('sale:'+i,d+' · '+ps[p].label,yuan(v),'来源行 '+source(r)+' · '+unit(q,ps[p].unit))},i=>lines[i][2],i=>ps[lines[i][0]].label+' '+ps[lines[i][0]].sku);
@@ -164,6 +177,7 @@ function screen(a){
  return title('当前范围暂无此项记录')
 }
 function render(back=false){
+ refreshList=null;
  const a=stack.at(-1);view.innerHTML='<small>'+e(data.store)+'　·　'+e(data.start)+' 至 '+e(data.end)+'</small>'+screen(a);
  $('trace-back').hidden=stack.length<2;
  const target=back?view.querySelectorAll('button,input,select')[a.focus]:null;
@@ -180,10 +194,24 @@ document.addEventListener('click',ev=>{
  if(el.dataset.page){stack.at(-1).page+=Number(el.dataset.page);render()}
 });
 view.addEventListener('input',ev=>{
- const b=ev.target,a=stack.at(-1);
- if(b.id==='trace-query'){const pos=b.selectionStart;a.query=b.value;a.page=0;render();$('trace-query').focus();$('trace-query').setSelectionRange(pos,pos)}
+ if(ev.target.id!=='trace-query'||ev.isComposing)return;
+ stack.at(-1).query=ev.target.value;
+ refreshList();
 });
-view.addEventListener('change',ev=>{if(ev.target.id==='trace-day'){const a=stack.at(-1);a.day=ev.target.value;a.page=0;render();$('trace-day').focus()}});
+view.addEventListener('change',ev=>{
+ if(ev.target.id!=='trace-day')return;
+ stack.at(-1).day=ev.target.value;
+ refreshList();
+});
+view.addEventListener('click',ev=>{
+ if(ev.target.id!=='trace-reset')return;
+ const a=stack.at(-1),query=$('trace-query'),day=$('trace-day');
+ a.query=a.day='';
+ if(query)query.value='';
+ if(day)day.value='';
+ refreshList();
+ (query||day).focus();
+});
 $('trace-back').onclick=()=>{stack.pop();render(true)};
 $('trace-close').onclick=()=>dialog.close();
-dialog.onclose=()=>{stack.length=0;lookup.clear();view.replaceChildren()};
+dialog.onclose=()=>{refreshList=null;stack.length=0;lookup.clear();view.replaceChildren()};

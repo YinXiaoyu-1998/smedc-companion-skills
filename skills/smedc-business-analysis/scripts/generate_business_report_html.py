@@ -36,7 +36,7 @@ def render(input_dir: Path, report_path: Path) -> dict[str, Any]:
         "__PERIOD__": escape(meta["period"]),
         "__STORE_COUNT__": str(meta["store_count"]),
         "__GENERATED_DATE__": meta["generated"],
-        "__DATA_NOTICE__": ('<div class="callout" role="status">' + "；".join(escape(message) for message in payload["data_gaps"]) + '</div>') if payload["data_gaps"] else "",
+        "__DATA_NOTICE__": ('<div class="callout" role="status">' + "".join(escape(message) for message in payload["data_gaps"]) + '</div>') if payload["data_gaps"] else "",
     }
     for field in ("gross_sales", "net_revenue", "discount_amount", "discount_rate", "positive_orders", "post_discount_aov"):
         value = payload["overall"].get(field)

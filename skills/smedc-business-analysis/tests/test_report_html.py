@@ -114,6 +114,8 @@ class ReportHtmlTests(unittest.TestCase):
 
         assert_self_contained(self, html)
         self.assertIn("示例餐饮管理有限公司经营诊断", html)
+        self.assertNotIn("。；", strip_embedded_scripts(html))
+        self.assertIn("@media screen and (prefers-color-scheme: dark)", html)
         self.assertIn("2026-07-01", html)
         self.assertIn("2026-07-07", html)
         self.assertNotIn("doc_diagnosis_business", html)
@@ -351,7 +353,7 @@ const document = {
         functions = "".join(source[source.index(start):source.index(end)] for start, end in (
             ("  const num =", "  const link ="),
             ("  const measured =", "  function legacyKpis("),
-            ("  function cards()", "  function storeGrid()"),
+            ("  function cards()", "  function bindSearch()"),
         ))
         script = """
 const assert = require("node:assert/strict");
@@ -376,6 +378,11 @@ assert.ok(cards().includes("<strong>—</strong>"));
 storeQuery="二店"; storeGroup="小店";
 assert.doesNotMatch(cards(), /示例一店/);
 assert.match(cards(), /示例二店/);
+assert.doesNotMatch(cards(), /<p>。<[/]p>/);
+assert.match(storeGrid(), /data-group="小店" aria-pressed="true"/);
+storeQuery=" 二店 "; assert.match(cards(), /示例二店/);
+storeQuery="缺失"; assert.match(cards(), /未找到匹配门店/);
+rows[0].store_size_bucket="小店"; assert.doesNotMatch(storeGrid(), /data-group/);
 """
         result = subprocess.run(["node", "-e", script], text=True, capture_output=True)
         self.assertEqual(result.returncode, 0, result.stderr)

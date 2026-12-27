@@ -25,3 +25,44 @@ body { background: var(--brand-bg); }
   background: var(--brand-soft);
 }
 #business-advisory summary { color: var(--brand-action); }
+
+/* Dark reader chrome is screen-only. Keep printed sheets and chart palettes intact. */
+@media screen and (prefers-color-scheme: dark) {
+  :root {
+    --reader-bg: #181816;
+    --reader-surface: #232321;
+    --reader-raised: #30302d;
+    --reader-text: #fbfaf7;
+    --reader-muted: #bbb9b1;
+    --reader-line: #41413b;
+    --reader-input: #96938b;
+    --reader-action: #ffae78;
+    --reader-selected: #482b1f;
+    --reader-focus: #ffb578;
+  }
+  .shell { background: var(--reader-bg); }
+  .shell main { background: var(--brand-bg); }
+  .topbar, .shell .topbar .nav a {
+    background: var(--reader-surface);
+    border-color: var(--reader-surface);
+    color: var(--reader-text);
+    --brand-focus: var(--reader-focus);
+  }
+  .shell .topbar .nav a:hover, .shell .topbar .nav a:focus-visible {
+    color: var(--reader-action);
+    background: var(--reader-selected);
+    border-color: var(--reader-action);
+  }
+  .shell #storeSizeSelect, .shell .control-row, .shell #storeTable th {
+    color-scheme: dark;
+    background: var(--reader-surface);
+    color: var(--reader-text);
+    border-color: var(--reader-input);
+    --brand-focus: var(--reader-focus);
+    --brand-hover: var(--reader-action);
+    --brand-soft: var(--reader-selected);
+  }
+  .shell .control-row { border-radius: 20px; }
+  .shell .pill-button:not(.active):not(:hover) { color: var(--reader-text); }
+  .shell .control-row :focus-visible { outline-offset: -3px; }
+}
