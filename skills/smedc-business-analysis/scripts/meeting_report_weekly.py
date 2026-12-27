@@ -70,7 +70,7 @@ def aggregate_dayparts(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
 
 def hour_text(value: Any) -> str | None:
-    text = str(value or "").strip()
+    text = str(value if value is not None else "").strip()
     if not text:
         return None
     if ":" in text:
@@ -87,7 +87,8 @@ def hour_text(value: Any) -> str | None:
 def aggregate_hourly_revenue_entities(
     rows: list[dict[str, Any]], current_label: str = "本周",
 ) -> list[dict[str, Any]]:
-    current_rows = [row for row in rows if row.get("period") == current_label]
+    current_rows = [row for row in rows if row.get("period") == current_label
+                    and hour_text(row.get("时段")) is not None and row.get("net_revenue") is not None]
     hours = [f"{hour:02d}" for hour in range(24)]
 
     def build_entity(entity_rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -100,7 +101,7 @@ def aggregate_hourly_revenue_entities(
         return [{"hour": hour, "net_revenue": round(groups[hour], 2)} for hour in hours]
 
     stores = sorted({str(row.get("门店名称") or "") for row in current_rows if row.get("门店名称")})
-    entities = [{"key": "__all__", "label": "全体门店", "rows": build_entity(current_rows)}]
+    entities = [{"key": "__all__", "label": "全体门店", "rows": build_entity(current_rows) if current_rows else []}]
     for store in stores:
         store_rows = [row for row in current_rows if row.get("门店名称") == store]
         entities.append({"key": store, "label": store, "rows": build_entity(store_rows)})
@@ -527,6 +528,7 @@ def build_payload(
     drivers = read_csv(input_dir / "store_driver_summary.csv")
     channels = read_csv(input_dir / f"{report_type}_store_channel_metrics.csv")
     dayparts = read_csv(input_dir / f"{report_type}_store_daypart_metrics.csv")
+    hourly = aggregate_hourly_revenue_entities(dayparts, current_label)
     store_metrics = read_optional_csv(input_dir / "weekly_store_metrics.csv") if not monthly else []
     trend_comparison_path = input_dir / f"{report_type}_trend_comparison_metrics.csv"
     trend_comparison = read_csv(trend_comparison_path) if trend_comparison_path.exists() else []
@@ -638,7 +640,7 @@ def build_payload(
             "current": any(row.get("current_rows") for row in comparison),
             "trend": bool(trend_comparison or trend or trend_by_grain),
             "channels": bool(current_channels),
-            "dayparts": bool(dayparts),
+            "dayparts": bool(hourly[0]["rows"]),
         },
         "segment_rules": {
             "revenue_threshold": round(revenue_threshold, 2),
@@ -686,7 +688,7 @@ def build_payload(
             denominator_label="营业额",
         ),
         "dayparts": aggregate_dayparts([row for row in dayparts if row.get("period") in {current_label, previous_facts_label}]),
-        "hourly_revenue_entities": aggregate_hourly_revenue_entities(dayparts, current_label),
+        "hourly_revenue_entities": hourly,
         "trend": trend,
         "trend_entities": trend_entities,
         "trend_by_grain": trend_by_grain,
@@ -2358,7 +2360,7 @@ HTML_TEMPLATE = r'''<!doctype html>
     function renderHourlySelector() {
       const select = document.getElementById('hourlyStoreSelect');
       const entities = data.hourly_revenue_entities || [{key:'__all__', label:'全体门店', rows:[]}];
-      select.innerHTML = entities.map(item => `<option value="${item.key}">${cleanName(item.label)}</option>`).join('');
+      select.replaceChildren(...entities.map(item => new Option(cleanName(item.label), item.key)));
       select.value = selectedHourlyKey;
       select.addEventListener('change', () => {
         selectedHourlyKey = select.value;
@@ -2369,12 +2371,16 @@ HTML_TEMPLATE = r'''<!doctype html>
       const el = document.getElementById('hourlyRevenueBar');
       const entity = hourlyEntity();
       const rows = entity.rows || [];
-      if (!rows.some(row => Number(row.net_revenue || 0))) {
+      if (!rows.length) {
         document.getElementById('dayparts').hidden = true;
         return;
       }
       const isAllStores = entity.key === '__all__';
       document.getElementById('hourlyRevenueLabel').textContent = `${data.meta.period_labels.current}，${isAllStores ? '整体' : cleanName(entity.label)}业务收入（万元）`;
+      if (rows.every(row => row.net_revenue === 0)) {
+        el.textContent = '本期有记录的时段收入均为 0 元。';
+        return;
+      }
       const w = 1120, h = 350, left = 74, right = 34, top = 34, bottom = 62;
       const max = Math.max(...rows.map(r => Number(r.net_revenue || 0)), 1);
       const yMax = Math.ceil(max / 10000) * 10000 || 1;

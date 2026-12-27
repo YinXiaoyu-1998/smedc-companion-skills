@@ -831,6 +831,8 @@
   function dashboardHours(w) {
     const entity =
       D.hourly_revenue_entities.find((e) => e.key === dashboardHour) || D.hourly_revenue_entities[0];
+    if (entity.rows.every((row) => row.net_revenue === 0))
+      return '<p class="px-module-empty">本期有记录的时段收入均为 0 元。</p>';
     const rs = entity.rows,
       left = 45,
       right = 12,
@@ -1023,9 +1025,24 @@
     }).join('')}</ul>`;
   }
 
+  function mealSources(name) {
+    const comparisons = X.meals.filter((row) => row.store === name &&
+      Object.values(row.periods).some((period) => Object.values(period).some(measured)));
+    const judgment = ptext(mealNode(name), 1).trim();
+    const hourly = D.hourly_revenue_entities?.some((entity) =>
+      entity.key === name && entity.rows.some((row) => measured(row.net_revenue)));
+    return { comparisons, judgment, hourly };
+  }
+
+  function mealSlots(name, meal) {
+    return (D.daypart_attribution?.comparison || []).filter((r) =>
+      r['门店名称'] === name && r['餐段'] === meal &&
+      [r.current_net_revenue, r.previous_net_revenue, r.yoy_net_revenue].some(measured));
+  }
+
   function mealComparisonChart(meals, format) {
     const entries = meals.filter((meal) => [meal.periods.current.revenue, meal.periods.previous.revenue].some(measured));
-    if (!entries.length) return '<p class="px-module-empty">暂无可用餐段数据</p>';
+    if (!entries.length) return '';
     const amounts = entries.flatMap((meal) => [meal.periods.current.revenue, meal.periods.previous.revenue]).filter(measured).map(Number);
     const low = Math.min(0, ...amounts), span = Math.max(0, ...amounts) - low || 1;
     return `<ul class="px-module-bars">${entries.map((meal) => {
@@ -1054,7 +1071,10 @@
     const products = storeProducts.filter((item) => !item.fee)
       .map((item) => [item.name, productValue(item, 'current', 'revenue')])
       .filter((entry) => measured(entry[1])).sort((a, b) => b[1] - a[1]);
-    const meals = X.meals.filter((meal) => meal.store === name);
+    const { comparisons, judgment, hourly } = mealSources(name);
+    const mealChart = mealComparisonChart(comparisons, revenue);
+    const mealHint = mealChart ? '上条为本期收入，下条为上期收入' :
+      [comparisons.length && '餐段明细', hourly && '全天时段图', judgment && '经营判断与下一步'].filter(Boolean).join(' · ');
     const currentOrders = X.orders.filter((order) => order.store === name && order.period === 'current');
     const orderRows = currentOrders.map((order) => [order.group, order.records]);
     const channelRows = [
@@ -1069,7 +1089,7 @@
     const orderHint = orderRows.length ? '按用餐人数 · 订单数' + orderCoverage : '缺少同期堂食订单明细';
     const voice = voiceStore(i);
     const previews = [
-      ...(meals.length ? [['餐段经营', '上条为本期收入，下条为上期收入', route('meals', i), mealComparisonChart(meals, revenue)]] : []),
+      ...(mealHint ? [['餐段经营', mealHint, route('meals', i), mealChart]] : []),
       ...(storeProducts.length ? [['菜品结构', '菜品收入前五', route('menu', i), miniBars(products, revenue)]] : []),
       ['堂食订单结构', orderHint, route('orders', i), miniBars(orderRows, counts)],
       ['外卖渠道与费用', '各平台外卖收入', route('takeaway', i), miniBars(channelRows, revenue)],
@@ -1094,23 +1114,24 @@
     return groups;
   }
   function meals(i, meal) {
-    const name = rows[i]['门店名称'],
-      node = mealNode(name),
-      groups = evidenceGroups(name),
-      allMeals = X.meals.filter((r) => r.store === name);
+    const name = rows[i]['门店名称'];
+    const { comparisons, judgment, hourly } = mealSources(name);
+    const adviceLink = judgment ? link(route('meal-advice', i), '经营判断与下一步', '查看本店的判断、建议和引用依据', '↗') : '';
     if (meal) {
-      const r = allMeals.find((r) => r.meal === meal);
+      const r = comparisons.find((r) => r.meal === meal);
       const vals = r.periods;
-      const items = groups[meal] || [];
+      const items = evidenceGroups(name)[meal] || [];
+      const slotsLink = mealSlots(name, meal).length
+        ? link(route('slots', i, meal), '继续看小时分布', '查看这个餐段的分时收入', '◷') : '';
       shell(
-        `${storeCrumbs(i, ['餐段经营', route('meals', i)], [meal])}${heading(meal + ' · 经营事实', '本店整餐段汇总；可继续进入具体时段。', 'MEAL / 第三层')}${kpis(
+        `${storeCrumbs(i, ['餐段经营', route('meals', i)], [meal])}${heading(meal + ' · 经营事实', name)}${kpis(
           [
             [`${currentLabel}订单营业收入`, wan(vals.current.revenue), '整餐段合计'],
             [`${previousLabel}订单营业收入`, wan(vals.previous.revenue), '同一餐段'],
             [`${currentLabel}正向订单`, num(vals.current.orders, 0) + ' 单', '整餐段合计'],
             [`${currentLabel}折后单均`, num(vals.current.aov) + ' 元', '收入 / 正向订单'],
           ],
-        )}<div class="px-modules">${link(route('slots', i, meal), '继续看小时分布', `这个餐段${currentLabel}、${previousLabel}和同期的时段数值`, '◷')}${link(route('meal-advice', i), '餐段判断与行动', '查看本店跨餐段的完整判断与下一步', '↗')}</div>${detail(
+        )}${slotsLink || adviceLink ? `<div class="px-modules">${slotsLink}${adviceLink}</div>` : ''}${detail(
           '整餐段三期数值对照',
           table(
             ['指标', currentLabel, previousLabel, '去年同期'],
@@ -1147,9 +1168,13 @@
       );
       return;
     }
-    shell(
-      `${storeCrumbs(i, ['餐段经营'])}${heading('餐段经营', '先看整体判断，再选择要核查的餐段。', 'OPERATIONS / 第二层')}${summary(ptext(node, 1))}<div class="px-modules">${allMeals.map((r) => link(route('meals', i, r.meal), r.meal, `${currentLabel}收入 ${wan(r.periods.current.revenue)} · ${previousLabel} ${wan(r.periods.previous.revenue)}`, '◷')).join('')}${link(route('meal-advice', i), '经营判断与下一步', '本期表现、完整建议和全部引用依据', '↗')}${link(route('hourly', i), '全天时段图', '本店 24 小时收入分布', '⌁')}</div>`,
-    );
+    const modules = comparisons.map((r) => link(route('meals', i, r.meal), r.meal,
+      `${currentLabel}收入 ${wan(r.periods.current.revenue)} · ${previousLabel} ${wan(r.periods.previous.revenue)}`, '◷'));
+    if (adviceLink) modules.push(adviceLink);
+    if (hourly) modules.push(link(route('hourly', i), '全天时段图', '本店 24 小时收入分布', '⌁'));
+    shell(`${storeCrumbs(i, ['餐段经营'])}${heading('餐段经营', name)}
+      ${judgment ? summary(judgment, '经营判断') : ''}
+      ${modules.length ? `<div class="px-modules">${modules.join('')}</div>` : '<p class="px-empty">本店本期暂无餐段资料。</p>'}`);
   }
   function mealAdvice(i) {
     const n = mealNode(rows[i]['门店名称']);
@@ -1158,8 +1183,7 @@
     );
   }
   function slots(i, meal) {
-    const rs = D.daypart_attribution.comparison
-      .filter((r) => r['门店名称'] === rows[i]['门店名称'] && r['餐段'] === meal)
+    const rs = mealSlots(rows[i]['门店名称'], meal)
       .sort((a, b) => a['时段'].localeCompare(b['时段']));
     shell(
       `${storeCrumbs(i, ['餐段经营', route('meals', i)], [meal, route('meals', i, meal)], ['时段明细'])}${heading(meal + ' · 时段明细', '金额单位：元。时段用于定位变化，整餐段判断见上一层。')}${table(
@@ -1609,11 +1633,13 @@
     }
     mount(hourlyNode);
     const select = document.getElementById('hourlyStoreSelect');
-    const opt = [...select.options].find((o) => o.textContent === label);
-    if (opt) {
-      select.value = opt.value;
-      select.dispatchEvent(new Event('change'));
+    const key = i === 'all' ? '__all__' : label;
+    if (![...select.options].some((opt) => opt.value === key)) {
+      shell(`${storeCrumbs(Number(i), [title])}${heading(title, '本店本期暂无时段收入。')}`);
+      return;
     }
+    select.value = key;
+    select.dispatchEvent(new Event('change'));
   }
   function design() {
     shell(`${crumbs([['数据说明']])}${heading('数据说明')}
@@ -1631,14 +1657,21 @@
    ],
  )}`);
   }
+  // Two controls can open the same metric. Restore the one the reader used.
+  function linksTo(hash) {
+    const selector = '#px-stores a, #px-products a, .dash-store-links a, .px-store-chart, .px-cockpit-kpis .px-kpi, .px-modules a';
+    return [...app.querySelectorAll(selector)].filter((link) => link.hash === hash);
+  }
   function navigate() {
     document.querySelector('.px-dining-dialog[open]')?.close();
-    if (lastRoute !== null)
+    if (lastRoute !== null) {
+      const origin = document.activeElement.closest('a[href]');
       saved.set(lastRoute, {
-        link: document.activeElement.closest('#px-stores a, #px-products a, .dash-store-links a, .px-store-chart, .px-cockpit-kpis .px-kpi')?.hash,
+        link: origin && { hash: origin.hash, index: linksTo(origin.hash).indexOf(origin) },
         scroll: scrollY,
         opens: [...app.querySelectorAll('details')].map((x) => x.open),
       });
+    }
     restore();
     const hash = location.hash;
     lastRoute = hash;
@@ -1713,7 +1746,7 @@
     }
     const state = saved.get(hash);
     if (state) app.querySelectorAll('details').forEach((x, i) => (x.open = Boolean(state.opens[i])));
-    const backLink = state?.link && [...app.querySelectorAll('#px-reader a')].find((a) => a.hash === state.link);
+    const backLink = state?.link && linksTo(state.link.hash)[state.link.index];
     (backLink || app.querySelector('h1'))?.focus({ preventScroll: true });
     window.scrollTo(0, state?.scroll || 0);
   }
