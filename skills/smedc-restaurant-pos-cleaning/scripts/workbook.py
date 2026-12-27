@@ -12,7 +12,7 @@ from pathlib import Path
 from openpyxl import Workbook, load_workbook
 from openpyxl.cell import WriteOnlyCell
 from openpyxl.styles import Alignment, Font, PatternFill
-from openpyxl.utils import get_column_letter
+from openpyxl.utils import get_column_letter, range_boundaries
 from openpyxl.worksheet.hyperlink import Hyperlink
 from read_pos import ABC, ORDERING
 
@@ -78,7 +78,7 @@ def _cell(sheet, value, header, numeric):
     if header:
         cell.font = Font(name="Microsoft YaHei", size=11, color="FFFFFF", bold=True)
         cell.fill = PatternFill("solid", fgColor="BE3E06")
-        cell.alignment = Alignment(vertical="center", horizontal="center")
+        cell.alignment = Alignment(vertical="center", horizontal="center", wrap_text=True)
     elif numeric and cell.data_type == "n" and value is not None and value != int(value):
         cell.number_format = "#,##0.00####;[Red]-#,##0.00####;0"
     if link is not None and cell.value is not None:
@@ -86,7 +86,9 @@ def _cell(sheet, value, header, numeric):
         if not header:
             cell.font = Font(name="Microsoft YaHei", size=11, color="0563C1", underline="single")
         else:
-            cell.font = Font(name="Microsoft YaHei", size=11, color="FFFFFF", bold=True, underline="single")
+            # Some viewers force links to blue even on the dark header band.
+            cell.fill = PatternFill("solid", fgColor="FFF0E5")
+            cell.font = Font(name="Microsoft YaHei", size=11, color="0563C1", bold=True, underline="single")
     return cell
 
 
@@ -125,19 +127,22 @@ def _version(row):
 def _trace_table(book, name, headers, rows, facts, *, numbers=(), widths=(), note=""):
     """A numbered trace detail: return link on row 1, filter header on row 3, data from row 4."""
     sheet = book.create_sheet(name)
+    # Write-only mode serializes the pane with the first append. Keep the dish
+    # name on screen while reviewing distant amounts and evidence links.
+    sheet.freeze_panes = get_column_letter(headers.index("标准显示名") + 2) + "4"
     sheet.sheet_view.showGridLines = False
     sheet.sheet_properties.tabColor = "395963"
     sheet.sheet_format.defaultRowHeight = 19
     sheet.row_dimensions[1].height = 22
     sheet.row_dimensions[2].height = 30
-    sheet.row_dimensions[3].height = 30
+    sheet.row_dimensions[3].height = 36
     for i, header in enumerate(headers, 1):
         sheet.column_dimensions[get_column_letter(i)].width = (
-            widths[i - 1] if i <= len(widths) else max(15, len(header) * 2 + 4)
+            max(12, widths[i - 1]) if i <= len(widths) else max(15, len(header) * 2 + 4)
         )
-    scope = f"本工作簿范围：{facts['enterprise']} · {facts['store']} · {facts['start']} 至 {facts['end']}"
+    scope = f"{facts['enterprise']}　{facts['store']}　{facts['start']} 至 {facts['end']}"
     sheet.append([
-        _cell(sheet, _Link("← 返回追溯索引", _loc(INDEX, "A1"), "回到追溯索引"), False, False),
+        _cell(sheet, _Link("返回索引", _loc(INDEX, "A1"), "回到追溯索引"), False, False),
         _cell(sheet, scope, False, False),
     ])
     sheet.append([_cell(sheet, note, False, False)])
@@ -148,7 +153,6 @@ def _trace_table(book, name, headers, rows, facts, *, numbers=(), widths=(), not
         if count > 1048576:
             raise ValueError(f"{name} 超出 Excel 行数限制，请按日期分批")
         sheet.append([_cell(sheet, v, False, i in numbers) for i, v in enumerate(row)])
-    sheet.freeze_panes = "B4"
     sheet.auto_filter.ref = f"A3:{get_column_letter(len(headers))}{count}"
     return count
 
@@ -827,7 +831,7 @@ def _write(book, data, facts):
         widths=[38, 20, 18, 18, 16, 10, 18, 70, 12, 10, 12, 14, 16, 14, 20, 8, 14, 14, 12,
                 14, 14, 16, 16],
         note=("汇总口径：未提供成本卡原料明细，未补造；A1 返回索引。" if summary_only else
-              "按「菜品SKU编码」筛选成本原料；code/gross/baseUnit/baseGross/amount 原样来自成本卡，缺失留空、不补零。"),
+              "按「菜品SKU编码」筛选原料。向右查看物品编码、毛料量、基准单位和消耗金额。缺失项留空。"),
     )
 
     source_rows = {}
@@ -912,61 +916,38 @@ def _write(book, data, facts):
     index.sheet_view.showGridLines = False
     index.sheet_properties.tabColor = "BE3E06"
     index.sheet_format.defaultRowHeight = 19
-    for i, width in enumerate((16, 26, 30, 78), 1):
+    # Keep the two standard sheets in their original positions for reimport.
+    book.active = index
+    index.freeze_panes = "A5"
+    index.row_dimensions[1].height = 32
+    for i, width in enumerate((22, 32, 31, 70), 1):
         index.column_dimensions[get_column_letter(i)].width = width
-    title = _cell(index, "SMEDC 菜单分析 · Excel 数字溯源索引", False, False)
+    title = _cell(index, "企业智脑（SMEDC）菜单分析追溯索引", False, False)
     title.font = Font(name="Microsoft YaHei", size=16, bold=True, color="BE3E06")
     index.append([title])
-    index.append([_cell(index, f"范围：{facts['enterprise']} · {facts['store']} · {facts['start']} 至 {facts['end']}（仅本店本期间）", False, False)])
-    index.append([_cell(index, f"成本口径：{cost_mode}　资料类型：{'菜品汇总' if summary_only else '逐单明细'}", False, False)])
-    index.append([_cell(index, "点击蓝色文字或数字只在本工作簿内跳转；新增明细表第 1 行 A 列可回到本索引，原有表 A1 表头也可返回。", False, False)])
-
-    def block_title(text):
-        index.append([_cell(index, text, True, False)])
+    index.append([_cell(index, f"{facts['enterprise']}　{facts['store']}　{facts['start']} 至 {facts['end']}", False, False)])
+    index.append([_cell(index, f"{cost_mode}　{'菜品汇总' if summary_only else '逐单明细'}　成本和毛利只统计有成本记录的销售。", False, False)])
+    index.append([_cell(index, "点击蓝色数字或表名查看依据。点击任一数据表左上角的 A1 返回索引。", False, False)])
 
     def header_row(labels):
         index.append([_cell(index, v, True, False) for v in labels])
 
-    block_title("一、分层入口（由粗到细）")
-    header_row(["层级", "入口（点击）", "内容", "说明"])
-    layers = [
-        ("1 汇总", "ABC产品结构数据", "标准 ABC 汇总", "菜名、售价、成本、销量已链到 SKU索引；原标准表列不变"),
-        ("1 汇总", "点菜模型数据", "标准点菜模型（7 列）", "标准双表往返保持；表头可返回本索引"),
-        ("1 规格", "规格映射", "SKU / SPU / 规格身份", "标准显示名、产品标识、菜品编码、SKU、规格可点"),
-        ("2 单店 SKU", "SKU索引", "每个 SKU 一行", "入口指向该 SKU 的首条品项、订单、成本原料、来源版本"),
-        ("2 订单", "订单事实", "有效订单事实", "从 SKU索引 的 SKU订单入口进入可按 SKU 筛选的订单视图"),
-        ("2 溯源", "品项追溯", "入选品项逐条追溯", "点菜行号与 SKU品项明细 对齐；来源引用定位原件行"),
-        ("3 明细", "SKU品项明细", "可按 SKU 筛选的逐条品项", "第 3 行表头已开自动筛选：菜品SKU编码 / 标准显示名"),
-        ("3 明细", "SKU订单明细", "可按 SKU 筛选的订单", "SKU×订单；销量合并，订单事实行号可回查"),
-        ("3 明细", "成本原料", "成本卡与原料", "保留物料编码、毛料量、基准单位与消耗金额"),
-        ("3 异常", "成本异常", "无成本证据的品项", "只列已有成本异常记录，不把缺失改写成零"),
-        ("4 原始来源", "来源版本", "文件摘要、表头映射、观测时间", "文件摘要对应 来源引用 的前缀；不补造原件内容"),
-        ("1 范围", "读取范围", "企业、门店、期间和成本口径", "所有入口只在本店工作簿内"),
-    ]
-    for level, sheet_name, content, explain in layers:
-        index.append([
-            _cell(index, level, False, False),
-            _cell(index, _Link(sheet_name, _loc(sheet_name, "A1"), f"打开 {sheet_name}"), False, False),
-            _cell(index, content, False, False),
-            _cell(index, explain, False, False),
-        ])
-
-    block_title("二、汇总数字（点击数值定位）")
-    header_row(["指标", "数值", "单位", "点击定位"])
+    header_row(["汇总指标", "数值", "单位", "核对方法"])
     summary = facts.get("summary") or {}
     summary_specs = [
         ("orders", "订单数", "笔"),
-        ("rows", "入选品项行数", "行"),
+        ("rows", "入选汇总行数" if summary_only else "入选品项行数", "行"),
         ("skuCount", "SKU 数", "个"),
         ("units", "销量", "按原始单位"),
         ("revenue", "结构营业额", "元"),
+        ("coveredRevenue", "有成本的营业额", "元"),
+        ("coverage", "成本覆盖率", "占结构营业额"),
         ("cost", "覆盖成本", "元"),
-        ("profit", "毛利", "元"),
+        ("profit", "已覆盖部分毛利", "元"),
         ("itemIncome", "品项收入", "元"),
         ("people", "就餐人数", "人"),
         ("avgTicket", "客单价", "元"),
         ("perPerson", "人均", "元"),
-        ("coverage", "成本覆盖率", "0–1 比例"),
     ]
     shown_summary = False
     for key, label, unit in summary_specs:
@@ -977,43 +958,84 @@ def _write(book, data, facts):
         target = None
         if key in {"orders", "people", "avgTicket", "perPerson"} and active:
             target = ("订单事实", "A2")
-        elif key == "rows" and included_items:
+        elif key in {"rows", "units"} and included_items:
             target = (SKU_ITEMS, "A4")
         elif key == "skuCount" and products:
             target = (SKU_INDEX, "A4")
-        elif key == "units" and included_items:
-            target = (SKU_ITEMS, "A4")
-        elif key in {"revenue", "profit"} and products:
+        elif key == "units" and summary_only and products:
+            target = ("ABC产品结构数据", "A2")
+        elif key in {"revenue", "profit", "coveredRevenue"} and products:
             target = ("ABC产品结构数据", "A2")
         elif key == "cost" and ingredient_rows:
             target = (INGREDIENTS, "A4")
-        elif key == "cost" and any(r.get("costReason") for r in items):
-            target = ("成本异常", "A2")
+        elif key == "cost" and products:
+            target = ("ABC产品结构数据", "A2")
         elif key == "itemIncome" and included_items:
             target = ("品项追溯", "A2")
-        elif key == "coverage":
-            target = ("读取范围", "A1")
+        elif key == "coverage" and any(r.get("costReason") for r in items):
+            target = ("成本异常", "A2")
+        elif key == "coverage" and products:
+            target = (SKU_INDEX, "A4")
+        if value is None:
+            target = None
         numeric = isinstance(value, (int, float, Decimal)) and not isinstance(value, bool)
-        cell_value = _linked(value, target[0], target[1], f"{label} → {target[0]}") if target else value
-        hint = f"打开：{target[0]}" if target else ("未提供，不设链接" if value is None else "无对应明细入口")
+        # Only derived ratios use Excel's 15 significant digits. Preserve the
+        # full result in the link tooltip and all underlying evidence unchanged.
+        tooltip = f"{label} → {target[0]}" if target else None
+        if numeric and target and key in {"avgTicket", "perPerson", "coverage"}:
+            tooltip += f"（{value}）"
+            value = Decimal(format(_decimal(value), ".15g"))
+        cell_value = _linked(value, *target, tooltip) if target else value
+        hint = f"查看「{target[0]}」" if target else ("缺少计算依据" if value is None else "仅提供汇总")
+        if key == "profit" and value is not None:
+            hint = "有成本的营业额减去覆盖成本"
+        if key == "coverage" and value is not None:
+            hint = "有成本的营业额占结构营业额的比例。" + hint
         cells = [_cell(index, label, False, False), _cell(index, cell_value, False, numeric),
                  _cell(index, unit, False, False), _cell(index, hint, False, False)]
+        if numeric:
+            cells[1].alignment = Alignment(horizontal="right")
+            if cells[1].data_type == "n":
+                if key == "coverage":
+                    cells[1].number_format = "0.00%"
+                elif key in {"avgTicket", "perPerson"}:
+                    cells[1].number_format = "#,##0.00;[Red]-#,##0.00;0.00"
         index.append(cells)
     if not shown_summary:
-        index.append([_cell(index, "本工作簿未提供 facts.summary；请从上方分层入口进入。", False, False)])
+        index.append([_cell(index, "本次没有汇总数据，请从下方选择工作表。", False, False)])
 
-    block_title("三、读法与边界")
-    reading = [
-        ("主路径", "ABC / 汇总数字 → SKU索引 → SKU品项明细 / SKU订单明细 / 成本原料 → 来源版本"),
-        ("按 SKU 筛选", "明细表第 3 行是表头，已设自动筛选；按「菜品SKU编码」或「标准显示名」筛选。SKU 级入口指向该 SKU 的首行。"),
-        ("单店范围", "本工作簿只覆盖上面所列企业、门店和期间；SKU 索引按 SKU 与产品标识对应，不跨店拼接。"),
-        ("空白证据", "缺少成本、原料、来源或订单时留空，不补 0，也不为缺失证据设链接。"),
-        ("内部跳转", "在当前工作簿内点击蓝色文字或数字，查看对应数据。"),
-        ("控制体积", "链接按 SKU 级建立，品项/订单/原料等逐条明细行不逐行设链接。"),
-        ("标准表往返", "标准双表列序与数值保持原样；新增的是追溯表，标准表读取仍可恢复同一范围和身份。"),
+    header_row(["查询范围", "工作表", "内容", "核对方法"])
+    layers = [
+        ("菜品", "ABC产品结构数据", "各菜品销售情况", "点击菜名、售价、成本或销量，定位到对应规格"),
+        ("菜品", "规格映射", "原始菜名与标准显示名", "按菜品编码核对每个规格的名称和单位"),
+        ("菜品", SKU_INDEX, "每个 SKU 一行", "核对规格与成本来源" if summary_only else "点击销量、成本或订单数查看该规格的明细"),
+        ("成本", INGREDIENTS, "成本卡与原料", "核对加工份数、单位成本和原料用量"),
+        ("成本", "成本异常", "成本缺失原因", "核对哪些菜品未计入毛利"),
+        ("点菜", "点菜模型数据", "每笔订单的菜品", "按结账单号筛选，核对菜品组合"),
+        ("点菜", "订单事实", "有效订单", "核对用餐人数和订单金额"),
+        ("点菜", "品项追溯", "入选品项与来源", "按点菜行号核对原始记录"),
+        ("点菜", SKU_ITEMS, "各规格销售明细", "按菜品 SKU 编码或标准显示名筛选"),
+        ("点菜", SKU_ORDERS, "各规格关联订单", "同单同规格合并销量，按订单事实行号回查"),
+        ("点菜", "核销事件", "优惠券与订单的关联", "按订单引用核对核销与撤销情况"),
+        ("排除项", "整单剔除", "排除的订单", "查看整单排除原因"),
+        ("排除项", "行级剔除", "排除的品项", "查看逐行排除原因"),
+        ("核对", "守恒检查", "原始、保留和排除数量", "核对订单、品项、销量和收入差额"),
+        ("核对", "处理日志", "本次处理结果", "查看待核对事项"),
+        ("来源", "读取范围", "门店、期间和成本口径", "核对读取截止时间和观测日期"),
+        ("来源", "来源版本", "文件摘要和观测时间", "用来源引用的前缀查找对应文件摘要"),
+        ("来源", "数据口径与排除范围", "覆盖范围和排除依据", "查看未核实人数及无入选菜品的订单"),
     ]
-    for label, text in reading:
-        index.append([_cell(index, label, False, False), _cell(index, text, False, False)])
+    for level, sheet_name, content, explain in layers:
+        # A filter covering just the header has no evidence to jump to.
+        _, header, _, last = range_boundaries(book[sheet_name].auto_filter.ref)
+        if last == header:
+            continue
+        index.append([
+            _cell(index, level, False, False),
+            _cell(index, _Link(sheet_name, _loc(sheet_name, "A1"), f"打开 {sheet_name}"), False, False),
+            _cell(index, content, False, False),
+            _cell(index, explain, False, False),
+        ])
 
     return count, len(active)
 
