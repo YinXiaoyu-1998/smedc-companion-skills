@@ -2605,3 +2605,38 @@ test("lost final acknowledgement reconciles the same finished daily run without 
   assert.equal(writes.length, 2);
   assert.equal(reads[0], undefined);
 });
+
+test("attendance uses an existing lease, reconciles a lost response and never repeats the import", async () => {
+  const hash = value => require("node:crypto").createHash("sha256").update(JSON.stringify(value)).digest("hex");
+  const day = "2027-01-03", runId = "run";
+  const identity = { companyRef: "lc", kind: "attendance", sourceHash: "a".repeat(64),
+    storeNames: ["甲店"], window: { endDate: day, startDate: day } };
+  const actionId = "attendance_" + hash([runId, identity]).slice(0, 48);
+  const session = { snapshot: { workflowType: "meituan-daily-ingestion", workflowPackageVersion: "1.7.1",
+    lecaiWindow: {startDate: "2026-12-28", endDate: day},
+    configuration: { lecai: {companyRef: "lc", stores: [{storeId: "s", storeName: "甲店", fromDay: day}]} } },
+    runId, lecaiAvailable: true, assignmentEpoch: 1, controlVersion: 2, installationId: "m",
+    workflowId: "flow", enterpriseKey: "e" };
+  const prepared = { intent: { actionId, identity }, args: {file: {encoding:"path", path: "/tmp/" + identity.sourceHash + ".json"}} };
+  let sent = 0;
+  const native = factory()({
+    mcp__smedc__manage_workflow_run: async () => ({allowed:true}),
+    mcp__smedc__record_workflow_action: async ({operation}) => ({actions: [
+      operation.kind === "intent" ? {actionId, permitted: !sent, identityHash:hash(identity)}
+        : {actionId, identity, runId, state:"confirmed", receipt:{state:"confirmed", attendance:{
+          receiptId:"receipt", action:"import_external_attendance", days:[{storeId:"s", day}]
+        }}},
+    ]}),
+    mcp__smedc__manage_workforce: async ({request}) => {
+      sent++;
+      assert.equal(request.workflowAction.actionId, actionId);
+      assert.equal(request.file.path, prepared.args.file.path);
+      assert.equal(request.enterpriseKey, "e");
+      throw new Error("response lost");
+    },
+  }, {saveOutcome: async () => {}});
+  assert.equal((await native.submitAttendance(session, prepared)).state, "confirmed");
+  assert.equal((await native.submitAttendance(session, prepared)).receipt.receiptId, "receipt");
+  await assert.rejects(native.submitAttendance({...session, lecaiAvailable:false}, prepared), /Lecai/);
+  assert.equal(sent, 1);
+});

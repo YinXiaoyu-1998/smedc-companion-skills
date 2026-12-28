@@ -1,0 +1,4 @@
+interface:
+  display_name: "企业智脑-乐才考勤下载"
+  short_description: "按门店和日期核对日结、小时借调日结与部门出勤，保留有效卡对和缺口"
+  default_prompt: "使用 $smedc-download-lecai-attendance 在本机下载并核对指定企业、门店、日期的乐才考勤。"

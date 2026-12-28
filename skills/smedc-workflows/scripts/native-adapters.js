@@ -8,6 +8,8 @@
   };
   const now = () => new Date().toISOString();
   const pythonExecutable = options.pythonExecutable ?? "python3";
+  const attendancePackageVersion = "1.4.0";
+  const attendanceLauncherVersion = "0.40.0";
   const menuPackageVersion = "1.1.0";
   const notificationPackageVersion = "1.3.0";
   const notificationLauncherVersion = "0.35.0";
@@ -585,9 +587,9 @@
     const c = data.capability;
     if (
       c?.id !== "enterprise-workflows-v1" ||
-      c.version !== "1.2.0" ||
+      !versionAtLeast(c.version, "1.2.0") ||
       c.configurationSchemaVersion !== 1 ||
-      c.minimumLauncherVersion !== "0.29.0"
+      !versionAtLeast(c.minimumLauncherVersion, "0.29.0")
     )
       throw new Error(
         "WORKFLOW_VERSION_INCOMPATIBLE: 升级企业智脑 launcher 和工作流包，并核对服务能力版本",
@@ -658,9 +660,12 @@
     }
     const packageVersion = input.packageVersion ?? (pausedHost && installation.workflowPackageVersion);
     const minimumLauncher =
-      packageVersion === notificationPackageVersion ? notificationLauncherVersion :
-      packageVersion === serverWecomPackageVersion ? serverWecomLauncherVersion :
-      packageVersion === menuPackageVersion ? menuLauncherVersion : null;
+      versionAtLeast(packageVersion, attendancePackageVersion) ? attendanceLauncherVersion :
+      versionAtLeast(packageVersion, notificationPackageVersion) ? notificationLauncherVersion :
+      versionAtLeast(packageVersion, serverWecomPackageVersion) ? serverWecomLauncherVersion :
+      versionAtLeast(packageVersion, menuPackageVersion) ? menuLauncherVersion : null;
+    if (minimumLauncher && input.minimumLauncherVersion && !versionAtLeast(installation.launcherVersion, input.minimumLauncherVersion))
+      throw new Error("WORKFLOW_VERSION_INCOMPATIBLE: launcher below advertised service minimum");
     if (minimumLauncher && !versionAtLeast(installation.launcherVersion, minimumLauncher))
       throw new Error(
         "WORKFLOW_VERSION_INCOMPATIBLE: launcher " + minimumLauncher + " or later required",
@@ -808,7 +813,9 @@
       input.resume.workflowId !== current.workflowId
     )
       throw new Error("Resume workflow binding mismatch");
-    if (!input.resume) await ensureRunReadiness({ ...input, workflowId: current.workflowId });
+    if (!input.resume) await ensureRunReadiness({
+      ...input, workflowId: current.workflowId, minimumLauncherVersion: current.capability.minimumLauncherVersion,
+    });
     const operation = input.resume
       ? {
           kind: "resume",
@@ -846,6 +853,11 @@
       ...run,
       workflowId: current.workflowId,
       enterpriseKey: input.enterpriseKey,
+      ...(run.snapshot.lecaiWindow ? {
+        lecaiAvailable: current.capability.lecai === true && versionAtLeast(current.capability.version, "1.3.0")
+          && versionAtLeast(input.packageVersion, attendancePackageVersion) &&
+          typeof tools.mcp__smedc__manage_workforce === "function",
+      } : {}),
       installationId: input.installationId,
       ...(input.packageVersion ? { installedPackageVersion: input.packageVersion } : {}),
       assignmentEpoch: current.assignmentEpoch,
@@ -947,14 +959,10 @@
       run?.workflowPackageVersion ?? run?.snapshot?.workflowPackageVersion;
     // A pre-cutover snapshot can resume after the compatible installation is upgraded.
     const upgradingLegacyRun =
-      (input.packageVersion === menuPackageVersion &&
-        /^1\.0\.(?:0|[1-9][0-9]*)$/.test(pinnedVersion ?? "")) ||
-      (input.packageVersion === notificationPackageVersion &&
-        (pinnedVersion === serverWecomPackageVersion || pinnedVersion === menuPackageVersion ||
-          /^1\.0\.(?:0|[1-9][0-9]*)$/.test(pinnedVersion ?? ""))) ||
-      (input.packageVersion === serverWecomPackageVersion &&
-        (pinnedVersion === menuPackageVersion ||
-          /^1\.0\.(?:0|[1-9][0-9]*)$/.test(pinnedVersion ?? "")));
+      versionAtLeast(input.packageVersion, menuPackageVersion) &&
+      versionAtLeast(pinnedVersion, "1.0.0") &&
+      versionAtLeast(input.packageVersion, pinnedVersion) &&
+      !versionAtLeast(pinnedVersion, attendancePackageVersion);
     if (run && pinnedVersion && input.packageVersion !== pinnedVersion && !upgradingLegacyRun)
       throw new Error(
         "Resume requires original package version " + pinnedVersion,
@@ -1265,6 +1273,73 @@
       workflowAction: { workflowId: session.workflowId, ...bind(session), actionId: intent.actionId },
     };
   }
+  function attendanceBinding(session, intent) {
+    const { identity, actionId } = intent;
+    const { workflowType, lecaiWindow, configuration, workflowPackageVersion } = session.snapshot;
+    const day = identity.window?.startDate;
+    const stores = configuration.lecai?.stores ?? [];
+    if (!session.lecaiAvailable || !session.enterpriseKey || !lecaiWindow ||
+        !versionAtLeast(workflowPackageVersion, attendancePackageVersion) ||
+        workflowType !== "meituan-daily-ingestion" || identity.kind !== "attendance" ||
+        identity.companyRef !== configuration.lecai?.companyRef ||
+        !day || day !== identity.window.endDate || day < lecaiWindow.startDate || day > lecaiWindow.endDate ||
+        !identity.storeNames?.length || !identity.storeNames.every((name) =>
+          stores.some((s) => s.storeName === name && s.fromDay <= day && (!s.untilDay || day <= s.untilDay))) ||
+        actionId !== "attendance_" + sha256(utf8(canonical([session.runId, identity]))).slice(0, 48))
+      throw new Error("Check frozen attendance scope and installed Lecai capability");
+    return { workflowId: session.workflowId, ...bind(session), actionId };
+  }
+  async function reconcileAttendance(session, intent) {
+    const { actionId, identity } = intent;
+    const result = await mcp("record_workflow_action", {
+      workflowId: session.workflowId, operation: { kind: "get", actionIds: [actionId] },
+    });
+    const original = firstAction(result, actionId);
+    if (original.actionId !== actionId || original.runId !== session.runId ||
+        identity.kind !== "attendance" || canonical(original.identity) !== canonical(identity))
+      throw new Error("Unbound attendance action");
+    if (original.state !== "confirmed")
+      return { state: original.state, actionId, reconcile: true };
+    const receipt = original.receipt?.attendance;
+    const names = session.snapshot.configuration.lecai.stores;
+    if (original.receipt?.state !== "confirmed" || receipt?.action !== "import_external_attendance" ||
+        !receipt.receiptId || receipt.days.length !== identity.storeNames.length ||
+        new Set(receipt.days.map(d => d.storeId)).size !== receipt.days.length ||
+        !receipt.days.every(d => d.day === identity.window.startDate &&
+          names.some(s => s.storeId === d.storeId && identity.storeNames.includes(s.storeName))))
+      throw new Error("Attendance receipt does not cover the submitted scope");
+    return { state: "confirmed", actionId, receipt };
+  }
+  async function submitAttendance(session, { intent, args }) {
+    const workflowAction = attendanceBinding(session, intent);
+    const { actionId, identity } = intent;
+    const path = args.file?.path;
+    if (args.file?.encoding !== "path" || typeof path !== "string" ||
+        path.split(/[\\/]/).pop() !== identity.sourceHash + ".json")
+      throw new Error("Verified attendance file required");
+    const action = await claim(session, intent);
+    if (!action.permitted) {
+      if (action.actionId === actionId) return reconcileAttendance(session, intent);
+      return { state: "unknown", actionId, reconcile: true };
+    }
+    if (action.actionId !== actionId || action.identityHash !== sha256(utf8(canonical(identity))))
+      throw new Error("Attendance action changed");
+    try {
+      await withLease(session, { stage: "import_attendance", effect: "external_write", actionId }, async () => {
+        if ((await check(session, intent)).allowed !== true) throw new Error("Attendance permission changed");
+        const result = await mcp("manage_workforce", { request: {
+          action: "import_external_attendance", enterpriseKey: session.enterpriseKey,
+          workflowAction, file: { encoding: "path", path },
+        } });
+        return { receiptId: result.receiptId };
+      });
+    } catch {
+      // Even a lost transport response may already have committed. Never re-dispatch here.
+      return reconcileAttendance(session, intent);
+    }
+    return reconcileAttendance(session, intent);
+  }
+
   const menuSources = new Set(["item_sales", "coupon_redemptions", "coupon_redemptions_partial",
     "dish_catalog", "store_dish_catalog", "store_cost_cards", "cost_cards"]);
   async function submitMenu(session, enterpriseName, prepared) {
@@ -2627,6 +2702,8 @@
     queryJobHistory,
     queryImportReceipt,
     linkedUploadArgs,
+    submitAttendance,
+    reconcileAttendance,
     submitMenu,
     resumeCatalog,
     reconcileMenu,

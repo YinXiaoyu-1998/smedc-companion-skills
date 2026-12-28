@@ -17,6 +17,7 @@
 | [smedc-yishuai-jiujiang-design](skills/smedc-yishuai-jiujiang-design/SKILL.md) | 企业智脑-一帅九将产品结构设计 | 一帅九将。比较核心菜品组合、同桌联动、桌型消费与日销目标。 |
 | [smedc-menu-sku-slimming](skills/smedc-menu-sku-slimming/SKILL.md) | 企业智脑-菜单 SKU 精简 | 菜单 SKU 精简。区分零销量和低频菜，检查保护名单、承接关系和静态调整结果。 |
 | [smedc-menu-quarterly-refresh](skills/smedc-menu-quarterly-refresh/SKILL.md) | 企业智脑-菜单季度上新 | 菜单季度上新。核对替换席位、试菜、价格、供应、产能及待签核事项。 |
+| [smedc-download-lecai-attendance](skills/smedc-download-lecai-attendance/SKILL.md) | 企业智脑-乐才考勤下载 | 在本机下载及核对日结、小时借调与部门日出勤。每日入库按设置选用。 |
 | [smedc-download-meituan-business-data](skills/smedc-download-meituan-business-data/SKILL.md) | 企业智脑-美团营业数据下载 | 导出原始营业 XLSX。 |
 | [smedc-download-meituan-dish-sales](skills/smedc-download-meituan-dish-sales/SKILL.md) | 企业智脑-美团菜品销售下载 | 导出原始菜品销售 XLSX。 |
 | [smedc-download-meituan-combo-sales](skills/smedc-download-meituan-combo-sales/SKILL.md) | 企业智脑-美团套餐销售统计下载 | 逐营业日导出并校验带规格的套餐子菜销售原始 XLSX。 |
@@ -101,6 +102,7 @@ cp -R /tmp/smedc-companion-skills/skills/smedc-menu-profit-diagnosis-sop ~/.agen
 cp -R /tmp/smedc-companion-skills/skills/smedc-yishuai-jiujiang-design ~/.agents/skills/smedc-yishuai-jiujiang-design
 cp -R /tmp/smedc-companion-skills/skills/smedc-menu-sku-slimming ~/.agents/skills/smedc-menu-sku-slimming
 cp -R /tmp/smedc-companion-skills/skills/smedc-menu-quarterly-refresh ~/.agents/skills/smedc-menu-quarterly-refresh
+cp -R /tmp/smedc-companion-skills/skills/smedc-download-lecai-attendance ~/.agents/skills/smedc-download-lecai-attendance
 cp -R /tmp/smedc-companion-skills/skills/smedc-download-meituan-business-data ~/.agents/skills/smedc-download-meituan-business-data
 cp -R /tmp/smedc-companion-skills/skills/smedc-download-meituan-dish-sales ~/.agents/skills/smedc-download-meituan-dish-sales
 cp -R /tmp/smedc-companion-skills/skills/smedc-download-meituan-combo-sales ~/.agents/skills/smedc-download-meituan-combo-sales
@@ -138,7 +140,7 @@ cp -R /tmp/smedc-companion-skills/skills/smedc-reply-meituan-reviews ~/.agents/s
 
 ## 菜单来源验证
 
-工作流包 1.3.0 需要服务能力 1.2.0 和已批准、满足最低版本的 launcher（0.35.0 或更新）。六项来源仅按明确配置加入[同一每日任务](skills/smedc-workflows/references/execution.md#菜单来源与每周检查)，旧任务不自动采集。升级前保留原安装锁和未决动作。回退时先暂停并核对在途回执，关闭新来源后再使用旧包。独立下载只取得原件。
+工作流包 1.4.0 需要服务能力 1.3.0 和已批准、满足最低版本的 launcher（0.40.0 或更新）。六项来源仅按明确配置加入[同一每日任务](skills/smedc-workflows/references/execution.md#菜单来源与每周检查)，旧任务不自动采集。升级前保留原安装锁和未决动作。回退时先暂停并核对在途回执，关闭新来源后再使用旧包。独立下载只取得原件。
 
 用 `python3 tests/menu_fixture.py OUTPUT_DIR` 在空临时目录生成 S0 三份合成原件和带 SHA-256、独立期望值的 manifest.json。两单共 5 行、6 份、100 元，核销单独使用 009。时间和 ZIP 成员顺序固定，使用 Python 3.11+ 与 openpyxl 3.1.5。用 `python3 -m unittest discover -s tests -p test_menu_exports.py -v` 在临时安装中重放。五个独立下载目录各带同一份 scripts/workbook.py，修改时同步五份，回归检查逐字节一致。合成回放不代表真实美团或宿主登录验收。
 

@@ -1,0 +1,113 @@
+"""Project authorized workforce aggregates. No employee records or locally computed ratios."""
+from datetime import date
+from decimal import Decimal
+from uuid import UUID
+
+
+METRICS = ("sales", "orders", "people", "seconds", "salesPerHour", "ordersPerHour", "salesPerPerson",
+           "ordersPerPerson")
+EXTRA = ("plannedSeconds", "dueSeconds", "locatedSeconds", "unassignedSeconds", "unlocatedSeconds",
+         "completePeople", "unassignedSales", "salesDifference", "orderDifference", "missingTimeOrders")
+
+
+def make_plan(context, report, enterprise, grain="day", departments=False):
+    """Resolve only exact store names against the current workforce context."""
+    matches = [e for e in context["enterprises"] if e["enterpriseName"] == enterprise]
+    if len(matches) != 1 or not report.get("storeNames") or report["type"] not in ("weekly", "monthly"):
+        raise ValueError("Local workforce reports require an exact enterprise and store scope")
+    stores = [s for s in matches[0]["stores"] if s["name"] in report["storeNames"]]
+    if len({s["name"] for s in stores}) != len(stores):
+        raise ValueError("Ambiguous workforce store mapping")
+    names = {str(UUID(s["storeId"])): s["name"] for s in stores}
+    if not names or len(names) != len(stores):
+        raise ValueError("Missing or conflicting workforce scope")
+    window = report["windows"]["current"]
+    days = (date.fromisoformat(window["end"]) - date.fromisoformat(window["start"])).days + 1
+    if days < 1 or days > 31 or grain not in {"day", "hour", "half_hour", "meal"}:
+        raise ValueError("Unsupported labor efficiency period")
+    size = 93 // days
+    requests = []
+    for index in range(0, len(names), size):
+        query = {"action": "labor_efficiency", "enterpriseKey": matches[0]["enterpriseKey"],
+                 "startDate": window["start"], "endDate": window["end"], "storeIds": sorted(names)[index:index + size],
+                 "grain": grain, "byDepartment": departments}
+        requests.append({"tool": "query_workforce", "input": {"request": query},
+                         "outputFile": f"labor/current_{index}.json"})
+    return {"storeNames": names, "requests": requests, "localOnly": True}
+
+
+def metrics(row, fields):
+    if row["coverage"] not in {"complete", "partial", "unavailable"}:
+        raise ValueError("Invalid labor coverage")
+    output = {"coverage": row["coverage"]}
+    for key in fields:
+        value = row[key]
+        if value is not None and type(value) not in (int, Decimal):
+            raise ValueError("Invalid labor metric")
+        output[key] = value
+    return output
+
+
+def summaries(plan, report, responses):
+    from assemble_query_bundle import is_error_envelope, unwrap_success_envelope
+
+    names = plan["storeNames"]
+    if not plan["localOnly"] or not set(names.values()) <= set(report["storeNames"]):
+        raise ValueError("Labor scope changed")
+    blocks = []
+    seen = set()
+    for job in plan["requests"]:
+        query = job["input"]["request"]
+        store_ids = set(query["storeIds"])
+        if (store_ids & seen or not store_ids <= set(names)
+                or {"start": query["startDate"], "end": query["endDate"]} != report["windows"]["current"]):
+            raise ValueError("Labor query scope changed")
+        seen.update(store_ids)
+        pages = responses.get(job["outputFile"])
+        if not pages or is_error_envelope(pages):
+            continue
+        cursor, totals, rows, keys, cursors = None, None, [], set(), set()
+        warnings = set()
+        for page in pages:
+            if cursor in cursors or page["request"] != {**query, **({"cursor": cursor} if cursor else {})}:
+                raise ValueError("Missing, repeated or out-of-scope workforce page")
+            cursors.add(cursor)
+            data = unwrap_success_envelope(page["response"])
+            if is_error_envelope(data):
+                rows = []
+                cursor = None
+                break
+            if data["action"] != "labor_efficiency" or (totals is not None and totals != data["totals"]):
+                raise ValueError("Workforce query results changed while paging")
+            totals = data["totals"]
+            warnings.update(data["warnings"])
+            cursor = data["nextCursor"]
+            for row in data["rows"]:
+                key = tuple(row[k] for k in ("storeId", "day", "departmentId", "bucket"))
+                if (key in keys or row["storeId"] not in store_ids or row["source"] not in ("lecai", "native")
+                        or not query["startDate"] <= row["day"] <= query["endDate"]
+                        or (not query["byDepartment"] and row["departmentId"] is not None)
+                        or (query["grain"] == "day" and row["bucket"] != "day")):
+                    raise ValueError("Unexpected or duplicate labor aggregate")
+                keys.add(key)
+                projection = metrics(row, METRICS + EXTRA)
+                for field in ("day", "source", "version", "bucket", "departmentName"):
+                    if not isinstance(row[field], str) and not (field == "departmentName" and row[field] is None):
+                        raise ValueError("Invalid labor label")
+                    projection[field] = row[field]
+                if not all(isinstance(w, str) for w in row["warnings"]):
+                    raise ValueError("Invalid workforce warnings")
+                rows.append({**projection, "store": names[row["storeId"]], "warnings": row["warnings"]})
+        if cursor is not None:
+            raise ValueError("Missing final labor page")
+        if rows:
+            # The service can narrow requested stores to a smaller permission
+            # intersection. Never expose names or totals for omitted scopes.
+            visible = {row["store"] for row in rows}
+            days = (date.fromisoformat(query["endDate"]) - date.fromisoformat(query["startDate"])).days + 1
+            if totals["storeDays"] != days * len(visible) or totals["availableStoreDays"] > totals["storeDays"]:
+                raise ValueError("Workforce totals exceed the visible scope")
+            blocks.append({"grain": query["grain"], "byDepartment": query["byDepartment"],
+                           "stores": sorted(visible), "rows": rows, "warnings": sorted(warnings),
+                           "totals": metrics(totals, METRICS + ("storeDays", "availableStoreDays"))})
+    return blocks

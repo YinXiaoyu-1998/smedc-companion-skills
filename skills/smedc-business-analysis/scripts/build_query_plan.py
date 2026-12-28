@@ -1091,6 +1091,9 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     parser.add_argument("--yoy-end", required=True, help="Year-over-year comparison window end date, YYYY-MM-DD.")
     parser.add_argument("--download-mode", choices=("range", "bundle"), default="range", help="Use range by default; select bundle only for a verified matching ZIP deployment.")
     parser.add_argument("--enterprise-name", required=True, help="Enterprise/source name to select and download.")
+    parser.add_argument("--local-workforce-context", type=Path, help="Current query_workforce context for a private report.")
+    parser.add_argument("--labor-grain", choices=("day", "hour", "half_hour", "meal"), default="day")
+    parser.add_argument("--labor-departments", action="store_true")
     parser.add_argument("--store-names", nargs="+", help="Exact frozen store names; local aggregation excludes substring-only matches.")
     parser.add_argument(
         "--store-name-contains",
@@ -1148,6 +1151,12 @@ def main(argv: list[str]) -> int:
             "tools": ["download_structured_partitions", "query_structured_dataset", "local_partition_aggregate"],
             "limits": limits,
         }
+        if args.local_workforce_context:
+            from labor import make_plan
+            context = load_mcp_json(args.local_workforce_context, "workforce context")
+            manifest["labor"] = make_plan(context, manifest["report"], args.enterprise_name,
+                                          args.labor_grain, args.labor_departments)
+            manifest["outputContract"]["tools"].append("query_workforce")
         args.output.parent.mkdir(parents=True, exist_ok=True)
         args.output.write_text(json.dumps(manifest, ensure_ascii=False, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     except (PlanError, ValueError) as exc:

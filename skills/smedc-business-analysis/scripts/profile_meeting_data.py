@@ -145,6 +145,13 @@ def profile_meeting_data(
         *(filename for filename, _, _ in comparison_tables),
         summary_name,
     ]
+    if bundle.get("localLabor"):
+        from assemble_query_bundle import dump_json_exact
+        labor_file = f"{report_type}_local_labor.json"
+        if any(not set(group["stores"]) <= set(current_stores) for group in bundle["localLabor"]):
+            raise ValueError("Workforce scope exceeds current report stores")
+        (output_dir / labor_file).write_text(dump_json_exact(bundle["localLabor"]), encoding="utf-8")
+        outputs.append(labor_file)
     summary = {
         "meta": {
             "organization_name": report_organization_name,

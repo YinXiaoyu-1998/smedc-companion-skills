@@ -1,0 +1,311 @@
+#!/usr/bin/env python3
+"""Private local export journal and verifier. Browser interactions stay with the host."""
+from collections import defaultdict
+from datetime import date, datetime, timedelta
+from decimal import Decimal
+from hashlib import sha256
+from pathlib import Path
+import argparse
+import json
+import os
+import sys
+from uuid import UUID
+
+from workbook import ValidationError, parse, require
+
+
+def encode(value):
+    return json.dumps(value, ensure_ascii=False, allow_nan=False, sort_keys=True, separators=(",", ":")).encode()
+
+
+def digest(value):
+    return sha256(encode(value)).hexdigest()
+
+
+def save(path, value):
+    raw = encode(value)
+    if path.exists():
+        require(not path.is_symlink() and path.read_bytes() == raw, "Existing artifact differs")
+        return
+    with path.open("xb") as stream:
+        stream.write(raw)
+        stream.flush()
+        os.fsync(stream.fileno())
+
+
+def dates(window):
+    start, end = [date.fromisoformat(window[k]) for k in ("startDate", "endDate")]
+    require(0 <= (end - start).days < 7, "Expected at most seven consecutive days")
+    return [(start + timedelta(days=i)).isoformat() for i in range((end - start).days + 1)]
+
+
+def coverage(scope):
+    paths, expected = {}, {}
+    require(scope["companyRef"] and scope["accountRef"], "Verified source required")
+    for store in scope["stores"]:
+        uid = str(UUID(store["storeId"]))
+        require(store["paths"] and uid == store["storeId"], "Missing store mapping")
+        for path in store["paths"]:
+            require(all(path.split("/")) and not any(
+                p == path or p.startswith(path + "/") or path.startswith(p + "/") for p in paths
+            ), "Overlapping store mappings")
+            paths[path] = uid
+            for day in dates(scope["window"]):
+                if store["fromDay"] <= day <= (store.get("untilDay") or day):
+                    expected[path, day] = uid
+    require(expected, "No active store-days")
+    return expected
+
+
+def request(scope, view, kind):
+    require(kind in ("daily", "loan", "department") and
+            all(scope[k] == view[k] for k in ("companyRef", "accountRef")) and
+            type(view["rowCount"]) is int and view["rowCount"] >= 0, "Invalid query readback")
+    expected = coverage(scope)
+    paths = view["paths"]
+    require(paths and len(paths) == len(set(paths)), "Duplicate or missing selected node")
+    cells = {(p, day) for p in paths for day in dates(view["window"])}
+    require(cells <= expected.keys(), "Query outside active scope")
+    return cells
+
+
+def reserve(root, value, retry=False):
+    """Exclusive creation before the click prevents fresh attempts on timeout or resume."""
+    view, kind = value["before"], value["kind"]
+    request(value["scope"], view, kind)
+    key = digest([kind, view["companyRef"], view["window"], sorted(view["paths"])])
+    first = root / (key + ".request")
+    marker = first
+    if retry:
+        require(first.is_file() and not first.is_symlink() and value.get("reconciled") == {
+            "inFlight": False, "downloadFound": False, "dialogOpen": False,
+            "originalTaskFound": False}, "Reconcile original request first")
+        require(json.loads(first.read_text(encoding="utf-8"))["before"] == view,
+                "Query changed since initial export")
+        marker = root / (key + ".retry")
+    with marker.open("xb") as stream:
+        stream.write(encode({"requestedAt": value["requestedAt"], "before": view}))
+        stream.flush()
+        os.fsync(stream.fileno())
+    return {"request": key, "trigger": view["rowCount"] > 0, "retry": retry}
+
+
+def root_path(path, paths):
+    matches = [p for p in paths if path == p or path.startswith(p + "/")]
+    require(len(matches) == 1, "Unknown or ambiguous store node")
+    return matches[0]
+
+
+def verified_loan(entries):
+    ranges = []
+    for _, row in entries:
+        if row["actualSeconds"] == 0 and not row["punches"] and not row.get("loan"):
+            continue
+        if not row["actualSeconds"] or not row["punches"]:
+            return False
+        covered_seconds = 0
+        for pair in row["punches"]:
+            a, b = pair["start"], pair["end"]
+            if not a or not b or a >= b or any(start < b and a < end for start, end in ranges):
+                return False
+            ranges.append((a, b))
+            covered_seconds += (datetime.fromisoformat(b) - datetime.fromisoformat(a)).total_seconds()
+            if row.get("loan") and not any(s["start"] and s["end"] and s["start"] <= a and b <= s["end"]
+                                           for s in row["shifts"]):
+                return False
+        if covered_seconds != row["actualSeconds"]:
+            return False
+    return True
+
+
+def groups(stores, links):
+    components = [{s} for s in stores]
+    for pair in links:
+        related = [part for part in components if pair & part]
+        components = [part for part in components if not pair & part] + [set.union(*related)]
+    return sorted(sorted(part) for part in components)
+
+
+def compare_hours(departments, rows, expected):
+    """Compare only identical direct-node scopes. Parent totals must never double-count children."""
+    comparisons, evidence = [], defaultdict(list)
+    for item in departments:
+        path, day = item["path"], item["day"]
+        label = item["item"]
+        if not item["summary"] and (label == "实际出勤时长" or ("实际出勤" in label and "小时" in label)):
+            evidence[path, day].append(item["value"])
+    for (path, day), values in evidence.items():
+        node = root_path(path, {p for p, d in expected if d == day})
+        uid = expected[node, day]
+        seconds = [r["actualSeconds"] for r in rows[uid, day] if r["path"] == path]
+        state = "unverified"
+        if len(values) == 1 and values[0] is not None and seconds and None not in seconds:
+            state = "matched" if sum(seconds) == Decimal(values[0]) * 3600 else "difference"
+        comparisons.append({"storeId": uid, "path": path, "day": day, "state": state})
+    return comparisons
+
+
+def verify(value, root):
+    scope = value["scope"]
+    expected = coverage(scope)
+    stores = {(uid, day) for (_, day), uid in expected.items()}
+    covered, originals, refs, departments = defaultdict(set), [], defaultdict(list), []
+    observed = datetime.fromisoformat(value["observedAt"])
+    require(observed.tzinfo, "Observation offset required")
+    by_person, links = defaultdict(list), defaultdict(list)
+    ordinary, pending = set(), {}
+    # The last accepted local manifest carries prior loan pairs, including loans
+    # removed by this export. Never extend the currently authorized store set.
+    for pair in value.get("previousLinks", []):
+        day = pair["day"]
+        if day not in dates(scope["window"]):
+            continue
+        ids = set(pair["storeIds"])
+        active = {uid for uid in ids if (uid, day) in stores}
+        if ids != active:
+            for uid in active:
+                pending[uid, day] = "linked_store_out_of_scope"
+        elif active:
+            links[day].append(active)
+    current_links = []
+    for report in value["reports"]:
+        kind, view = report["kind"], report["before"]
+        require(view == report["after"], "Source or filters changed")
+        cells = request(scope, view, kind)
+        require(not covered[kind] & cells, "Overlapping export slices")
+        covered[kind].update(cells)
+        if not view["rowCount"] and not report.get("file"):
+            continue
+        book = parse(report["file"], kind)
+        require(view["rowCount"] == book["count"], "Incomplete export count")
+        originals.append({"kind": kind, "sha256": book["sha256"], "count": book["count"]})
+        if kind == "department":
+            for item in book["rows"]:
+                require((root_path(item["path"], view["paths"]), item["day"]) in cells,
+                        "Department outside selected range")
+                departments.append(item)
+            continue
+        for line, day, home, row in book["rows"]:
+            path = root_path(row["path"], view["paths"])
+            require((path, day) in cells, "Unexpected store-day")
+            uid = expected[path, day]
+            if kind == "loan":
+                source = root_path(home, {p for p, d in expected if day == d})
+                home_uid = expected[source, day]
+                row.update(loan=True, homeStoreId=home_uid)
+                links[day].append({uid, home_uid})
+                current_links.append({"day": day, "storeIds": sorted({uid, home_uid})})
+                if home_uid == uid:
+                    pending[uid, day] = "ambiguous_loan"
+            else:
+                ordinary.add((uid, day))
+                if row.get("attendancePath") and "/" in row["attendancePath"]:
+                    if not any((row["attendancePath"] == p or row["attendancePath"].startswith(p + "/"))
+                               and owner == uid and day == d for (p, d), owner in expected.items()):
+                        pending[uid, day] = "attendance_path_conflict"
+            by_person[day, row["externalId"]].append((uid, row))
+            refs[uid, day].append([book["sha256"], line])
+    if departments:
+        save(root / "department.json", departments)
+    owners, employees = defaultdict(set), defaultdict(set)
+    for (_, external), entries in by_person.items():
+        for uid, row in entries:
+            owner = (row.get("homeStoreId", uid), row["name"])
+            owners[external].add(owner)
+            employees[owner].add(external)
+    rows = defaultdict(list)
+    for (day, _), entries in by_person.items():
+        regular = [(uid, row) for uid, row in entries if not row.get("loan")]
+        loans = [(uid, row) for uid, row in entries if row.get("loan")]
+        homes = {row.get("homeStoreId", uid) for uid, row in entries}
+        if len(regular) > 1 or (loans and (len(homes) != 1 or not verified_loan(entries))):
+            for uid, _ in entries:
+                pending[uid, day] = "duplicate_or_unresolved_loan"
+        for uid, row in entries:
+            owner = (row.get("homeStoreId", uid), row["name"])
+            if len(owners[row["externalId"]]) > 1 or len(employees[owner]) > 1:
+                row["identityConflict"] = True
+            rows[uid, day].append(row)
+    required = {"daily", "loan"} if value.get("workflow") else {r["kind"] for r in value["reports"]}
+    require(required, "Report selection required")
+    for cell, uid in expected.items():
+        if any(cell not in covered[k] for k in required):
+            pending[uid, cell[1]] = "missing_slice"
+    for uid, day in stores:
+        if "daily" in required and (uid, day) not in ordinary:
+            pending[uid, day] = "missing_daily"
+    batches = []
+    for day in dates(scope["window"]):
+        base = {"companyRef": scope["companyRef"], "observedAt": value["observedAt"]}
+
+        def publish(days):
+            batch = {**base, "days": days}
+            key = digest(batch)
+            save(root / (key + ".json"), batch)
+            batches.append({"day": day, "storeIds": [d["storeId"] for d in days], "sourceHash": key})
+
+        days = []
+        size = len(encode({**base, "days": []}))
+        for group in groups({uid for uid, d in stores if d == day}, links[day]):
+            if any((uid, day) in pending for uid in group):
+                for uid in group:
+                    pending.setdefault((uid, day), "linked_store_pending")
+                continue
+            if not value.get("workflow"):
+                continue
+            entries = [{"storeId": uid, "day": day, "rows": sorted(rows[uid, day], key=encode)}
+                       for uid in group]
+            needed = sum(len(encode(entry)) + 1 for entry in entries)
+            if (len(entries) > 100 or any(len(entry["rows"]) > 1000 for entry in entries)
+                    or len(encode({**base, "days": entries})) > 768 * 1024):
+                for uid in group:
+                    pending[uid, day] = "atomic_batch_limit"
+                continue
+            if days and (len(days) + len(group) > 100 or size + needed - 1 > 768 * 1024):
+                publish(days)
+                days = []
+                size = len(encode({**base, "days": []}))
+            days.extend(entries)
+            size += needed
+        if days:
+            publish(days)
+    comparisons = compare_hours(departments, rows, expected) if ordinary and departments else []
+    result = {"departmentChecks": comparisons, "parserVersion": 1, "scope": scope, "observedAt": value["observedAt"],
+              "originals": originals, "links": current_links, "batches": batches, "days": [
+                  {"storeId": uid, "day": day, "count": len(rows[uid, day]), "references": refs[uid, day],
+                   "actualSeconds": sum(r["actualSeconds"] for r in rows[uid, day])
+                   if rows[uid, day] and all(r["actualSeconds"] is not None for r in rows[uid, day]) else None,
+                   "gap": pending.get((uid, day))} for uid, day in sorted(stores)]}
+    save(root / (digest(result) + ".manifest.json"), result)
+    return {"manifest": digest(result), "batches": len(batches), "gaps": len(pending), "storeDays": len(stores)}
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("operation", choices=["reserve", "recover", "verify"])
+    parser.add_argument("input", type=Path)
+    parser.add_argument("directory", type=Path)
+    args = parser.parse_args()
+    os.umask(0o077)
+    try:
+        value = json.loads(args.input.read_bytes())
+        root = args.directory.absolute()
+        require(not any(p.is_symlink() for p in [root, *root.parents]), "Private directory required")
+        root.mkdir(mode=0o700, parents=True, exist_ok=True)
+        require(os.name == "nt" or not root.stat().st_mode & 0o077, "Private directory required")
+        result = (verify(value, root) if args.operation == "verify"
+                  else reserve(root, value, args.operation == "recover"))
+        print(json.dumps(result))
+        return 1 if result.get("gaps") else 0
+    except ValidationError as error:
+        print(str(error), file=sys.stderr)
+    except FileExistsError:
+        print("Request already reserved. Reconcile it before continuing.", file=sys.stderr)
+    except Exception as error:
+        # Spreadsheet exception strings may include contents, so emit only a category.
+        print("Unverified export. Check scope, columns, counts, totals and files.", type(error).__name__, file=sys.stderr)
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())

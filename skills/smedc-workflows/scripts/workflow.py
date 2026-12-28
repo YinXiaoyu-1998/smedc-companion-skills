@@ -102,6 +102,8 @@ def readiness(value):
         *definition["capabilities"],
         *definition.get("optionalCapabilities", []),
     ]:
+        if capability == "lecai" and value.get("lecaiEnabled") is not True:
+            continue
         if capability == "host_model" and value.get("host") == "workbuddy":
             continue
         if capability in wecom_checks and (
@@ -185,6 +187,7 @@ def main():
             "review-sync-intent",
             "prepare-workspace",
             "execution-plan",
+            "attendance-intent",
             "menu-intent",
             "menu-zero",
             "wecom",
@@ -201,6 +204,10 @@ def main():
             from wecom import operate
 
             result = operate(value)
+        elif args.operation == "attendance-intent":
+            from attendance import intent
+
+            result = intent(value)
         elif args.operation in {"menu-intent","menu-zero"}:
             from menu import intent
 

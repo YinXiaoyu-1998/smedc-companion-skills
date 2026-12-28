@@ -157,6 +157,17 @@ def render_dashboard(
 ) -> str:
     names = {row["门店名称"] for row in payload["comparison"] if row.get("current_rows")}
     details = report_details(facts_dir, names, outputs, report_type)
+    labor_file = f"{report_type}_local_labor.json"
+    if labor_file in outputs:
+        groups = json.loads((facts_dir / labor_file).read_text(encoding="utf-8"))
+        current = payload["meta"]["target_windows"]["current"]
+        for group in groups:
+            if not set(group["stores"]) <= names or any(
+                    row["store"] not in group["stores"] or not current["start"] <= row["day"] <= current["end"]
+                    for row in group["rows"]):
+                raise ValueError("Workforce facts do not match current stores and dates")
+        details["labor"] = groups
+        html = html.replace("</head>", '<meta name="smedc-local-only" content="labor-efficiency"></head>', 1)
     if extra is not None:
         details.update(supplemental_details(extra, payload, names))
     kpis = saved_cockpit_kpis(facts_dir, outputs, report_type)

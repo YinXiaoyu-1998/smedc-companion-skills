@@ -4,7 +4,7 @@
 
 先使用核心技能完成官方安装／安全升级／登录。工作流包最低兼容 launcher 为 manifest 声明的版本；这不是安装批准 pin。核心仍批准较旧版本时，显示“工作流暂不可用，等待官方已验证发布”，不自行装候选版本、npm latest 或改现有 MCP 项。普通 SMEDC 功能继续可用。
 
-工作流包 1.3.0 的指定安装需要 launcher 0.35.0 或更新兼容版。`wecomDelivery.mode=server` 还要求服务 `capability.serverWecom === true`、已保存配置有周一 `effectiveFrom`，且冻结窗口不早于它。旧 1.1.0 和 1.2.0 冻结轮可在升级到 1.3.0 后按原快照续轮，沿用冻结的企微交付方式。即使旧轮开启了邮件，也不执行邮件任务。原来是 `host` 的仍由宿主发送，1.2.0 已选 `server` 的仍由服务端接管。
+工作流包 1.4.0 的指定安装需要 launcher 0.40.0 或更新兼容版。`wecomDelivery.mode=server` 还要求服务 `capability.serverWecom === true`、已保存配置有周一 `effectiveFrom`，且冻结窗口不早于它。旧 1.1.0 至 1.3.x 冻结轮可在升级到 1.4.0 后按原快照续轮，沿用冻结的企微交付方式。即使旧轮开启了邮件，也不执行邮件任务。原来是 `host` 的仍由宿主发送，1.2.0 已选 `server` 的仍由服务端接管。
 
 ## 运行组件归属与预检
 
@@ -83,3 +83,7 @@ SMEDC 基础接入的专属 Node 运行时、批准的 Launcher 版本和启动�
 必需项的检查时间必须在中央时钟过去 24 小时内。旧记录即使标为 ready 也可能已过期。若收到 `WORKFLOW_READINESS_REFRESH_REQUIRED`，保持本机暂停，按错误的 `capabilities` 和[每任务准备检查](#每任务准备检查)逐项实测。自然周任务的 download 需要实测门店范围内的官方下载，不能用读取配置代替。为同一任务提供异步回调 `input.refreshChecks(capabilities)` 并重试 `native.activate`。回调只返回本次要求的真实检查数组，每项包含 capability、status、checkedAt、nextStep，时间取实际检查时刻，禁止给旧结果改时间。已提供回调时入口直接请求缺项，无需先失败一次。
 
 未通过时按具体缺项处理，不执行正式业务或发送测试通知。复检期间若配置、安装归属或本机任务改变，重新核对最新状态再继续。运行期的 `ensureRunReadiness` 要求中央安装已启用，不能替代首次启用入口。
+
+## 可选乐才来源
+
+只在原每日任务明确选用乐才时给 install 输入加 `lecaiEnabled:true`，安装 manifest 的 optionalDependencies.lecai，固定同一提交和完整子树摘要。升级时保留旧安装锁并更新原任务，不加独立日程。不选用时无需乐才登录。启用前核对工作流包至少 1.4.0、服务能力至少 1.3.0 且 lecai 为真、核心技能批准的 launcher 至少 0.40.0、正式工具中含 import_external_attendance、本机 openpyxl 和完整来源映射。先按目标账号、小范围核验两个日结来源。readiness 传 lecaiEnabled 和实际 checks.lecai，登录或宿主导出能力未验证时不得填 ready，旧任务美团准备状态独立保留。

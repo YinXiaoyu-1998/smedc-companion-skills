@@ -44,7 +44,7 @@ ID 时，可用已知导入类型与原 ID 重建同一引用。仅有当前工�
 
 ### 菜单来源与每周检查
 
-同一个每日任务按明确选择展开。工作流包 1.3.0 需要服务能力 1.2.0 和已批准的 launcher 0.35.0 或更新兼容版；旧 1.1.0 和 1.2.0 冻结轮仍按原快照继续。新来源必须有 `menuVersion:1`。旧配置保留原选项。所有采集范围需与冻结的 ERP 账号、集团／企业和门店完全一致，停用、收权或映射冲突后立即停止相应范围。
+同一个每日任务按明确选择展开。工作流包 1.4.0 需要服务能力 1.3.0 和已批准的 launcher 0.40.0 或更新兼容版；旧 1.1.0 至 1.3.x 冻结轮仍按原快照继续。新来源必须有 `menuVersion:1`。旧配置保留原选项。所有采集范围需与冻结的 ERP 账号、集团／企业和门店完全一致，停用、收权或映射冲突后立即停止相应范围。
 
 | 选择 | 独立采集入口 | 一份原件对应的范围与终态 |
 | --- | --- | --- |
@@ -118,3 +118,12 @@ build_query_plan 的 `--store-names` 传冻结的准确完整名称列表；官�
 ### 驾驶舱文件留存
 
 用本轮 `temporary/` 保存工作区里的下载副本、查询明细、组装 bundle 和渲染中间件。保留最终 HTML、覆盖与缺口、核验输出、报告依据的聚合事实、下载摘要以及已启用时的投递回执。候选文件在最终 HTML 和保留证据核验、按已启用渠道核验投递结果后随整轮收尾清理。launcher 自带目录继续由 launcher 的过期清理处理。若报告依赖外部资源，先验证 HTML 和保留资源一起可打开。服务端企微已接管但 `wecomHandoff` 尚未确认时，本轮状态可能为 `partial`；宿主职责已完成就正常关轮，不等待轮询，也不满足 `finishedCleanupProof` 门槛时按原规则保留临时文件。
+
+## 每日任务中的乐才考勤
+
+- 仅同一个 `meituan-daily-ingestion` 定时轮有冻结的 `snapshot.lecaiWindow` 时启用。主窗口仍为昨日，子窗口从昨日向前六天，首尾都取。原轮跨午夜仍按原窗口。缺少子窗口、手动补采、菜单周更单独刷新、评价或周报均不派生。不要用当前时间补窗口。
+- 进入和接管均先 `recoverActions` 读完当前轮所有原动作，传 `attendanceActions` 到 `execution-plan`。读取冻结来源、安装绑定、租约及实时授权，做本机登录和下载能力核实。只有当前宿主确实可执行时传 `lecaiReady:true`。独立准备失败仅阻塞乐才，继续美团。共用浏览器时按队列串行操作。
+- 核对 `attendance/collect` 的 scope，实际只选 pendingStoreDays 中尚未受理的店日。调用 `smedc-download-lecai-attendance`。凭据只在指定电脑。每个分片先登记再导出，日结与小时借调不能漏。回到 `attendance/validate` 时执行其 verify，传 `workflow:true`，复用本轮观测时间。将同来源前轮确认的 links 传为 previousLinks。核对跨日同工号与同名冲突、店日范围、未收档、缺卡和汇总。登记原件摘要和私有清单，进度引用持久的清单及回执，不引用待清理文件。缺口按返回店日保留，不能按空表清旧值。
+- 将 `attendanceManifest` 设为本轮清单路径再规划。每项 import_attendance 找清单中覆盖该店日的唯一 batch，联店同日只调用一次。执行 `python3 scripts/workflow.py attendance-intent --input INPUT_JSON --output PREPARED_JSON`，输入 `{run,manifestPath,sourceHash,attendanceActions}`，带齐原动作以防换机重复。用 `native.submitAttendance(session, prepared)` 检查并提交，丢失响应先用 `native.reconcileAttendance(session, prepared.intent)` 查询。WorkBuddy 用原生工具先续租、check_actions、record_workflow_action.intent 再次实时核验，最后调用 `manage_workforce` 的 `{request:{action:"import_external_attendance",enterpriseKey,file:prepared.args.file,workflowAction:{workflowId,runId,installationId,assignmentEpoch,controlVersion,actionId}}}`。工作簿、身份与打卡明细均不可贴到工具入参或日志。
+- 以原动作 `record_workflow_action.get` 的 confirmed 与 receipt.attendance 为准。服务原子确认，不补写 record_receipts。结果未知、旧控制代次或失租时复核原动作，禁止重放。刷新 attendanceActions 后再规划，已确认店日无需本地勾选。最后用 `cleanupProof` 读完关联动作，`cleanup` 另传 `run`、`attendanceManifest`。原件可引用所属批次的 actionId，标准文件必须引用对应 actionId。全范围回执齐备才清理。待处理时保留原件、清单和计数。
+- 逐店日展示新增（changed 且 version 为 1）、修正、未变化、缺口与失败。每份回执的 created、linked、pending 只计一次。结果进入原轮，存在缺口按 partial 处理。企微只沿用服务端原有整轮汇总，不加名单、个人字段或收件人。自动周报不引用本地人效报告。
