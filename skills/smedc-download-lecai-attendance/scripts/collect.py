@@ -83,16 +83,82 @@ def request(scope, view, kind):
     return cells
 
 
-def filters(view):
+def filters(view, *, omit_closure=False):
     # A different operator can see exactly the same selected nodes.
-    return {k: v for k, v in view.items() if k not in {"accountRef", "operatorName"}}
+    ignored = {"accountRef", "operatorName"}
+    if omit_closure:
+        ignored.update(("closed", "closures"))
+    return {k: v for k, v in view.items() if k not in ignored}
+
+
+def closed_cells(view, cells):
+    """A whole-query negative says nothing about which individual nodes are open."""
+    if "closures" not in view:
+        return cells if view.get("closed") is True else set()
+    states = {}
+    require(isinstance(view["closures"], list), "Invalid node closure readback")
+    for item in view["closures"]:
+        cell = item["path"], item["day"]
+        require(cell in cells and cell not in states and (item.get("closed") is None or type(item["closed"]) is bool),
+                "Duplicate, invalid or out-of-scope node closure")
+        states[cell] = item.get("closed")
+    confirmed = {cell for cell, closed in states.items() if closed}
+    require(not (confirmed == cells and view.get("closed") is False), "Conflicting closure readback")
+    return confirmed
+
+
+def request_key(kind, view):
+    return digest([kind, view["companyRef"], view["window"], sorted(view["paths"])])
+
+
+def check_overlap(root, kind, view, cells):
+    # A smaller query has a different request hash, but may already be in flight
+    # as part of an earlier combined export. Only recover the original request.
+    for marker in root.glob("*.request"):
+        require(not marker.is_symlink(), "Invalid reservation")
+        other = json.loads(marker.read_bytes())["before"]
+        if other["companyRef"] == view["companyRef"] and marker.stem == request_key(kind, other):
+            require(cells.isdisjoint((p, d) for p in other["paths"] for d in dates(other["window"])),
+                    "Reconcile the overlapping original export first")
+
+
+def preflight(root, value):
+    """Read-only daily query plan. Only reserve can authorize an export click."""
+    view = value["before"]
+    require(value["kind"] == "daily", "Expected daily query")
+    cells = request(value["scope"], view, "daily")
+    check_overlap(root, "daily", view, cells)
+    confirmed = closed_cells(view, cells)
+    complete = "closures" not in view or (
+        len(view["closures"]) == len(cells) and all(item.get("closed") is not None for item in view["closures"])
+    )
+    if confirmed and complete:
+        return {"action": "reserve"}
+    if len(cells) == 1:
+        return {"action": "defer"}
+    paths, days = view["paths"], dates(view["window"])
+
+    def query(part, selected):
+        result = {"paths": paths[part], "window": {"startDate": selected[0], "endDate": selected[-1]}}
+        if "orgCodes" in view:
+            result["orgCodes"] = view["orgCodes"][part]
+        return result
+
+    if len(days) > 1:
+        # Check the six previous days independently of yesterday at the scheduled run.
+        cut = 6 if len(days) == 7 else len(days) // 2
+        queries = [query(slice(None), days[:cut]), query(slice(None), days[cut:])]
+    else:
+        cut = len(paths) // 2
+        queries = [query(slice(None, cut), days), query(slice(cut, None), days)]
+    return {"action": "split", "queries": queries}
 
 
 def reserve(root, value, retry=False):
     """Exclusive creation before the click prevents fresh attempts on timeout or resume."""
     view, kind = value["before"], value["kind"]
-    request(value["scope"], view, kind)
-    key = digest([kind, view["companyRef"], view["window"], sorted(view["paths"])])
+    cells = request(value["scope"], view, kind)
+    key = request_key(kind, view)
     first = root / (key + ".request")
     marker = first
     if retry:
@@ -102,6 +168,11 @@ def reserve(root, value, retry=False):
         require(filters(json.loads(first.read_text(encoding="utf-8"))["before"]) == filters(view),
                 "Query changed since initial export")
         marker = root / (key + ".retry")
+    elif not first.exists():
+        if kind == "daily" and value.get("workflow"):
+            require(preflight(root, value)["action"] == "reserve", "Check smaller daily queries before reserving")
+        else:
+            check_overlap(root, kind, view, cells)
     with marker.open("xb") as stream:
         stream.write(encode({"requestedAt": value["requestedAt"], "before": filters(view)}))
         stream.flush()
@@ -173,15 +244,16 @@ def verify(value, root):
     require(observed.tzinfo, "Observation offset required")
     by_person, links = defaultdict(list), defaultdict(list)
     ordinary, pending = Counter(), {}
-    counts, zeros = Counter(), set()
+    counts, zeros, closed = Counter(), set(), set()
     # A multi-node or multi-day export cannot prove an individual zero.
     for check in value.get("zeroChecks", []):
         view = check["before"]
         require(check["kind"] == "daily" and filters(view) == filters(check["after"])
-                and view.get("closed") is True and view["rowCount"] == 0,
+                and view.get("closed") is True and check["after"].get("closed") is True and view["rowCount"] == 0,
                 "Expected a closed, independently verified empty daily query")
         cells = request(scope, view, "daily")
-        require(len(cells) == 1 and not cells & zeros, "Expected one unique node and day")
+        require(len(cells) == 1 and not cells & zeros and closed_cells(view, cells),
+                "Expected one unique closed node and day")
         zeros.update(cells)
     # The last accepted local manifest carries prior loan pairs, including loans
     # removed by this export. Never extend the currently authorized store set.
@@ -198,16 +270,24 @@ def verify(value, root):
             links[day].append(active)
     current_links = []
     for report in value["reports"]:
-        kind, view = report["kind"], report["before"]
-        require(filters(view) == filters(report["after"]), "Source or filters changed")
+        kind, view, after = report["kind"], report["before"], report["after"]
+        daily = kind == "daily"
+        require(filters(view, omit_closure=daily) == filters(after, omit_closure=daily),
+                "Source or filters changed")
         cells = request(scope, view, kind)
         require(not covered[kind] & cells, "Overlapping export slices")
         covered[kind].update(cells)
-        if kind == "daily":
-            if value.get("workflow") and view.get("closed") is not True:
-                for cell in cells:
+        if daily:
+            confirmed = closed_cells(view, cells) & closed_cells(after, cells)
+            closed.update(confirmed)
+            if value.get("workflow"):
+                for cell in cells - confirmed:
                     pending[expected[cell], cell[1]] = "not_closed"
-            if view.get("closed") is True and len(cells) == 1 and view["rowCount"] == 0:
+            if report.get("deferred") is True:
+                require(len(cells) == 1 and not confirmed and not report.get("file"),
+                        "Only defer one unverified node and day")
+                continue
+            if confirmed and len(cells) == 1 and view["rowCount"] == 0:
                 zeros.update(cells)
         if not view["rowCount"] and not report.get("file"):
             continue
@@ -226,6 +306,7 @@ def verify(value, root):
             uid = expected[path, day]
             counts[path, day] += 1
             if row.get("status") == "未收档":
+                closed.discard((path, day))
                 pending[uid, day] = "not_closed"
             if kind == "loan":
                 source = root_path(home, {p for p, d in expected if day == d})
@@ -246,8 +327,11 @@ def verify(value, root):
     if departments:
         save(root / "department.json", departments)
     owners, employees = defaultdict(set), defaultdict(set)
-    for (_, external), entries in by_person.items():
+    for (day, external), entries in by_person.items():
         for uid, row in entries:
+            # Provisional rows cannot establish (or undermine) another day's identity.
+            if (uid, day) in pending or (row.get("homeStoreId", uid), day) in pending:
+                continue
             owner = (row.get("homeStoreId", uid), row["name"])
             owners[external].add(owner)
             employees[owner].add(external)
@@ -275,9 +359,10 @@ def verify(value, root):
         elif "daily" in required and cell not in ordinary and cell not in zeros:
             pending.setdefault((uid, day), "missing_daily")
         evidence[uid, day].append({
-            "path": path, "daily": ordinary[cell] if cell in covered["daily"] else None,
+            "path": path, "closed": cell in closed,
+            "daily": ordinary[cell] if cell in covered["daily"] and (not value.get("workflow") or cell in closed) else None,
             "loan": counts[cell] - ordinary[cell] if cell in covered["loan"] else None,
-            "zeroConfirmed": cell in zeros,
+            "zeroConfirmed": cell in zeros and cell in closed,
         })
     batches = []
     for day in dates(scope["window"]):
@@ -285,8 +370,10 @@ def verify(value, root):
         # a loan or its reversal. The official launcher handles transport chunks.
         for group in groups({uid for uid, d in stores if d == day}, links[day]):
             if any((uid, day) in pending for uid in group):
+                reason = ("linked_store_not_closed" if any(pending.get((uid, day)) == "not_closed" for uid in group)
+                          else "linked_store_pending")
                 for uid in group:
-                    pending.setdefault((uid, day), "linked_store_pending")
+                    pending.setdefault((uid, day), reason)
                 continue
             if not value.get("workflow"):
                 continue
@@ -312,7 +399,7 @@ def verify(value, root):
                   {"storeId": uid, "day": day, "count": len(rows[uid, day]), "references": refs[uid, day],
                    "coverage": evidence[uid, day],
                    "actualSeconds": sum(r["actualSeconds"] for r in rows[uid, day])
-                   if (rows[uid, day] or (uid, day) not in pending and "daily" in required)
+                   if (uid, day) not in pending and (rows[uid, day] or "daily" in required)
                    and all(r["actualSeconds"] is not None for r in rows[uid, day]) else None,
                    "gap": pending.get((uid, day))} for uid, day in sorted(stores)]}
     save(root / (digest(result) + ".manifest.json"), result)
@@ -321,7 +408,7 @@ def verify(value, root):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("operation", choices=["reserve", "recover", "verify"])
+    parser.add_argument("operation", choices=["preflight", "reserve", "recover", "verify"])
     parser.add_argument("input", type=Path)
     parser.add_argument("directory", type=Path)
     args = parser.parse_args()
@@ -332,8 +419,12 @@ def main():
         require(not any(p.is_symlink() for p in [root, *root.parents]), "Private directory required")
         root.mkdir(mode=0o700, parents=True, exist_ok=True)
         require(os.name == "nt" or not root.stat().st_mode & 0o077, "Private directory required")
-        result = (verify(value, root) if args.operation == "verify"
-                  else reserve(root, value, args.operation == "recover"))
+        if args.operation == "preflight":
+            result = preflight(root, value)
+        elif args.operation == "verify":
+            result = verify(value, root)
+        else:
+            result = reserve(root, value, args.operation == "recover")
         print(json.dumps(result))
         return 1 if result.get("gaps") else 0
     except ValidationError as error:

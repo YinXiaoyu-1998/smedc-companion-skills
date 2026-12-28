@@ -6,7 +6,7 @@ import tempfile
 import unittest
 
 from fixture import END, HEADERS, LOAN, SECOND, fixture, write
-from collect import dates, reserve, verify
+from collect import dates, preflight, reserve, verify
 from workbook import intervals, parse, seconds
 
 
@@ -53,6 +53,107 @@ class AttendanceTest(unittest.TestCase):
         self.assertEqual(len(batches), 2)
         for batch in batches:
             self.assertTrue(self.read_batch(batch)["days"][0]["rows"][0]["identityConflict"])
+
+    def test_mixed_daily_closures_isolate_the_open_store_day_and_provisional_identity(self):
+        value = fixture(self.root, second=True, observed="2027-01-04T03:45:00+08:00")
+        report = value["reports"][0]
+        paths = report["before"]["paths"]
+        days = dates(value["scope"]["window"])
+        write(self.root / "daily.xlsx", HEADERS, [
+            ["0002" if day == END and path == paths[0] else str(i), "员工" + str(i), path, day, None, None, 1]
+            for day in days for i, path in enumerate(paths)])
+        for view in (report["before"], report["after"]):
+            view.update(rowCount=14, closed=False, closures=[
+                {"path": p, "day": d, "closed": d != END or p != paths[0]} for p in paths for d in days])
+        self.assertEqual(preflight(self.root, {**report, "scope": value["scope"]})["action"], "reserve")
+        result = self.verified(value)
+        self.assertEqual(len(result["batches"]), 13)
+        self.assertEqual([(d["day"], d["gap"]) for d in result["days"] if d["gap"]], [(END, "not_closed")])
+        for batch in result["batches"]:
+            self.assertNotIn("identityConflict", self.read_batch(batch)["days"][0]["rows"][0])
+        # Expired, missing and changed closure evidence never upgrades another cell.
+        report["after"]["closures"].pop()
+        self.assertEqual(len(self.verified(value)["batches"]), 12)
+        for change in [{"day": "2027-02-02"}, {"path": "集团/丙店"}, {"closed": 1}, {}]:
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                bad = deepcopy(value)
+                entries = bad["reports"][0]["before"]["closures"]
+                entries.append({**entries[0], **change})
+                self.verified(bad)
+
+    def test_before_export_split_unverified_ranges_and_never_retrigger_parent(self):
+        value = fixture(self.root, second=True)
+        scope = value["scope"]
+        view = value["reports"][0]["before"]
+        view.update(closed=False, orgCodes=["001", "002"])
+        for store, code in zip(scope["stores"], view["orgCodes"]):
+            store["orgCodes"] = [code]
+        def query(part):
+            return {"workflow": True, "scope": scope, "kind": "daily",
+                    "requestedAt": value["observedAt"], "before": {**view, **part}}
+        initial = preflight(self.root, query({}))
+        self.assertEqual(initial["action"], "split")
+        prior, last = initial["queries"]
+        self.assertEqual([len(dates(q["window"])) for q in (prior, last)], [6, 1])
+        partial = query({"closures": [{"path": view["paths"][0], "day": END, "closed": True}]})
+        self.assertEqual(preflight(self.root, partial)["action"], "split")
+        with self.assertRaises(ValueError):
+            reserve(self.root, partial)
+        self.assertFalse(list(self.root.glob("*.request")))
+        self.assertEqual(len(preflight(self.root, query(prior))["queries"]), 2)
+        first, second = preflight(self.root, query(last))["queries"]
+        self.assertEqual(first["orgCodes"], ["001"])
+        self.assertEqual(second["orgCodes"], ["002"])
+        self.assertEqual(preflight(self.root, query(first))["action"], "defer")
+        self.assertEqual(preflight(self.root, query({**second, "closed": True}))["action"], "reserve")
+        self.assertTrue(reserve(self.root, query({**prior, "closed": True}))["trigger"])
+        with self.assertRaisesRegex(ValueError, "overlapping"):
+            preflight(self.root, query({}))
+        with self.assertRaisesRegex(ValueError, "overlapping"):
+            reserve(self.root, query({"closed": True}))
+        self.assertTrue(reserve(self.root, query({**second, "closed": True}))["trigger"])
+
+    def test_six_day_export_and_one_deferred_query_leave_the_seventh_day_unpublished(self):
+        value = fixture(self.root)
+        report = value["reports"][0]
+        scope = value["scope"]
+        days = dates(scope["window"])
+        for view in (report["before"], report["after"]):
+            view.pop("closed")
+        self.assertFalse(self.verified(value)["batches"])
+        prior, last = preflight(self.root, {**report, "scope": scope})["queries"]
+        write(self.root / "daily.xlsx", HEADERS,
+              [["0001", "甲一", "集团/甲店", day, None, None, 1] for day in days[:-1]])
+        for view in (report["before"], report["after"]):
+            view.update(prior, closed=True, rowCount=6)
+        deferred = {**last, "rowCount": 1, "companyRef": scope["companyRef"]}
+        value["reports"].append({"kind": "daily", "before": deferred, "after": deferred, "deferred": True})
+        result = self.verified(value)
+        self.assertEqual([b["day"] for b in result["batches"]], days[:-1])
+        latest = result["days"][-1]
+        self.assertEqual(latest["gap"], "not_closed")
+        self.assertIsNone(latest["coverage"][0]["daily"])
+        self.assertFalse(latest["coverage"][0]["zeroConfirmed"])
+        self.assertIsNone(latest["actualSeconds"])
+
+    def test_not_closed_holds_both_loan_sides_and_all_nodes_of_a_store(self):
+        value = fixture(self.root, second=True)
+        daily, loan = value["reports"][:2]
+        for view in (daily["before"], daily["after"]):
+            view.update(closed=False, closures=[{"path": p, "day": d, "closed": not (p == "集团/甲店" and d == END)}
+                                                for d in dates(view["window"]) for p in view["paths"]])
+        loan["before"]["rowCount"] = loan["after"]["rowCount"] = 1
+        write(self.root / "loan.xlsx", LOAN, [["0001", "甲一", "集团/甲店", "集团/乙店",
+              END, "21:00-02:00", "21:00-02:00", 5]])
+        result = self.verified(value)
+        self.assertEqual(len(result["batches"]), 12)
+        self.assertEqual({d["gap"] for d in result["days"] if d["day"] == END},
+                         {"not_closed", "linked_store_not_closed"})
+        stores = value["scope"]["stores"]
+        stores[0]["paths"].extend(stores.pop()["paths"])
+        loan.pop("file")
+        loan["before"]["rowCount"] = loan["after"]["rowCount"] = 0
+        self.assertEqual(len(self.verified(value)["batches"]), 6)
 
     def test_multi_node_gap_requires_a_closed_independent_zero(self):
         value = fixture(self.root)

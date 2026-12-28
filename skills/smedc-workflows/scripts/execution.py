@@ -177,10 +177,23 @@ def plan(value):
             raise ValueError("Completed work has unfinished dependencies")
         item["state"] = states[item["id"]]
     runnable = [t for t in tasks if t["state"] == "pending" and all(satisfied(d) for d in t["dependsOn"])]
-    return {
+    result = {
         "schemaVersion": 1, "runId": run_id, "bindingHash": binding,
         "email": {"state": "not_applicable", "reason": "WORKFLOW_EMAIL_DISABLED"},
         "tasks": tasks, "next": runnable[0] if runnable else None,
         "remaining": sum(s not in terminal for s in states.values()),
         "blocked": blocked, "readyToSummarize": all(s in terminal for s in states.values()),
     }
+    waiting = {t["id"] for t in tasks if t.get("awaitingClosure")}
+    if (waiting and not run.get("leaseLost") and not (run.get("summary") or {}).get("unresolved")
+            and {key for key, state in states.items() if state not in terminal} == waiting | {"attendance/cleanup"}
+            and not any(a["state"] in ("intent", "unknown", "failed") for a in value.get("attendanceActions", []))):
+        # No action was claimed for these gaps. Preserve original business
+        # observations separately and do not expose employee or store details.
+        result["readyForPartial"] = True
+        result["partialSummary"] = {
+            "phase": "finished", "status": "partial", "cleanup": "retained",
+            "unresolved": [{"code": "WORKFLOW_SOURCE_UNAVAILABLE",
+                            "nextStep": "[attendance:not_closed] 日结收档尚未确认，保留原结果，随下一次定时任务复查。"}],
+        }
+    return result

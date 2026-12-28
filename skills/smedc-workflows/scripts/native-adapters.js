@@ -882,6 +882,19 @@
       controlVersion: current.controlVersion,
     };
   }
+  function closurePartial(summary) {
+    const issue = summary?.unresolved?.[0];
+    return summary?.status === "partial" && summary.phase === "finished" &&
+      summary.cleanup === "retained" && summary.unresolved?.length === 1 &&
+      summary.observations?.every((item) => ["confirmed", "observed_zero"].includes(item.status)) &&
+      issue?.code === "WORKFLOW_SOURCE_UNAVAILABLE" && !issue.actionId &&
+      issue.nextStep?.startsWith("[attendance:not_closed] ");
+  }
+  async function verifyClosureActions(session) {
+    const actions = await recoverActions(session, async () => {});
+    if (actions.unresolved || actions.failed)
+      throw new Error("Reconcile outstanding actions before deferring attendance");
+  }
   // A missing local checkpoint is not evidence that the central run is new.
   async function recoverRun(input) {
     const current = await getWorkflow({
@@ -932,6 +945,18 @@
     if (unfinished.length > 1)
       throw new Error("Multiple unfinished runs require reconciliation");
     const run = unfinished[0];
+    // Only a finished, closure-only partial is terminal for the same window.
+    // All other partials retain their original recovery path.
+    if (!run && !input.backfill && input.workflowType === "meituan-daily-ingestion" &&
+        latestForWindow?.finishedAt && latestForWindow.status === "partial" &&
+        latestForWindow.snapshot.lecaiWindow) {
+      const { summary } = await completeSummary(latestForWindow);
+      if (closurePartial(summary)) {
+        await verifyClosureActions({ workflowId: input.workflowId, runId: latestForWindow.id });
+        return { alreadyCompleted: true, workflowId: input.workflowId, runId: latestForWindow.id,
+          snapshot: latestForWindow.snapshot, summary, finishedAt: latestForWindow.finishedAt };
+      }
+    }
     if (
       !run &&
       !input.backfill &&
@@ -2396,6 +2421,21 @@
     }
   }
   async function closeRun(session, summary) {
+    if (session.snapshot?.lecaiWindow && closurePartial(summary)) {
+      if (session.leaseLost) throw new Error("Resume the original run before finish");
+      await verifyClosureActions(session);
+      try {
+        await writeSummary(session, summary, "finish");
+      } catch (error) {
+        if (error.code) throw error;
+        // A timeout can follow a committed finish. Read the same run, never resend.
+      }
+      const saved = await readSummary(session);
+      if (!saved.finishedAt || saved.installationId !== session.installationId ||
+          saved.status !== "partial" || summaryDigest(saved.summary) !== summaryDigest(summary))
+        throw new Error("Reconcile attendance finish before releasing the local lock");
+      return saved;
+    }
     const delivery = session.snapshot?.configuration?.wecomDelivery;
     if (summary.status === "succeeded" && delivery?.enabled && delivery.mode === "server") {
       const { run } = await weeklyRunStatus(session);

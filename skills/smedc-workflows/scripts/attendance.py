@@ -55,6 +55,7 @@ def validated_manifest(run, path):
             continue
         nodes = entry["coverage"]
         if ([n["path"] for n in nodes] != paths[entry["storeId"]]
+                or any(n.get("closed", True) is not True for n in nodes)
                 or any(type(n[k]) is not int or n[k] < 0 for n in nodes for k in ("daily", "loan"))
                 or any(n["zeroConfirmed"] is not (n["daily"] == 0) for n in nodes)
                 or sum(n["daily"] + n["loan"] for n in nodes) != entry["count"]):
@@ -182,19 +183,24 @@ def add_tasks(value, add, blocked):
                     blocked[f"attendance/{day}/{uid}"] = "Reconcile original attendance action"
     outstanding = set(expected) - verified.keys()
     remaining = outstanding - reserved
-    to_collect = remaining - resume.keys()
+    # Reuse a verified local batch, and never repeat an export to resolve a
+    # closing-time gap. The next scheduled run will read a new rolling window.
+    deferred = {(d["storeId"], d["day"]) for d in manifest["days"]
+                if d["gap"] in {"not_closed", "linked_store_not_closed"}} if manifest else set()
+    prepared = {(uid, b["day"]) for b in manifest["batches"] for uid in b["storeIds"]} if manifest else set()
+    to_collect = remaining - prepared - deferred
     collect = add("attendance/collect", "collect_attendance", scope, applicable=bool(to_collect))
     collect["pendingStoreDays"] = [{"storeId": uid, "day": day} for uid, day in sorted(to_collect)]
     add("attendance/validate", "validate_attendance", scope, ["attendance/collect"], bool(to_collect))
-    if remaining:
+    if remaining - deferred:
         from lecai import verify_scope
         try:
-            verify_scope(value, scope, remaining)
+            verify_scope(value, scope, remaining - deferred)
         except (KeyError, TypeError, ValueError):
             reason = "Refresh the assigned Lecai session and verify selected store paths and codes"
             if to_collect and "attendance/collect" not in value.get("progress", {}).get("completed", {}):
                 blocked["attendance/collect"] = reason
-            for uid, day in remaining:
+            for uid, day in remaining - deferred:
                 blocked[f"attendance/{day}/{uid}"] = reason
     if manifest:
         for entry in manifest["days"]:
@@ -212,6 +218,8 @@ def add_tasks(value, add, blocked):
         task = add(key, "import_attendance", {"storeName": name, "storeId": uid, "day": day,
                                              "companyRef": scope["companyRef"]},
                    ["attendance/validate"] if (uid, day) in to_collect else [], (uid, day) in outstanding)
+        if (uid, day) in deferred and (uid, day) in remaining:
+            task["awaitingClosure"] = True
         if (uid, day) in resume and (uid, day) in remaining:
             task["resumeActionId"] = resume[uid, day]
         if (uid, day) in verified:
