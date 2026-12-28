@@ -19,15 +19,17 @@ class LecaiDiscovery(unittest.TestCase):
         self.previous = {"capability": "meituan_erp", "status": "ready", "nextStep": "", "checkedAt": now}
         self.status = {"workflowType": "meituan-daily-ingestion", "workflowId": "wf",
                        "assignedInstallationId": "mac", "observedAt": now, "installations": [{
-                           "installationId": "mac", "workflowPackageVersion": "1.4.1", "launcherVersion": "0.41.0",
+                           "installationId": "mac", "version": 7, "workflowPackageVersion": "1.4.1", "launcherVersion": "0.41.0",
                            "state": "paused", "firstRunVerification": "verified",
-                           "readinessChecks": [self.previous, {"capability": "lecai", "status": "needs_login"}]}]}
+                           "readinessChecks": [self.previous, {"capability": "lecai", "status": "needs_login",
+                                                            "checkedAt": "2001-01-01T00:00:00Z"}]}]}
         self.args = {"status": self.status, "installationId": "mac", "observation": self.observation}
 
     def test_manual_read_before_configuration_uses_only_visible_organization_nodes(self):
         request = prepare(self.args)
         operation = request["operation"]
         self.assertEqual(operation["firstRunVerification"], "verified")
+        self.assertEqual(operation["expectedVersion"], 7)
         self.assertEqual(operation["checks"][0], self.previous)
         self.assertEqual(len(operation["checks"]), 2)
         actual = operation["lecaiDiscovery"]
@@ -41,6 +43,10 @@ class LecaiDiscovery(unittest.TestCase):
         logged_out = prepare(self.args)["operation"]
         self.assertNotIn("lecaiDiscovery", logged_out)
         self.assertEqual(logged_out["checks"][1]["status"], "needs_login")
+        self.assertEqual(logged_out["expectedVersion"], 7)
+        self.status["installations"][0]["readinessChecks"][1]["checkedAt"] = self.status["observedAt"]
+        with self.assertRaisesRegex(ValueError, "newer"):
+            prepare(self.args)
 
     def test_malformed_directory_and_unassigned_or_stale_readback_fail_closed(self):
         for change in ({"type": "法人公司"}, {"code": "001"}, {"path": "集团/1/分店"},

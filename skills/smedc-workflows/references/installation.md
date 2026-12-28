@@ -12,7 +12,7 @@ SMEDC 基础接入的专属 Node 运行时、批准的 Launcher 版本和启动�
 
 需要工作簿、文档或表格生成的任务仍使用宿主提供的 Node.js（例如宿主依赖发现工具返回的路径）和库构建；禁止调用 SMEDC 专属 Node 代替宿主 Node，也不得把专属 Node 加入 PATH 供任意工作流复用。缺少宿主 Node、工作簿库或其他所选依赖只影响对应任务，其他已获得授权且可独立验证的阶段继续；不得因此重装、升级或回退 SMEDC Launcher。企微 CLI、Python 和浏览器能力同样按所选任务单独核对。
 
-从当前宿主发现七个官方工作流工具。用 `query_enterprise_workflows` 读取配置。首次发现传 `{"query":{"mode":"list"}}`，可在 `query` 内加 `enterpriseKey` 筛选企业、用 `limit` 控制页长。有 `nextCursor` 时，以相同筛选条件将其作为下一页的 `cursor`。读取单个工作流配置传 `{"query":{"mode":"detail","enterpriseKey":"demo","workflowType":"weekly-business-report"}}`，其中标识取自实时目录。查看安装、运行和迁移状态用 `get_workflow_status`。
+从当前宿主发现七个官方工作流工具。用 `query_enterprise_workflows` 读取配置。首次发现传 `{"query":{"mode":"list"}}`，可在 `query` 内加 `enterpriseKey` 筛选企业、用 `limit` 控制页长。有 `nextCursor` 时，以相同筛选条件将其作为下一页的 `cursor`。读取单个工作流配置传 `{"query":{"mode":"detail","enterpriseKey":"demo","workflowType":"weekly-business-report"}}`，其中标识取自实时目录。查看安装、运行和迁移状态用 `get_workflow_status`。当前包核实本机官方 launcher 不低于 0.40.0 时，为列表和详情的 query 以及状态工具和 record_workflow_action 的 get 请求顶层参数逐页添加 `lecaiAware:true`。旧版本和未核实版本省略该字段，按服务能力 1.2.0 保留原流程。
 
 安装前确认当前批准 launcher 满足 manifest 要求，列表返回与 manifest 匹配的实时服务 `capability` 及官方 `setupUrl`。若报 `WORKFLOW_VERSION_INCOMPATIBLE`，按核心 Skill 更新 launcher 和工作流，并核对服务能力版本后重新检查。管理员在官方“自动任务”页为所选业务企业复用或一次保存任务设置。不要拼组织 URL。普通账号不能登记、运行或借 admin 代理读取数据；每项业务读取仍需对应类别、门店及密级权限。
 
@@ -40,7 +40,7 @@ SMEDC 基础接入的专属 Node 运行时、批准的 Launcher 版本和启动�
 
 - wecom_cli / wecom_identity / wecom_targets：仅 host 模式的自然周驾驶舱在启用企微或管理员主动准备该渠道时检查。按[企业微信](wecom.md)核对独立机器人授权、官方 CLI／Skill 及已选目标。`wecomDelivery.mode=server` 不检查这些本机能力，调用 `workflow.py readiness` 时传 `wecomMode:"server"`；它只读 workflow 详情的 `serverWecomDiscovery`，不需要本机 CLI、Secret 或近期会话。企微依赖失败不阻塞本地报告。入库和评价的企微通知均由服务端处理，不检查本机企微能力。
 
-通过 `manage_workflow_installation` register / record_checks 保存随机非秘密 installationId、设备别名、包版本和真实检查。`firstRunVerification:not_run`；完成实际运行后才能记录 verified / partial / failed。不要为检查发送测试邮件或发布顾客回复。
+通过 `manage_workflow_installation` register / record_checks 保存随机非秘密 installationId、设备别名、包版本和真实检查。新版每日任务登记检查时带回最新安装的 `expectedVersion`，保留其他检查及其原时间。如版本冲突，先重新读回并核对期间发生的检查，不能套用新版本号强行覆盖。`firstRunVerification:not_run`；完成实际运行后才能记录 verified / partial / failed。不要为检查发送测试邮件或发布顾客回复。
 
 ## 实际宿主安装
 

@@ -989,11 +989,20 @@
     };
     const hours = (value) => measured(value) ? num(value / 3600) : '—';
     const issues = (items) => items.map((w) => esc(warnings[w] || w)).join('、');
+    function attendanceLabel(row, flags, unit = '人') {
+      if (!(row.unknownPeople > 0 || (row.unknownPeople == null && flags.includes('unknown_hours')))) return '';
+      const subtotal = measured(row.seconds) ? '已核实小计 · ' : '';
+      return subtotal + '工时未知' + (row.unknownPeople > 0 ? ' ' + num(row.unknownPeople, 0) + ' ' + unit : '');
+    }
+    const department = (r) => r.unassigned ? '待归属' :
+      groups[0].byDepartment ? (r.departmentName ?? '待归属') :
+      groups[0].filteredDepartments ? '所选部门小计' : '整店';
     const records = groups.flatMap((g) => g.rows.filter((r) => !store || r.store === store));
     const totals = groups.filter((g) => !store || g.stores.length === 1).map((g) => {
       const t = g.totals;
       const label = g.stores.join('、') + ' · ' + coverage[t.coverage] + ' · 可用 ' + t.availableStoreDays + '/' + t.storeDays + ' 店日';
-      return `<h2>${esc(label)}</h2>` + kpis([
+      const note = attendanceLabel(t, g.warnings, '人日');
+      return `<h2>${esc(label)}${note ? ' · ' + note : ''}</h2>` + kpis([
         ['每工时销售额', num(t.salesPerHour) + ' 元', num(t.sales) + ' 元销售额'],
         ['每工时订单量', num(t.ordersPerHour) + ' 单', num(t.orders, 0) + ' 单'],
         ['人均销售额', num(t.salesPerPerson) + ' 元', hours(t.seconds) + ' 工时'],
@@ -1014,12 +1023,13 @@
     let page = memory.page;
     function paint() {
       listStates.set(lastRoute, { page, query: input.value });
-      const matching = records.filter((r) => [r.store, r.day, r.departmentName, r.bucket].some(
+      const matching = records.filter((r) => [r.store, r.day, department(r), r.bucket].some(
         (v) => String(v ?? '').includes(input.value.trim())));
       const cards = matching.slice(page * 12, page * 12 + 12).map((r) => [
-        [esc(r.store), esc(r.day), groups[0].byDepartment ? esc(r.departmentName ?? '待归属') : '整店',
+        [esc(r.store), esc(r.day), esc(department(r)),
          r.bucket === 'day' ? '全天' : esc(r.bucket)].join(' · '),
-        coverage[r.coverage], r.source === 'native' ? '自有' : '乐才', num(r.salesPerHour), num(r.ordersPerHour),
+        [coverage[r.coverage], attendanceLabel(r, r.warnings)].filter(Boolean).join(' · '),
+        r.source === 'native' ? '自有' : '乐才', num(r.salesPerHour), num(r.ordersPerHour),
         num(r.salesPerPerson), num(r.ordersPerPerson), num(r.sales), num(r.orders, 0),
         ...(r.warnings.includes('missing_attendance') ? Array(8).fill('—') : [
           hours(r.seconds), num(r.people, 0), hours(r.plannedSeconds), hours(r.dueSeconds), hours(r.locatedSeconds),

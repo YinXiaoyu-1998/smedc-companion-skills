@@ -65,7 +65,7 @@ def fixture(root, *, corrected=False, second=False, store=STORE, company="lc-01"
            [path + "/小时工", "实际出勤时长", *([4] * 7), 28]], total=False)
     reports = []
     for kind, count in [("daily", len(rows)), ("loan", 0), ("department", 2)]:
-        filters = {**view, "rowCount": count}
+        filters = {**view, "rowCount": count, **({"closed": True} if kind == "daily" else {})}
         reports.append({"kind": kind, "before": filters, "after": deepcopy(filters),
                         "file": str(root / (kind + ".xlsx"))})
     return {"workflow": True, "scope": scope, "reports": reports,

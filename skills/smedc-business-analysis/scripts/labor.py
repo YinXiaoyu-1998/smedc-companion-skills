@@ -40,6 +40,10 @@ def metrics(row, fields):
     if row["coverage"] not in {"complete", "partial", "unavailable"}:
         raise ValueError("Invalid labor coverage")
     output = {"coverage": row["coverage"]}
+    if "unknownPeople" in row:
+        if type(row["unknownPeople"]) is not int or row["unknownPeople"] < 0:
+            raise ValueError("Invalid missing-hours count")
+        output["unknownPeople"] = row["unknownPeople"]
     for key in fields:
         value = row[key]
         if value is not None and type(value) not in (int, Decimal):
@@ -83,7 +87,9 @@ def summaries(plan, report, responses):
             warnings.update(data["warnings"])
             cursor = data["nextCursor"]
             for row in data["rows"]:
-                key = tuple(row[k] for k in ("storeId", "day", "departmentId", "bucket"))
+                # A filtered subtotal and its separate unattributed row can
+                # share a null department ID in the same store/day/bucket.
+                key = (row["storeId"], row["day"], row["departmentId"], row["bucket"], row.get("unassigned", False))
                 if (key in keys or row["storeId"] not in store_ids or row["source"] not in ("lecai", "native")
                         or not query["startDate"] <= row["day"] <= query["endDate"]
                         or (not query["byDepartment"] and row["departmentId"] is not None)
@@ -91,6 +97,10 @@ def summaries(plan, report, responses):
                     raise ValueError("Unexpected or duplicate labor aggregate")
                 keys.add(key)
                 projection = metrics(row, METRICS + EXTRA)
+                if "unassigned" in row:
+                    if type(row["unassigned"]) is not bool:
+                        raise ValueError("Invalid department attribution")
+                    projection["unassigned"] = row["unassigned"]
                 for field in ("day", "source", "version", "bucket", "departmentName"):
                     if not isinstance(row[field], str) and not (field == "departmentName" and row[field] is None):
                         raise ValueError("Invalid labor label")
@@ -108,6 +118,7 @@ def summaries(plan, report, responses):
             if totals["storeDays"] != days * len(visible) or totals["availableStoreDays"] > totals["storeDays"]:
                 raise ValueError("Workforce totals exceed the visible scope")
             blocks.append({"grain": query["grain"], "byDepartment": query["byDepartment"],
+                           **({"filteredDepartments": True} if query.get("departmentIds") else {}),
                            "stores": sorted(visible), "rows": rows, "warnings": sorted(warnings),
                            "totals": metrics(totals, METRICS + ("storeDays", "availableStoreDays"))})
     return blocks

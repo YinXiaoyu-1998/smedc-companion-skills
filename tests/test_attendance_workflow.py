@@ -12,7 +12,7 @@ ROOT = Path(__file__).resolve().parents[1]
 FLOW = ROOT / "skills/smedc-workflows"
 DOWNLOAD = ROOT / "skills/smedc-download-lecai-attendance"
 sys.path.insert(0, str(FLOW / "scripts"))
-from attendance import intent
+from attendance import action_id, intent
 from execution import plan
 from installation import install
 from lifecycle import cleanup
@@ -111,6 +111,38 @@ class AttendanceWorkflow(unittest.TestCase):
         Path(prepared["args"]["file"]["path"]).write_text("{}")
         with self.assertRaisesRegex(ValueError, "changed"):
             intent(args)
+
+    def test_resume_only_same_verified_file_after_recovery(self):
+        self.fixture()
+        batch = self.manifest["batches"][-1]
+        base = {**self.live, "run": self.run, "manifestPath": self.manifest_path,
+                "attendanceManifest": self.manifest_path, "sourceHash": batch["sourceHash"]}
+        prepared = intent(base)
+        original = {**prepared["intent"], "runId": "r"}
+        key = "attendance/" + batch["day"] + "/" + batch["storeIds"][0]
+        for state, receipt, allowed in [
+            ("failed", {"state": "failed", "evidence": "request_rejected"}, True),
+            ("intent", None, True), ("intent", {"state": "unknown"}, False),
+            ("unknown", None, False), ("failed", {"state": "failed", "evidence": "transport_unknown"}, False),
+        ]:
+            with self.subTest(state=state, receipt=receipt):
+                action = {**original, "state": state, "receipt": receipt}
+                args = {**base, "attendanceActions": [action]}
+                task = next(t for t in plan(args)["tasks"] if t["id"] == key)
+                if allowed:
+                    self.assertEqual(task["resumeActionId"], original["actionId"])
+                    self.assertEqual(task["state"], "pending")
+                    self.assertEqual(task["dependsOn"], [])
+                    self.assertEqual(intent(args), prepared)
+                    with self.assertRaisesRegex(ValueError, "Reconcile"):
+                        intent({**args, "run": {**self.run, "leaseLost": True}})
+                    action["identity"] = {**action["identity"], "sourceHash": "a" * 64}
+                    action["actionId"] = action_id("r", action["identity"])
+                    self.assertIn(key, plan(args)["blocked"])
+                else:
+                    self.assertEqual(task["state"], "blocked")
+                with self.assertRaisesRegex(ValueError, "Reconcile"):
+                    intent(args)
 
     def test_selected_dependency_and_readiness_do_not_change_legacy_requirements(self):
         options = {"sourceRevision": "a" * 40, "sourceSkillsRoot": ROOT / "skills",

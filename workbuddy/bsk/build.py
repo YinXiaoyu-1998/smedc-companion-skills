@@ -237,7 +237,7 @@ description: >-
    服务端企微（冻结的 `wecomDelivery.mode=server`）在 verify_final 后用同一最终 HTML 的摘要走原生
    `manage_workflow_run.handoff_weekly`，读回 `wecomHandoff`；不依赖本机企微 CLI。旧 `host` 模式在
    WorkBuddy 不执行，应转交已验证的 Codex 安装。
-7. 手动[读取乐才门店](references/lecai.md)不要求已启用乐才，不另开任务。乐才考勤仅按中央定时日轮的 lecaiWindow 和 [同轮规则](references/execution.md)执行。核对本机乐才登录、完整下载、工作簿依赖及原生 manage_workforce 能力。缺项只阻塞乐才，不宣称已通过宿主实测。
+7. 核实本机官方 launcher 不低于 0.40.0 后，列表、详情与状态查询按 `workbuddy/WORKFLOWS.md` 声明 lecaiAware。手动[读取乐才门店](references/lecai.md)不要求已启用乐才，不另开任务。乐才考勤仅按中央定时日轮的 lecaiWindow 和 [同轮规则](references/execution.md)执行。核对本机乐才登录、完整下载、工作簿依赖及原生 manage_workforce 能力。缺项只阻塞乐才，不宣称已通过宿主实测。
 8. 每日入库及评价新稿的企微投递读 [企业微信](references/wecom.md)。自动任务按中央业务设置运行。按采集范围入库。只有启用自动回复的白名单门店可拟稿、列入新稿通知和自动发布，其他门店不提醒审批。
 
 用户只问“装好了吗”或“今天跑了吗”时，先查本机任务和中央记录，不试跑、不重装。按所问任务说明当前设备是否已登记、日程是否启用、最近一次实际运行结果。缺项指出在哪台电脑或哪个设置页补什么。已交给服务端的通知按回执区分待投递和企微已受理，不推断已读。

@@ -4,11 +4,11 @@
 
 ## 从当前会话读取
 
-1. 核对官方工作流详情、当前登录权限、本机安装锁及指定电脑。只支持原每日入库工作流包 1.4.0 起的兼容版本、已批准的 launcher 0.40.0 或更新版本、服务能力 1.3.0 起且 `lecai:true`。不接管别的电脑。未登记或版本不够时提示先更新原任务。
+1. 核对官方工作流详情、当前登录权限、本机安装锁及指定电脑。只支持原每日入库工作流包 1.4.0 起的兼容版本、已批准的 launcher 0.40.0 或更新版本、列表与详情在 query 中传 `lecaiAware:true`，服务能力 1.3.0 起且 `lecai:true`。不接管别的电脑。未登记或版本不够时提示先更新原任务。
 2. 按[宿主浏览器指引](browser.md)使用指定电脑上乐才的实际登录会话。登录过期、验证码由本人处理，不转移凭据。右上角登录人仅供本机辨认，默认省略。禁止采集员工名单、身份证件、工号、电话、密码、Cookie 或整个网页。
 3. 进入乐才「我的应用 → 人事 → 组织管理 → 组织架构」。逐层展开，核对可见节点及是否仍有分页。逐个进入可能的门店节点，确认**组织类型为门店**，读取文字组织编码（保留前导零），悬停组织名读出完整路径。路径根段是来源企业，法人公司字段不参与识别。逐个展开下属班组，悬停取得完整子路径。路径使用斜线连接原始各段，不凭简称拼接。未证实的节点不冒充门店。
 4. 进入「假勤管理 → 日结清单」，展开可见门店树，按完整路径与组织架构逐个核对，清除筛选残留。本步骤不点击导出。日结树中的每个候选必须有唯一的门店路径和组织编码。末段同名时保留各自完整路径，绝不按显示名猜选。不同企业、重复编码、父子重叠、缺少节点或班组无法确认时停下核对。没有可见门店时报告权限缺项。
-5. 读取结束后取本次 UTC 时间（以 Z 结尾），接着读取 `get_workflow_status({workflowId,limit:1})` 的最新结果。历史候选和过去的 ready 仅表示当时读取成功，不能声称当前仍登录。
+5. 读取结束后取本次 UTC 时间（以 Z 结尾），接着读取 `get_workflow_status({workflowId,limit:1,lecaiAware:true})` 的最新结果。历史候选和过去的 ready 仅表示当时读取成功，不能声称当前仍登录。
 
 ## 提交一次并读回
 
@@ -26,7 +26,7 @@
 
 组织与日结树可见范围不同，以已核对的日结可见门店为准。可选 operatorName 仅限当前登录人显示名，用于说明本次读取，不能作为绑定条件。确实无法登录时只传 `{discoveredAt,status:"needs_login"}`。权限不足用 permission_denied，无法核实用 unavailable，不带旧目录，不更新旧目录时间。
 
-- 运行 `python3 scripts/workflow.py lecai-discovery --input INPUT_JSON --output PREPARED_JSON`。脚本在本地核对时间、门店类型、路径、编码、部门、容量和指定安装，构造唯一的 `manage_workflow_installation` 请求。保留其余 checks 和 firstRunVerification。使用真实状态和时刻，不能重写旧检查时间。
+- 运行 `python3 scripts/workflow.py lecai-discovery --input INPUT_JSON --output PREPARED_JSON`。脚本在本地核对时间、门店类型、路径、编码、部门、容量和指定安装，构造唯一的 `manage_workflow_installation` 请求。成功与失败都必须把本次读回的 installation.version 作为 operation.expectedVersion，保留其余 checks 和 firstRunVerification。过期、重复或版本冲突的观测不能覆盖已有结果。使用真实状态和时刻，不能重写旧检查时间。
 - Codex 将输出对象作为 prepared 调用 `native.refreshLecai({workflowId,installationId,prepared})`。WorkBuddy 通过原生工具比对刚才的安装和其他检查仍一致后调用 `manage_workflow_installation(prepared)`，确认安装与检查时刻一致，再以相同企业及每日任务调用 `query_enterprise_workflows` 的 detail。核对返回的 lecaiDiscovery 所属指定安装、本次读取时间、企业和各店路径、编码、班组均一致。companyRef 仅采用服务返回值，不由代理生成。其他检查已变化时先重新读取状态并重新构造，结果未知先查原检查和候选回执。
 - 手动读取后仅告知读取时间、企业、可见门店数量和在“自动任务”中选择门店的入口。尚未验证实际导出或入库时不作相应承诺。日常使用下节规则，禁用时不要求登录。
 

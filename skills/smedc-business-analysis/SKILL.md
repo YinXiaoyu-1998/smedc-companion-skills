@@ -249,7 +249,7 @@ Do not delete durable evidence before the user has the report. Do not use broad 
 
 ## 本地人效与驾驶舱
 
-用户要求人效时，先按当前登录调用 `query_workforce` 的 `{request:{action:"context"}}`，核对业务企业、正式门店及经营范围。单独分析用 `{request:{action:"labor_efficiency",enterpriseKey,storeIds,startDate,endDate,grain:"day",byDepartment:false}}`，按需要改用 `half_hour`、`hour`、`meal` 及部门分组。多页只沿服务返回的 nextCursor 继续，无权数据不推算。使用服务的 totals 与 rows 原值。人日、订单跨部门或时间段不能累加。整店营业额与报告的订单营业收入分开。比较前先核对版本、覆盖、未归属销售和工时、缺卡及订单差额。部分覆盖不做完整排名，空值不补零。
+用户要求人效时，先按当前登录调用 `query_workforce` 的 `{request:{action:"context"}}`，核对业务企业、正式门店及经营范围。单独分析用 `{request:{action:"labor_efficiency",enterpriseKey,storeIds,startDate,endDate,grain:"day",byDepartment:false}}`，按需要改用 `half_hour`、`hour`、`meal` 及部门分组。多页只沿服务返回的 nextCursor 继续，无权数据不推算。使用服务的 totals 与 rows 原值。人日、订单跨部门或时间段不能累加。整店营业额与报告的订单营业收入分开。比较前先核对版本、覆盖、未归属销售和工时、缺卡及订单差额。部分覆盖不做完整排名，空值不补零。工时全未知时人数与工时均显示“—”。部分已知时注明“已核实小计”，按 unknownPeople 列出未知人数及汇总人日。确认零值才显示 0。unassigned 为真时单列待归属，筛选部门时保留此行，沿用服务端合计和比率。
 
 仅在明确需要本机查看时为周、月驾驶舱增加此部分。
 

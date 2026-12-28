@@ -94,9 +94,14 @@ def prepare(value):
     observation = value["observation"]
     stamp = observation["discoveredAt"]
     fresh(stamp, datetime.fromisoformat(status["observedAt"]))
+    check(type(row.get("version")) is int and 0 <= row["version"] <= 4294967295, "Read the current installation version")
+    for previous in row["readinessChecks"]:
+        if previous["capability"] == "lecai":
+            check(datetime.fromisoformat(stamp) > datetime.fromisoformat(previous["checkedAt"]),
+                  "Read a newer Lecai observation")
     checks = [c for c in row["readinessChecks"] if c["capability"] != "lecai"]
     operation = {"kind": "record_checks", "installationId": installation_id, "checks": checks,
-                 "firstRunVerification": row["firstRunVerification"]}
+                 "expectedVersion": row["version"], "firstRunVerification": row["firstRunVerification"]}
     state = observation.get("status", "ready")
     if state == "ready":
         operation["lecaiDiscovery"] = discover(observation)

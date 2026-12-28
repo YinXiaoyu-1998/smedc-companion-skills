@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Private local export journal and verifier. Browser interactions stay with the host."""
-from collections import defaultdict
+from collections import Counter, defaultdict
 from datetime import date, datetime, timedelta
 from decimal import Decimal
 from hashlib import sha256
@@ -172,7 +172,17 @@ def verify(value, root):
     observed = datetime.fromisoformat(value["observedAt"])
     require(observed.tzinfo, "Observation offset required")
     by_person, links = defaultdict(list), defaultdict(list)
-    ordinary, pending = set(), {}
+    ordinary, pending = Counter(), {}
+    counts, zeros = Counter(), set()
+    # A multi-node or multi-day export cannot prove an individual zero.
+    for check in value.get("zeroChecks", []):
+        view = check["before"]
+        require(check["kind"] == "daily" and filters(view) == filters(check["after"])
+                and view.get("closed") is True and view["rowCount"] == 0,
+                "Expected a closed, independently verified empty daily query")
+        cells = request(scope, view, "daily")
+        require(len(cells) == 1 and not cells & zeros, "Expected one unique node and day")
+        zeros.update(cells)
     # The last accepted local manifest carries prior loan pairs, including loans
     # removed by this export. Never extend the currently authorized store set.
     for pair in value.get("previousLinks", []):
@@ -193,6 +203,12 @@ def verify(value, root):
         cells = request(scope, view, kind)
         require(not covered[kind] & cells, "Overlapping export slices")
         covered[kind].update(cells)
+        if kind == "daily":
+            if value.get("workflow") and view.get("closed") is not True:
+                for cell in cells:
+                    pending[expected[cell], cell[1]] = "not_closed"
+            if view.get("closed") is True and len(cells) == 1 and view["rowCount"] == 0:
+                zeros.update(cells)
         if not view["rowCount"] and not report.get("file"):
             continue
         book = parse(report["file"], kind)
@@ -208,6 +224,9 @@ def verify(value, root):
             path = root_path(row["path"], view["paths"])
             require((path, day) in cells, "Unexpected store-day")
             uid = expected[path, day]
+            counts[path, day] += 1
+            if row.get("status") == "未收档":
+                pending[uid, day] = "not_closed"
             if kind == "loan":
                 source = root_path(home, {p for p, d in expected if day == d})
                 home_uid = expected[source, day]
@@ -217,7 +236,7 @@ def verify(value, root):
                 if home_uid == uid:
                     pending[uid, day] = "ambiguous_loan"
             else:
-                ordinary.add((uid, day))
+                ordinary[path, day] += 1
                 if row.get("attendancePath") and "/" in row["attendancePath"]:
                     if not any((row["attendancePath"] == p or row["attendancePath"].startswith(p + "/"))
                                and owner == uid and day == d for (p, d), owner in expected.items()):
@@ -247,24 +266,23 @@ def verify(value, root):
             rows[uid, day].append(row)
     required = {"daily", "loan"} if value.get("workflow") else {r["kind"] for r in value["reports"]}
     require(required, "Report selection required")
-    for cell, uid in expected.items():
+    evidence = defaultdict(list)
+    require(zeros <= covered["daily"] and not zeros.intersection(ordinary), "Contradictory daily evidence")
+    for cell, uid in sorted(expected.items()):
+        path, day = cell
         if any(cell not in covered[k] for k in required):
-            pending[uid, cell[1]] = "missing_slice"
-    for uid, day in stores:
-        if "daily" in required and (uid, day) not in ordinary:
-            pending[uid, day] = "missing_daily"
+            pending[uid, day] = "missing_slice"
+        elif "daily" in required and cell not in ordinary and cell not in zeros:
+            pending.setdefault((uid, day), "missing_daily")
+        evidence[uid, day].append({
+            "path": path, "daily": ordinary[cell] if cell in covered["daily"] else None,
+            "loan": counts[cell] - ordinary[cell] if cell in covered["loan"] else None,
+            "zeroConfirmed": cell in zeros,
+        })
     batches = []
     for day in dates(scope["window"]):
-        base = {"companyRef": scope["companyRef"], "observedAt": value["observedAt"]}
-
-        def publish(days):
-            batch = {**base, "days": days}
-            key = digest(batch)
-            save(root / (key + ".json"), batch)
-            batches.append({"day": day, "storeIds": [d["storeId"] for d in days], "sourceHash": key})
-
-        days = []
-        size = len(encode({**base, "days": []}))
+        # Independent groups can be committed and resumed separately. Never split
+        # a loan or its reversal. The official launcher handles transport chunks.
         for group in groups({uid for uid, d in stores if d == day}, links[day]):
             if any((uid, day) in pending for uid in group):
                 for uid in group:
@@ -272,28 +290,30 @@ def verify(value, root):
                 continue
             if not value.get("workflow"):
                 continue
-            entries = [{"storeId": uid, "day": day, "rows": sorted(rows[uid, day], key=encode)}
-                       for uid in group]
-            needed = sum(len(encode(entry)) + 1 for entry in entries)
-            if (len(entries) > 100 or any(len(entry["rows"]) > 1000 for entry in entries)
-                    or len(encode({**base, "days": entries})) > 768 * 1024):
+            entries = []
+            for uid in group:
+                nodes = [{"path": e["path"], "rows": e["daily"] + e["loan"],
+                          **({"zeroConfirmed": True} if e["zeroConfirmed"] else {})}
+                         for e in evidence[uid, day]]
+                entries.append({"storeId": uid, "day": day, "coverage": nodes,
+                                "rows": sorted(rows[uid, day], key=encode)})
+            batch = {"companyRef": scope["companyRef"], "observedAt": value["observedAt"], "days": entries}
+            if (len(entries) > 1000 or any(len(entry["rows"]) > 20000 for entry in entries)
+                    or len(encode(batch)) > 16 * 1024 ** 2):
                 for uid in group:
                     pending[uid, day] = "atomic_batch_limit"
                 continue
-            if days and (len(days) + len(group) > 100 or size + needed - 1 > 768 * 1024):
-                publish(days)
-                days = []
-                size = len(encode({**base, "days": []}))
-            days.extend(entries)
-            size += needed
-        if days:
-            publish(days)
+            key = digest(batch)
+            save(root / (key + ".json"), batch)
+            batches.append({"day": day, "storeIds": group, "sourceHash": key})
     comparisons = compare_hours(departments, rows, expected) if ordinary and departments else []
-    result = {"departmentChecks": comparisons, "parserVersion": 1, "scope": scope, "observedAt": value["observedAt"],
+    result = {"departmentChecks": comparisons, "parserVersion": 2, "scope": scope, "observedAt": value["observedAt"],
               "originals": originals, "links": current_links, "batches": batches, "days": [
                   {"storeId": uid, "day": day, "count": len(rows[uid, day]), "references": refs[uid, day],
+                   "coverage": evidence[uid, day],
                    "actualSeconds": sum(r["actualSeconds"] for r in rows[uid, day])
-                   if rows[uid, day] and all(r["actualSeconds"] is not None for r in rows[uid, day]) else None,
+                   if (rows[uid, day] or (uid, day) not in pending and "daily" in required)
+                   and all(r["actualSeconds"] is not None for r in rows[uid, day]) else None,
                    "gap": pending.get((uid, day))} for uid, day in sorted(stores)]}
     save(root / (digest(result) + ".manifest.json"), result)
     return {"manifest": digest(result), "batches": len(batches), "gaps": len(pending), "storeDays": len(stores)}

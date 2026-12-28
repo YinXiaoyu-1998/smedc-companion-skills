@@ -87,6 +87,15 @@
       throw new Error("unsupported: missing native tool " + name);
     return unwrap(await tools[name](input));
   }
+  function lecaiAware() {
+    // Only the local core-verified launcher can opt in. A remote installation
+    // (possibly on another computer) is not evidence of this host's version.
+    return versionAtLeast(options.officialBinding?.launcherVersion ??
+      options.verifiedInstallation?.launcherVersion, attendanceLauncherVersion);
+  }
+  function workflowQuery({ lecaiAware: ignored, ...query }) {
+    return lecaiAware() ? { ...query, lecaiAware: true } : query;
+  }
   async function mcp(name, input) {
     const binding = options.officialBinding;
     if (
@@ -100,6 +109,13 @@
     const actual = options.smedcTools?.[name] ?? expected;
     if (actual !== expected)
       throw new Error("Nonofficial or ambiguous SMEDC tool binding");
+    if (name === "query_enterprise_workflows") input = { query: workflowQuery(input.query) };
+    if (name === "get_workflow_status" || (name === "record_workflow_action" && input.operation.kind === "get"))
+      input = workflowQuery(input);
+    if (name === "manage_workflow_installation" && input.operation?.kind === "record_checks" &&
+        (input.operation.lecaiDiscovery || input.operation.checks.some((c) => c.capability === "lecai")) &&
+        (!lecaiAware() || !Number.isSafeInteger(input.operation.expectedVersion)))
+      throw new Error("Verified launcher and installation version required for Lecai checks");
     if (name === "manage_workflow_installation" && input.operation?.kind === "migration_preview")
       checkMigrationPolicy(input.operation.manifest);
     return call(actual, input);
@@ -727,6 +743,8 @@
         operation: {
           kind: "record_checks",
           installationId,
+          ...(lecaiAware() && workflowType === "meituan-daily-ingestion"
+            ? { expectedVersion: installation.version } : {}),
           checks,
           firstRunVerification,
         },
@@ -854,7 +872,7 @@
       workflowId: current.workflowId,
       enterpriseKey: input.enterpriseKey,
       ...(run.snapshot.lecaiWindow ? {
-        lecaiAvailable: current.capability.lecai === true && versionAtLeast(current.capability.version, "1.3.0")
+        lecaiAvailable: lecaiAware() && current.capability.lecai === true && versionAtLeast(current.capability.version, "1.3.0")
           && versionAtLeast(input.packageVersion, attendancePackageVersion) &&
           typeof tools.mcp__smedc__manage_workforce === "function",
       } : {}),
@@ -1284,6 +1302,7 @@
         status.assignedInstallationId !== installationId || !installation ||
         !versionAtLeast(installation.workflowPackageVersion, attendancePackageVersion) ||
         !versionAtLeast(installation.launcherVersion, attendanceLauncherVersion) ||
+        !lecaiAware() || !Number.isSafeInteger(op.expectedVersion) || op.expectedVersion !== installation.version ||
         prepared.workflowId !== workflowId || op.kind !== "record_checks" ||
         op.installationId !== installationId || op.firstRunVerification !== installation.firstRunVerification ||
         canonical(oldChecks(installation.readinessChecks)) !== canonical(oldChecks(op.checks)))
@@ -1292,7 +1311,10 @@
     const directory = op.lecaiDiscovery;
     const ready = results[0]?.status === "ready";
     const only = (item, keys) => Object.keys(item).every((key) => keys.includes(key));
+    const previous = installation.readinessChecks.find((c) => c.capability === "lecai");
     if (results.length !== 1 || ready !== Boolean(directory) ||
+        !Number.isFinite(Date.parse(results[0].checkedAt)) ||
+        Date.parse(results[0].checkedAt) <= Date.parse(previous?.checkedAt) ||
         !only(results[0], ["capability", "status", "checkedAt", "nextStep"]) ||
         (ready && (!only(directory, ["companyName", "discoveredAt", "operatorName", "stores"]) ||
           results[0].checkedAt !== directory.discoveredAt ||
@@ -1300,7 +1322,7 @@
       throw new Error("Expected a checked Lecai organization directory");
     const saved = await mcp("manage_workflow_installation", {
       workflowId,
-      operation: { kind: "record_checks", installationId, checks: op.checks,
+      operation: { kind: "record_checks", installationId, expectedVersion: op.expectedVersion, checks: op.checks,
         firstRunVerification: op.firstRunVerification, ...(ready ? { lecaiDiscovery: directory } : {}) },
     });
     if (saved.installationId !== installationId ||
@@ -1373,22 +1395,32 @@
     if (args.file?.encoding !== "path" || typeof path !== "string" ||
         path.split(/[\\/]/).pop() !== identity.sourceHash + ".json")
       throw new Error("Verified attendance file required");
-    const action = await claim(session, intent);
-    if (!action.permitted) {
+    // A lost claim reply may already have reserved the action. On a later
+    // invocation only an explicit service grant for this exact identity can resume it.
+    let action;
+    try {
+      action = await claim(session, intent);
+    } catch {
+      return reconcileAttendance(session, intent);
+    }
+    if (action.permitted !== true || action.state !== "intent") {
       if (action.actionId === actionId) return reconcileAttendance(session, intent);
       return { state: "unknown", actionId, reconcile: true };
     }
     if (action.actionId !== actionId || action.identityHash !== sha256(utf8(canonical(identity))))
       throw new Error("Attendance action changed");
+    let dispatched = false;
     try {
       await withLease(session, { stage: "import_attendance", effect: "external_write", actionId }, async () => {
-        if ((await check(session, intent)).allowed !== true) throw new Error("Attendance permission changed");
+        if ((await check(session, intent)).allowed !== true || session.leaseLost)
+          throw new Error("Attendance permission changed");
+        dispatched = true;
         const result = await mcp("manage_workforce", { request: {
           action: "import_external_attendance", enterpriseKey: session.enterpriseKey,
           workflowAction, file: { encoding: "path", path },
         } });
         return { receiptId: result.receiptId };
-      });
+      }, options.saveOutcome, () => dispatched);
     } catch {
       // Even a lost transport response may already have committed. Never re-dispatch here.
       return reconcileAttendance(session, intent);

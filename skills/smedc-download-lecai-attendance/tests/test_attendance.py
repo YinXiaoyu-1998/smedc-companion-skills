@@ -6,7 +6,7 @@ import tempfile
 import unittest
 
 from fixture import END, HEADERS, LOAN, SECOND, fixture, write
-from collect import reserve, verify
+from collect import dates, reserve, verify
 from workbook import intervals, parse, seconds
 
 
@@ -53,6 +53,69 @@ class AttendanceTest(unittest.TestCase):
         self.assertEqual(len(batches), 2)
         for batch in batches:
             self.assertTrue(self.read_batch(batch)["days"][0]["rows"][0]["identityConflict"])
+
+    def test_multi_node_gap_requires_a_closed_independent_zero(self):
+        value = fixture(self.root)
+        paths = ["集团/甲店", "集团/乙店"]
+        value["scope"]["stores"][0]["paths"] = paths
+        rows = [[str(i), "员工" + str(i), path, day, None, None, 1]
+                for day in dates(value["scope"]["window"]) for i, path in enumerate(paths)
+                if day != END or i == 0]
+        write(self.root / "daily.xlsx", HEADERS, rows)
+        for report in value["reports"][:2]:
+            for view in (report["before"], report["after"]):
+                view["paths"] = paths
+                if report["kind"] == "daily":
+                    view["rowCount"] = 13
+        manifest = self.verified(value)
+        self.assertEqual(len(manifest["batches"]), 6)
+        self.assertEqual(manifest["days"][-1]["gap"], "missing_daily")
+        zero = {"companyRef": "lc-01", "window": {"startDate": END, "endDate": END},
+                "paths": paths[1:], "rowCount": 0, "closed": True}
+        value["zeroChecks"] = [{"kind": "daily", "before": zero, "after": zero}]
+        verified = self.verified(value)
+        self.assertEqual(len(verified["batches"]), 7)
+        day = self.read_batch(verified["batches"][-1])["days"][0]
+        self.assertCountEqual(day["coverage"], [{"path": paths[0], "rows": 1},
+                                           {"path": paths[1], "rows": 0, "zeroConfirmed": True}])
+        for change in ({"closed": False}, {"paths": paths}, {"paths": paths[:1]}, {"rowCount": 1}):
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                query = {**zero, **change}
+                self.verified({**value, "zeroChecks": [{"kind": "daily", "before": query, "after": query}]})
+
+    def test_zero_closed_and_unclosed_and_linked_partial(self):
+        value = fixture(self.root, second=True)
+        value["reports"].pop()
+        daily = value["reports"][0]
+        daily.pop("file")
+        daily["before"]["rowCount"] = daily["after"]["rowCount"] = 0
+        self.assertFalse(self.verified(value)["batches"])
+        value["previousLinks"] = [{"day": END, "storeIds": [s["storeId"] for s in value["scope"]["stores"]]}]
+        value["zeroChecks"] = []
+        for path in daily["before"]["paths"]:
+            view = {**daily["before"], "paths": [path], "window": {"startDate": END, "endDate": END}}
+            value["zeroChecks"].append({"kind": "daily", "before": view, "after": view})
+            result = self.verified(value)
+            if len(value["zeroChecks"]) == 1:
+                self.assertFalse(result["batches"])
+        self.assertEqual(result["days"][-1]["actualSeconds"], 0)
+        self.assertEqual([d["rows"] for d in self.read_batch(result["batches"][0])["days"]], [[], []])
+        daily["before"]["closed"] = daily["after"]["closed"] = False
+        self.assertFalse(self.verified(value)["batches"])
+
+    def test_independent_stores_and_large_single_store(self):
+        value = fixture(self.root, second=True)
+        result = self.verified(value)
+        self.assertEqual(len(result["batches"]), 14)
+        self.assertTrue(all(len(b["storeIds"]) == 1 for b in result["batches"]))
+        value = fixture(self.root)
+        rows = [[str(i), "员工" + str(i), "集团/甲店/" + "区" * 240, END, None, None, 1] for i in range(1001)]
+        write(self.root / "daily.xlsx", HEADERS, rows)
+        daily = value["reports"][0]
+        daily["before"]["rowCount"] = daily["after"]["rowCount"] = len(rows)
+        batch, = self.verified(value)["batches"]
+        self.assertEqual(len(self.read_batch(batch)["days"][0]["rows"]), 1001)
+        self.assertGreater((self.root / (batch["sourceHash"] + ".json")).stat().st_size, 768 * 1024)
 
     def test_standalone_and_unknown(self):
         value = fixture(self.root)
@@ -144,6 +207,7 @@ class AttendanceTest(unittest.TestCase):
                 self.assertEqual(len(batch["days"]), 2)
                 work = next(s for s in batch["days"] if s["storeId"] == SECOND)
                 self.assertEqual(sum(r["actualSeconds"] for r in work["rows"]), 18000)
+                self.assertEqual(work["coverage"], [{"path": "集团/乙店", "rows": 2}])
 
     def test_loan_requires_home_settlement_to_exclude_borrowed_time(self):
         value = fixture(self.root, second=True)
