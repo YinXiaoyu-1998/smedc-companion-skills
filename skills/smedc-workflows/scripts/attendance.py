@@ -6,10 +6,10 @@ import re
 from workflow import digest, encoded, load, regular
 
 
-def compatible(version, minimum):
+def compatible(version, minimum, *, same_major=True):
     if not re.fullmatch(r"(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)", version or ""):
         return False
-    return version.startswith("1.") and tuple(map(int, version.split("."))) >= minimum
+    return (not same_major or version.startswith("1.")) and tuple(map(int, version.split("."))) >= minimum
 
 
 def scope_for(snapshot):
@@ -25,7 +25,8 @@ def scope_for(snapshot):
             or window != {"startDate": (end - timedelta(days=6)).isoformat(), "endDate": end.isoformat()}
             or snapshot.get("executionDate", (end + timedelta(days=1)).isoformat()) != (end + timedelta(days=1)).isoformat()):
         raise ValueError("Invalid frozen attendance range")
-    return {**{k: config[k] for k in ("companyRef", "accountRef", "stores")}, "window": window}
+    return {**{k: config[k] for k in ("companyRef", "companyName", "accountRef", "stores") if k in config},
+            "window": window}
 
 
 def targets(scope):
@@ -75,6 +76,8 @@ def intent(value):
     if len(candidates) != 1 or not re.fullmatch("[0-9a-f]{64}", key):
         raise ValueError("A single verified attendance batch required")
     batch = candidates[0]
+    from lecai import verify_scope
+    verify_scope(value, manifest["scope"], {(uid, batch["day"]) for uid in batch["storeIds"]})
     file = regular(path.parent / (key + ".json"))
     raw = file.read_bytes()
     if len(raw) > 768 * 1024 or sha256(raw).hexdigest() != key:
@@ -144,8 +147,16 @@ def add_tasks(value, add, blocked):
     collect = add("attendance/collect", "collect_attendance", scope, applicable=bool(remaining))
     collect["pendingStoreDays"] = [{"storeId": uid, "day": day} for uid, day in sorted(remaining)]
     add("attendance/validate", "validate_attendance", scope, ["attendance/collect"], bool(remaining))
-    if remaining and value.get("lecaiReady") is not True:
-        blocked["attendance/collect"] = "Verify Lecai session, export capability and source mappings"
+    if remaining:
+        from lecai import verify_scope
+        try:
+            verify_scope(value, scope, remaining)
+        except (KeyError, TypeError, ValueError):
+            reason = "Refresh the assigned Lecai session and verify selected store paths and codes"
+            if "attendance/collect" not in value.get("progress", {}).get("completed", {}):
+                blocked["attendance/collect"] = reason
+            for uid, day in remaining:
+                blocked[f"attendance/{day}/{uid}"] = reason
     if value.get("attendanceManifest"):
         manifest = validated_manifest(run, value["attendanceManifest"])
         for entry in manifest["days"]:

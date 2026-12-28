@@ -187,6 +187,7 @@ def main():
             "review-sync-intent",
             "prepare-workspace",
             "execution-plan",
+            "lecai-discovery",
             "attendance-intent",
             "menu-intent",
             "menu-zero",
@@ -204,6 +205,10 @@ def main():
             from wecom import operate
 
             result = operate(value)
+        elif args.operation == "lecai-discovery":
+            from lecai import prepare
+
+            result = prepare(value)
         elif args.operation == "attendance-intent":
             from attendance import intent
 

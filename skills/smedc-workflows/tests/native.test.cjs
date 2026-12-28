@@ -2614,8 +2614,10 @@ test("attendance uses an existing lease, reconciles a lost response and never re
   const actionId = "attendance_" + hash([runId, identity]).slice(0, 48);
   const session = { snapshot: { workflowType: "meituan-daily-ingestion", workflowPackageVersion: "1.7.1",
     lecaiWindow: {startDate: "2026-12-28", endDate: day},
-    configuration: { lecai: {companyRef: "lc", stores: [{storeId: "s", storeName: "甲店", fromDay: day}]} } },
+    configuration: { lecai: {companyRef: "lc", companyName: "集团", stores: [{storeId: "s", storeName: "甲店", fromDay: day, paths: ["集团/甲店"], orgCodes: ["001"]}]} } },
     runId, lecaiAvailable: true, assignmentEpoch: 1, controlVersion: 2, installationId: "m",
+    lecaiReady: true, lecaiDiscovery: {discoveredAt: new Date().toISOString(), installationId: "m",
+      companyRef: "lc", companyName: "集团", stores: [{code: "001", path: "集团/甲店", departments: []}]},
     workflowId: "flow", enterpriseKey: "e" };
   const prepared = { intent: { actionId, identity }, args: {file: {encoding:"path", path: "/tmp/" + identity.sourceHash + ".json"}} };
   let sent = 0;
@@ -2638,5 +2640,49 @@ test("attendance uses an existing lease, reconciles a lost response and never re
   assert.equal((await native.submitAttendance(session, prepared)).state, "confirmed");
   assert.equal((await native.submitAttendance(session, prepared)).receipt.receiptId, "receipt");
   await assert.rejects(native.submitAttendance({...session, lecaiAvailable:false}, prepared), /Lecai/);
+  await assert.rejects(native.submitAttendance({...session, lecaiReady:false}, prepared), /Lecai/);
+  session.lecaiDiscovery.stores[0].code = "002";
+  await assert.rejects(native.submitAttendance(session, prepared), /Lecai/);
   assert.equal(sent, 1);
+});
+
+test("manual Lecai readback before enablement preserves checks and does not start a run", async () => {
+  const old = {capability: "meituan_erp", status: "ready", checkedAt: new Date().toISOString(), nextStep: ""};
+  const installation = {installationId: "m", state: "paused", launcherVersion: "0.41.3",
+    workflowPackageVersion: "1.5.0", firstRunVerification: "verified", readinessChecks: [old]};
+  const status = {workflowId: "flow", enterpriseKey: "e", workflowType: "meituan-daily-ingestion",
+    assignedInstallationId: "m", installations: [installation]};
+  const directory = {companyName: "集团", discoveredAt: new Date().toISOString(),
+    stores: [{code: "001", path: "集团/甲店", departments: ["集团/甲店/前厅"]}]};
+  const check = {capability: "lecai", status: "ready", checkedAt: directory.discoveredAt, nextStep: ""};
+  const operation = {kind: "record_checks", installationId: "m", firstRunVerification: "verified",
+    checks: [old, check], lecaiDiscovery: directory};
+  let writes = 0;
+  const native = factory()({
+    mcp__smedc__get_workflow_status: async () => status,
+    mcp__smedc__manage_workflow_installation: async (value) => {
+      assert.equal(value.operation.kind, "record_checks");
+      assert.equal(value.operation.checks[0].checkedAt, old.checkedAt);
+      writes++;
+      installation.readinessChecks = value.operation.checks;
+      return installation;
+    },
+    mcp__smedc__query_enterprise_workflows: async () => ({
+      ...status, capability: {id: "enterprise-workflows-v1", version: "1.3.0", configurationSchemaVersion: 1,
+        minimumLauncherVersion: "0.29.0", lecai: true},
+      lecaiDiscovery: {...directory, installationId: "m", deviceAlias: "电脑", companyRef: "service-only"},
+    }),
+  });
+  const args = {workflowId: "flow", installationId: "m", prepared: {workflowId: "flow", operation}};
+  const actual = await native.refreshLecai(args);
+  assert.equal(actual.lecaiDiscovery.companyRef, "service-only");
+  directory.stores[0].employeeId = "forbidden";
+  await assert.rejects(native.refreshLecai(args), /directory/);
+  delete directory.stores[0].employeeId;
+  delete operation.lecaiDiscovery;
+  check.status = "needs_login";
+  assert.equal((await native.refreshLecai(args)).lecaiReady, false);
+  status.assignedInstallationId = "other";
+  await assert.rejects(native.refreshLecai(args), /assigned/);
+  assert.equal(writes, 2);
 });

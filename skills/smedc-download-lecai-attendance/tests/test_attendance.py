@@ -81,6 +81,28 @@ class AttendanceTest(unittest.TestCase):
         write(self.root / "daily.xlsx", HEADERS, [["0001", "甲一", "集团/甲店", END, None, None, 0]])
         self.assertEqual(sum(bool(d["gap"]) for d in self.verified(value)["days"]), 13)
 
+    def test_current_directory_does_not_depend_on_the_operator(self):
+        value = fixture(self.root)
+        value["scope"].pop("accountRef")
+        value["scope"]["companyName"] = "集团"
+        value["scope"]["stores"][0]["orgCodes"] = ["001"]
+        for report in value["reports"]:
+            for key in ("before", "after"):
+                view = report[key]
+                view.pop("accountRef", None)
+                view.update(companyName="集团", orgCodes=["001"])
+        self.assertEqual(len(self.verified(value)["batches"]), 7)
+        for drift in ({"orgCodes": ["1"]}, {"companyName": "乙集团"}, {"paths": ["集团/乙店"]}):
+            modified = deepcopy(value)
+            for key in ("before", "after"):
+                modified["reports"][0][key].update(drift)
+            with self.assertRaises(ValueError):
+                self.verified(modified)
+        legacy = fixture(self.root)
+        for report in legacy["reports"]:
+            report["before"]["accountRef"] = "replacement-login"
+        self.assertEqual(len(self.verified(legacy)["batches"]), 7)
+
     def test_mapping_drift_and_export_failures(self):
         for mutation in ("drift", "parent", "short", "duplicate", "out_of_scope", "total", "zip"):
             with self.subTest(mutation=mutation), self.assertRaises((ValueError, OSError)):

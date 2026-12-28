@@ -86,4 +86,4 @@ SMEDC 基础接入的专属 Node 运行时、批准的 Launcher 版本和启动�
 
 ## 可选乐才来源
 
-只在原每日任务明确选用乐才时给 install 输入加 `lecaiEnabled:true`，安装 manifest 的 optionalDependencies.lecai，固定同一提交和完整子树摘要。升级时保留旧安装锁并更新原任务，不加独立日程。不选用时无需乐才登录。启用前核对工作流包至少 1.4.0、服务能力至少 1.3.0 且 lecai 为真、核心技能批准的 launcher 至少 0.40.0、正式工具中含 import_external_attendance、本机 openpyxl 和完整来源映射。先按目标账号、小范围核验两个日结来源。readiness 传 lecaiEnabled 和实际 checks.lecai，登录或宿主导出能力未验证时不得填 ready，旧任务美团准备状态独立保留。
+[读取乐才门店](lecai.md)使用本工作流包已有脚本，可在设置前单独执行。只在原每日任务明确选用乐才时给 install 输入加 `lecaiEnabled:true`，安装 manifest 的 optionalDependencies.lecai，固定同一提交和完整子树摘要。升级时保留旧安装锁并更新原任务，不加独立日程。不选用时无需乐才登录。启用前核对工作流包至少 1.4.0、服务能力至少 1.3.0 且 lecai 为真、核心技能批准的 launcher 至少 0.40.0、正式工具中含 import_external_attendance、本机 openpyxl 和完整来源映射。按当前登录的可见范围小样本核验两个日结来源，不固定登录人。readiness 传 lecaiEnabled 和实际 checks.lecai，目录 ready 仅说明本次可读取，宿主导出能力另外核验，旧任务美团准备状态独立保留。

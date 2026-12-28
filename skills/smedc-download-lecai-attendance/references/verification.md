@@ -8,21 +8,21 @@
 
 ## 本地命令
 
-在技能目录调用，输入与产物均放在工作流本轮或独立下载的新私有目录（仅当前用户可读写）。每个分片的 `query.json` 形如下。日期为示意，`rowCount` 取网页全量总数，不含合计。
+在技能目录调用，输入与产物均放在工作流本轮或独立下载的新私有目录（仅当前用户可读写）。每个分片的 `query.json` 形如下。字段由代理从服务读回及本机页面取得，用户无需填写。编码与路径按相同顺序一一对应，旧配置没有编码则按完整路径核对，不比较历史 accountRef。日期为示意，`rowCount` 取网页全量总数，不含合计。
 
 ```json
 {
   "scope": {
-    "companyRef": "lc-01", "accountRef": "login-1",
+    "companyRef": "lc-01", "companyName": "集团",
     "window": {"startDate": "2026-12-28", "endDate": "2027-01-03"},
-    "stores": [{"storeId": "11111111-1111-4111-8111-111111111111", "storeName": "甲店", "paths": ["集团/甲店"], "fromDay": "2026-12-28"}]
+    "stores": [{"storeId": "11111111-1111-4111-8111-111111111111", "storeName": "甲店", "paths": ["集团/甲店"], "orgCodes": ["001"], "fromDay": "2026-12-28"}]
   },
   "kind": "daily",
   "requestedAt": "2027-01-04T08:00:00+08:00",
   "before": {
-    "companyRef": "lc-01", "accountRef": "login-1",
+    "companyRef": "lc-01", "companyName": "集团",
     "window": {"startDate": "2026-12-28", "endDate": "2027-01-03"},
-    "paths": ["集团/甲店"], "rowCount": 21
+    "paths": ["集团/甲店"], "orgCodes": ["001"], "rowCount": 21
   }
 }
 ```

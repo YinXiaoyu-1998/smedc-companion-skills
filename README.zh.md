@@ -7,7 +7,7 @@
 
 | Skill | 中文别名 | 用途与前置条件 |
 | --- | --- | --- |
-| [smedc-workflows](skills/smedc-workflows/SKILL.md) | 企业智脑-工作流 | 分别选择每日入库、评价或自然周驾驶舱；包含版本化 Codex／企微适配、准备检查、完整分批迁移与恢复。需要兼容服务与 launcher 已发布；安装不会启用任务。 |
+| [smedc-workflows](skills/smedc-workflows/SKILL.md) | 企业智脑-工作流 | 分别选择每日入库、评价或自然周驾驶舱，可单独[读取乐才门店](skills/smedc-workflows/references/lecai.md)；包含版本化 Codex／企微适配、准备检查、完整分批迁移与恢复。需要兼容服务与 launcher 已发布；安装不会启用任务。 |
 | [smedc-business-analysis](skills/smedc-business-analysis/SKILL.md) | 企业智脑-全景驾驶舱 | 基于受权的企业智脑数据生成经营诊断和企业全景驾驶舱 HTML（自然周或自然月）；需要核心 Skill 和已认证会话。 |
 | [smedc-delivery-ledger](skills/smedc-delivery-ledger/SKILL.md) | 企业智脑-配送台账 | 原始收货单上传、关联检疫照片、服务端每日 PDF／ZIP 交付；需要核心 Skill 及归档交付启用，不在本地生成台账。 |
 | [smedc-inspection](skills/smedc-inspection/SKILL.md) | 企业智脑-门店巡检 | 读取和填报授权巡检卷、附现场照片、创建生效模板或保存草稿。按实际动作核对所需工具，以及当前门店填写或模板管理权限。 |

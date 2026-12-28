@@ -41,11 +41,17 @@ def dates(window):
 
 def coverage(scope):
     paths, expected = {}, {}
-    require(scope["companyRef"] and scope["accountRef"], "Verified source required")
+    require(scope["companyRef"], "Verified source required")
     for store in scope["stores"]:
         uid = str(UUID(store["storeId"]))
         require(store["paths"] and uid == store["storeId"], "Missing store mapping")
+        codes = store.get("orgCodes")
+        require(codes is None or (isinstance(codes, list) and len(codes) == len(store["paths"])
+                                  and all(isinstance(code, str) and code for code in codes)),
+                "Missing organization code")
         for path in store["paths"]:
+            require(not scope.get("companyName") or path.startswith(scope["companyName"] + "/"),
+                    "Store belongs to another company")
             require(all(path.split("/")) and not any(
                 p == path or p.startswith(path + "/") or path.startswith(p + "/") for p in paths
             ), "Overlapping store mappings")
@@ -59,14 +65,27 @@ def coverage(scope):
 
 def request(scope, view, kind):
     require(kind in ("daily", "loan", "department") and
-            all(scope[k] == view[k] for k in ("companyRef", "accountRef")) and
+            scope["companyRef"] == view["companyRef"] and
+            ("companyName" not in scope or scope["companyName"] == view.get("companyName")) and
             type(view["rowCount"]) is int and view["rowCount"] >= 0, "Invalid query readback")
     expected = coverage(scope)
     paths = view["paths"]
     require(paths and len(paths) == len(set(paths)), "Duplicate or missing selected node")
+    code_by_path = {p: code for store in scope["stores"]
+                    for p, code in zip(store["paths"], store.get("orgCodes", []))}
+    if any(p in code_by_path for p in paths):
+        codes = view.get("orgCodes")
+        require(isinstance(codes, list) and len(codes) == len(paths)
+                and all(codes[i] == code_by_path[p] for i, p in enumerate(paths) if p in code_by_path),
+                "Selected store codes or paths changed")
     cells = {(p, day) for p in paths for day in dates(view["window"])}
     require(cells <= expected.keys(), "Query outside active scope")
     return cells
+
+
+def filters(view):
+    # A different operator can see exactly the same selected nodes.
+    return {k: v for k, v in view.items() if k not in {"accountRef", "operatorName"}}
 
 
 def reserve(root, value, retry=False):
@@ -80,11 +99,11 @@ def reserve(root, value, retry=False):
         require(first.is_file() and not first.is_symlink() and value.get("reconciled") == {
             "inFlight": False, "downloadFound": False, "dialogOpen": False,
             "originalTaskFound": False}, "Reconcile original request first")
-        require(json.loads(first.read_text(encoding="utf-8"))["before"] == view,
+        require(filters(json.loads(first.read_text(encoding="utf-8"))["before"]) == filters(view),
                 "Query changed since initial export")
         marker = root / (key + ".retry")
     with marker.open("xb") as stream:
-        stream.write(encode({"requestedAt": value["requestedAt"], "before": view}))
+        stream.write(encode({"requestedAt": value["requestedAt"], "before": filters(view)}))
         stream.flush()
         os.fsync(stream.fileno())
     return {"request": key, "trigger": view["rowCount"] > 0, "retry": retry}
@@ -170,7 +189,7 @@ def verify(value, root):
     current_links = []
     for report in value["reports"]:
         kind, view = report["kind"], report["before"]
-        require(view == report["after"], "Source or filters changed")
+        require(filters(view) == filters(report["after"]), "Source or filters changed")
         cells = request(scope, view, kind)
         require(not covered[kind] & cells, "Overlapping export slices")
         covered[kind].update(cells)

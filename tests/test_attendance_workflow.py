@@ -25,7 +25,7 @@ class AttendanceWorkflow(unittest.TestCase):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name).resolve()
-        self.run = {"runId": "r", "workflowId": "w", "snapshot": {
+        self.run = {"installationId": "mac", "runId": "r", "workflowId": "w", "snapshot": {
             "workflowType": "meituan-daily-ingestion", "executionDate": "2027-01-04",
             "configuration": {"type": "meituan-daily-ingestion", "storeNames": ["甲店"], "datasets": ["business"]},
             "window": {"startDate": "2027-01-03", "endDate": "2027-01-03"},
@@ -42,6 +42,10 @@ class AttendanceWorkflow(unittest.TestCase):
         self.run["snapshot"]["lecaiWindow"] = scope.pop("window")
         self.run["snapshot"]["configuration"]["lecai"] = {**scope, "departments": []}
 
+        self.live = {"lecaiReady": True, "lecaiDiscovery": {"companyRef": scope["companyRef"], "companyName": "集团",
+            "discoveredAt": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"), "installationId": "mac",
+            "stores": [{"code": "001", "path": "集团/甲店", "departments": []}]}}
+
     def test_legacy_backfill_and_unsupported_login(self):
         self.assertEqual(len(plan({"run": self.run})["tasks"]), 5)
         self.fixture()
@@ -49,7 +53,7 @@ class AttendanceWorkflow(unittest.TestCase):
         self.assertEqual(blocked["next"]["id"], "business/collect")
         self.assertIn("attendance/collect", blocked["blocked"])
         self.assertEqual(len([t for t in blocked["tasks"] if t["stage"] == "import_attendance"]), 7)
-        active = plan({"run": self.run, "lecaiReady": True})
+        active = plan({"run": self.run, **self.live})
         self.assertNotIn("attendance/collect", active["blocked"])
         snapshot = self.run["snapshot"]
         snapshot["workflowPackageVersion"] = "1.3.9"
@@ -68,7 +72,7 @@ class AttendanceWorkflow(unittest.TestCase):
         self.fixture()
         actions = []
         for batch in self.manifest["batches"]:
-            args = {"run": self.run, "manifestPath": self.manifest_path, "sourceHash": batch["sourceHash"]}
+            args = {**self.live, "run": self.run, "manifestPath": self.manifest_path, "sourceHash": batch["sourceHash"]}
             prepared = intent(args)
             self.assertEqual(prepared["args"]["file"]["encoding"], "path")
             self.assertNotIn("externalId", json.dumps(prepared, ensure_ascii=False))
