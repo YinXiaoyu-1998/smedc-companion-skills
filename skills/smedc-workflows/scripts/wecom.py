@@ -258,6 +258,8 @@ def report_file(root, value):
     if (root / "runs" not in report.parents or report.suffix.lower() != ".html"
             or "temporary" in report.relative_to(root / "runs").parts):
         raise ValueError("Verified final HTML must be retained inside the workflow runs directory")
+    if b'<meta name="smedc-local-only" content="labor-efficiency">' in report.read_bytes():
+        raise ValueError("Local workforce aggregates are excluded from weekly delivery")
     return report
 
 

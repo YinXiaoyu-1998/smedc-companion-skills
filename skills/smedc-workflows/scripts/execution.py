@@ -48,6 +48,7 @@ def plan(value):
         tasks.append({"id": task_id, "stage": stage, "scope": scope,
                       "scopeHash": digest(scope), "dependsOn": list(dependencies),
                       "applicable": applicable})
+        return tasks[-1]
 
     base = {"storeNames": config["storeNames"], "window": snapshot["window"]}
     stages = manifest()["workflows"][kind]["stages"]
@@ -71,6 +72,8 @@ def plan(value):
                 if state not in {"due", "failed", "pending", "confirmed"}:
                     central_blocks[task_id] = "Reconcile weekly status: " + state
                 previous = [task_id]
+        from attendance import add_tasks
+        add_tasks(value, add, central_blocks)
     elif kind == "meituan-review-operations":
         from review_policy import task
 
@@ -129,7 +132,12 @@ def plan(value):
     states = {}
     for item in tasks:
         key = item["id"]
-        if not item["applicable"]:
+        if item["stage"] == "import_attendance" and item["applicable"] and key in completed:
+            raise ValueError("Refresh the central attendance receipt before completing this store-day")
+        if "confirmedReceipt" in item:
+            states[key] = "complete"
+            blocked.pop(key, None)
+        elif not item["applicable"]:
             states[key] = "not_applicable"
         elif key in central_blocks:
             states[key] = "blocked"

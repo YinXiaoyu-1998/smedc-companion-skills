@@ -392,7 +392,8 @@ def assemble_bundle(manifest: dict[str, Any], responses_dir: Path, config: dict[
     from partition_download_plan import resolve_shared_report
     manifest = resolve_shared_report(manifest)
     jobs = validate_manifest(manifest)
-    expected_paths = expected_response_paths(responses_dir, jobs)
+    labor_jobs = manifest.get("labor", {}).get("requests", [])
+    expected_paths = expected_response_paths(responses_dir, [*jobs, *labor_jobs])
     validate_no_unplanned_response_files(responses_dir, expected_paths)
 
     notices: list[dict[str, Any]] = list(manifest["notices"])
@@ -449,8 +450,15 @@ def assemble_bundle(manifest: dict[str, Any], responses_dir: Path, config: dict[
             validate_download(extract, response)
         if isinstance(response, dict) and isinstance(response.get("localDirectory"), str):
             extract_directories.append(response["localDirectory"])
+    workforce = []
+    if labor_jobs:
+        from labor import summaries
+        responses = {job["outputFile"]: load_json(expected_paths[job["outputFile"]], "workforce pages")
+                     for job in labor_jobs if expected_paths[job["outputFile"]].is_file()}
+        workforce = summaries(manifest["labor"], manifest["report"], responses)
     return {
         "schemaVersion": 1,
+        **({"localLabor": workforce} if workforce else {}),
         "metadata": manifest.get("metadata", {}),
         "report": manifest["report"],
         "coverage": manifest["coverage"],

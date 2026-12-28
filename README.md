@@ -8,7 +8,7 @@ Each `skills/<name>/` subtree owns its guidance, references, scripts, configurat
 
 | Skill | Purpose and prerequisites |
 | --- | --- |
-| [smedc-workflows](skills/smedc-workflows/SKILL.md) | Independently select daily ingestion, review operations or the weekly enterprise cockpit; versioned Codex and WeCom adapters, readiness, bounded migration and recovery. Requires compatible released service/launcher; installation does not enable tasks. |
+| [smedc-workflows](skills/smedc-workflows/SKILL.md) | [Read visible Lecai stores](skills/smedc-workflows/references/lecai.md) before enabling attendance. Independently select daily ingestion, review operations or the weekly enterprise cockpit; versioned Codex and WeCom adapters, readiness, bounded migration and recovery. Requires compatible released service/launcher; installation does not enable tasks. |
 | [smedc-business-analysis](skills/smedc-business-analysis/SKILL.md) | Operating diagnosis and the weekly or monthly Enterprise Cockpit in offline HTML from authorized SMEDC data; requires the core Skill and an authenticated session. |
 | [smedc-delivery-ledger](skills/smedc-delivery-ledger/SKILL.md) | Original receipt uploads, linked quarantine photos and service-generated daily PDF/ZIP delivery; requires the core Skill and enabled archive delivery. No local ledger generation. |
 | [smedc-inspection](skills/smedc-inspection/SKILL.md) | Read and fill authorized inspection sheets, attach photos, and create active or draft templates. Check the tools required for the requested action and the current store or template permission. |
@@ -18,6 +18,7 @@ Each `skills/<name>/` subtree owns its guidance, references, scripts, configurat
 | [smedc-yishuai-jiujiang-design](skills/smedc-yishuai-jiujiang-design/SKILL.md) | Compare lead dishes and supporting lineups, order overlap, party sizes and daily volume targets. |
 | [smedc-menu-sku-slimming](skills/smedc-menu-sku-slimming/SKILL.md) | Review menu size, slow sellers, protected items, substitutes and a static removal scenario. |
 | [smedc-menu-quarterly-refresh](skills/smedc-menu-quarterly-refresh/SKILL.md) | Plan a quarterly menu refresh with replacement slots, tasting, pricing, sourcing, capacity and sign-off checks. |
+| [smedc-download-lecai-attendance](skills/smedc-download-lecai-attendance/SKILL.md) | Download and verify Lecai attendance, hourly loans and department reports locally. Optional in daily ingestion. |
 | [smedc-download-meituan-business-data](skills/smedc-download-meituan-business-data/SKILL.md) | Export original business XLSX files. |
 | [smedc-download-meituan-dish-sales](skills/smedc-download-meituan-dish-sales/SKILL.md) | Export original dish-sales XLSX files. |
 | [smedc-download-meituan-combo-sales](skills/smedc-download-meituan-combo-sales/SKILL.md) | Export and verify original single-day combo item sales XLSX files. |
@@ -106,6 +107,7 @@ cp -R /tmp/smedc-companion-skills/skills/smedc-menu-profit-diagnosis-sop ~/.agen
 cp -R /tmp/smedc-companion-skills/skills/smedc-yishuai-jiujiang-design ~/.agents/skills/smedc-yishuai-jiujiang-design
 cp -R /tmp/smedc-companion-skills/skills/smedc-menu-sku-slimming ~/.agents/skills/smedc-menu-sku-slimming
 cp -R /tmp/smedc-companion-skills/skills/smedc-menu-quarterly-refresh ~/.agents/skills/smedc-menu-quarterly-refresh
+cp -R /tmp/smedc-companion-skills/skills/smedc-download-lecai-attendance ~/.agents/skills/smedc-download-lecai-attendance
 cp -R /tmp/smedc-companion-skills/skills/smedc-download-meituan-business-data ~/.agents/skills/smedc-download-meituan-business-data
 cp -R /tmp/smedc-companion-skills/skills/smedc-download-meituan-dish-sales ~/.agents/skills/smedc-download-meituan-dish-sales
 cp -R /tmp/smedc-companion-skills/skills/smedc-download-meituan-combo-sales ~/.agents/skills/smedc-download-meituan-combo-sales
@@ -141,7 +143,7 @@ The core Skill has its own [replacement procedure](https://github.com/YinXiaoyu-
 
 ## Menu ingestion
 
-Workflow 1.3.0 checks service capability 1.2.0 and the approved launcher (0.35.0 or newer) against the manifest.
+Workflow 1.4.0 checks service capability 1.3.0 and the approved launcher (0.40.0 or newer) against the manifest.
 Enable new datasets explicitly in the [existing daily workflow](skills/smedc-workflows/references/execution.md).
 Standalone exports only download and verify files. Run `python3 tests/menu_fixture.py OUTPUT_DIR`
 in a fresh temporary directory to build the S0 originals and checksum manifest, then run

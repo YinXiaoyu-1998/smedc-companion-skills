@@ -962,6 +962,96 @@
     dialog.showModal();
   }
 
+  function laborLink(name) {
+    const groups = (X.labor || []).filter((g) => !name || g.stores.includes(name));
+    if (!groups.length) return '';
+    const hint = groups.length === 1 && (!name || groups[0].stores.length === 1)
+      ? `可用 ${groups[0].totals.availableStoreDays}/${groups[0].totals.storeDays} 店日` : '查看工时、订单与覆盖';
+    const target = name ? rows.findIndex((row) => row['门店名称'] === name) : 'all';
+    return `<div class="px-tools"><a href="${route('labor', target)}">人效 · ${hint} · 仅本地查看 →</a></div>`;
+  }
+
+  function laborDetails(index) {
+    const store = index === 'all' ? null : rows[Number(index)]['门店名称'];
+    const groups = (X.labor || []).filter((g) => !store || g.stores.includes(store));
+    if (!groups.length) throw Error('No workforce data for this store');
+    const coverage = { complete: '完整', partial: '部分覆盖', unavailable: '不可算' };
+    const warnings = {
+      incomplete_punches: '缺卡', unassigned_hours: '工时待归属', unassigned_sales: '销售待归属',
+      unknown_hours: '实勤时长未知', missing_order_time: '订单缺时间', missing_business: '缺营业数据',
+      sales_mismatch: '销售未对平', unknown_meal_period: '餐段待核', zero_hours: '无有效工时',
+      unverified_order: '订单待核', unmatched_delivery: '外卖未匹配', overlapping_meals: '餐段重叠',
+      outside_business_window: '营业窗外', overlapping_window: '营业窗重叠', missing_amount: '金额缺失',
+      unknown_order: '订单未知', missing_attendance: '考勤缺失', missing_items: '缺品项销售',
+      no_located_activity: '无可定位时段', order_heads_unavailable: '无法核对订单范围',
+      unknown_channel: '未知渠道', identity_pending: '员工身份待核', department_conflict: '部门冲突',
+      allocation_conflict: '实际工作店待核', duration_difference: '核定与区间时长不一致',
+    };
+    const hours = (value) => measured(value) ? num(value / 3600) : '—';
+    const issues = (items) => items.map((w) => esc(warnings[w] || w)).join('、');
+    function attendanceLabel(row, flags, unit = '人') {
+      if (!(row.unknownPeople > 0 || (row.unknownPeople == null && flags.includes('unknown_hours')))) return '';
+      const subtotal = measured(row.seconds) ? '已核实小计 · ' : '';
+      return subtotal + '工时未知' + (row.unknownPeople > 0 ? ' ' + num(row.unknownPeople, 0) + ' ' + unit : '');
+    }
+    const department = (r) => r.unassigned ? '待归属' :
+      groups[0].byDepartment ? (r.departmentName ?? '待归属') :
+      groups[0].filteredDepartments ? '所选部门小计' : '整店';
+    const records = groups.flatMap((g) => g.rows.filter((r) => !store || r.store === store));
+    const totals = groups.filter((g) => !store || g.stores.length === 1).map((g) => {
+      const t = g.totals;
+      const label = g.stores.join('、') + ' · ' + coverage[t.coverage] + ' · 可用 ' + t.availableStoreDays + '/' + t.storeDays + ' 店日';
+      const note = attendanceLabel(t, g.warnings, '人日');
+      return `<h2>${esc(label)}${note ? ' · ' + note : ''}</h2>` + kpis([
+        ['每工时销售额', num(t.salesPerHour) + ' 元', num(t.sales) + ' 元销售额'],
+        ['每工时订单量', num(t.ordersPerHour) + ' 单', num(t.orders, 0) + ' 单'],
+        ['人均销售额', num(t.salesPerPerson) + ' 元', hours(t.seconds) + ' 工时'],
+        ['人均订单量', num(t.ordersPerPerson) + ' 单', num(t.people, 0) + ' 人日'],
+      ]) + (g.warnings.length ? `<p class="px-small-note">${issues(g.warnings)}</p>` : '');
+    }).join('');
+    const path = store ? storeCrumbs(Number(index), ['人效']) : crumbs([['人效']]);
+    const hint = '整店日按营业额和核定工时统计，分时只计可定位的有效区间。部门和时段销售取品项明细。跨部门同单不可相加。“—”表示缺失或不可算。明细筛选不改变全日合计。';
+    shell(`${path}${heading('人效 · 仅本地查看', (store || '授权门店') + ' · ' + dateRange('current', true))}
+      ${totals}<p class="px-small-note">${hint}</p><div class="px-tools">
+      <input id="labor-filter" aria-label="筛选人效明细" placeholder="门店、日期、部门或时段">
+      <button type="button" id="labor-reset">清除筛选</button></div>
+      <div id="labor-cards"></div><div class="px-tools" id="labor-pages"></div>`);
+    const memory = listStates.get(lastRoute) || { page: 0, query: '' };
+    const input = document.getElementById('labor-filter');
+    const pages = document.getElementById('labor-pages');
+    input.value = memory.query;
+    let page = memory.page;
+    function paint() {
+      listStates.set(lastRoute, { page, query: input.value });
+      const matching = records.filter((r) => [r.store, r.day, department(r), r.bucket].some(
+        (v) => String(v ?? '').includes(input.value.trim())));
+      const cards = matching.slice(page * 12, page * 12 + 12).map((r) => [
+        [esc(r.store), esc(r.day), esc(department(r)),
+         r.bucket === 'day' ? '全天' : esc(r.bucket)].join(' · '),
+        [coverage[r.coverage], attendanceLabel(r, r.warnings)].filter(Boolean).join(' · '),
+        r.source === 'native' ? '自有' : '乐才', num(r.salesPerHour), num(r.ordersPerHour),
+        num(r.salesPerPerson), num(r.ordersPerPerson), num(r.sales), num(r.orders, 0),
+        ...(r.warnings.includes('missing_attendance') ? Array(8).fill('—') : [
+          hours(r.seconds), num(r.people, 0), hours(r.plannedSeconds), hours(r.dueSeconds), hours(r.locatedSeconds),
+          hours(r.unlocatedSeconds), num(r.completePeople, 0), hours(r.unassignedSeconds)]),
+        num(r.unassignedSales), num(r.salesDifference),
+        num(r.orderDifference, 0), num(r.missingTimeOrders, 0), issues(r.warnings) || '—', esc(r.version)]);
+      document.getElementById('labor-cards').innerHTML = !cards.length ? '<p role="status">没有匹配的明细</p>' :
+        table(['营业日与范围', '覆盖', '来源', '元/工时', '单/工时', '元/人', '单/人', '销售额（元）', '有效订单',
+          '工时', '人数', '计划工时', '应勤工时', '已定位工时', '未定位工时', '完整卡对人数', '待归属工时',
+          '待归属销售（元）', '销售差额（元）', '订单差额', '缺时刻订单', '待核项', '版本'], cards);
+      pages.hidden = matching.length <= 12;
+      pages.innerHTML = `<button type="button" ${page ? '' : 'disabled'}>上一页</button>
+        <span role="status">${page + 1} / ${Math.ceil(matching.length / 12)}</span>
+        <button type="button" ${(page + 1) * 12 < matching.length ? '' : 'disabled'}>下一页</button>`;
+      pages.firstElementChild.onclick = () => { page--; paint(); input.focus(); };
+      pages.lastElementChild.onclick = () => { page++; paint(); input.focus(); };
+    }
+    input.oninput = () => { page = 0; paint(); };
+    document.getElementById('labor-reset').onclick = () => { input.value = ''; input.oninput(); input.focus(); };
+    paint();
+  }
+
   function home(onlyStores = false) {
     if (onlyStores) {
       shell(`${heading('门店概览', `${dateRange('current', true)} · 选择门店查看经营明细`)}${storeGrid()}`);
@@ -969,7 +1059,7 @@
       return;
     }
     shell(
-      `<div class="dash-title"><h1 tabindex="-1">企业全景驾驶舱</h1><span>${periodKey === 'monthly' ? '月度' : '周度'} · ${esc(dateRange('current', true))} · ${rows.length} 家门店</span></div>${content.headline ? `<div class="dash-verdict"><span>${currentLabel}判断</span><p>${esc(content.headline)}</p>${findings.length ? `<a href="${route('priorities')}">看依据 →</a>` : ''}</div>` : ''}${cockpitCards()}<div class="dash-grid" style="--dash-columns:${STRUCTURE.dashboard.desktopColumns}">${panels.map(dashPanel).join('')}</div><section class="dash-store-section"><div class="dash-section-heading"><h2>进入门店</h2></div><div class="dash-store-links">${storeLinks()}</div></section>`,
+      `<div class="dash-title"><h1 tabindex="-1">企业全景驾驶舱</h1><span>${periodKey === 'monthly' ? '月度' : '周度'} · ${esc(dateRange('current', true))} · ${rows.length} 家门店</span></div>${content.headline ? `<div class="dash-verdict"><span>${currentLabel}判断</span><p>${esc(content.headline)}</p>${findings.length ? `<a href="${route('priorities')}">看依据 →</a>` : ''}</div>` : ''}${cockpitCards()}${laborLink()}<div class="dash-grid" style="--dash-columns:${STRUCTURE.dashboard.desktopColumns}">${panels.map(dashPanel).join('')}</div><section class="dash-store-section"><div class="dash-section-heading"><h2>进入门店</h2></div><div class="dash-store-links">${storeLinks()}</div></section>`,
     );
     if (document.getElementById('dash-trend-host')) {
       mountTrend({state: homeTrendState, target: 'dash-trend-host'});
@@ -1097,7 +1187,7 @@
       ['收入趋势', '本期／同期', route('kpi', 'net_revenue', name), trend],
     ];
     shell(`${storeCrumbs(i)}${heading(name, `${periodKey === 'monthly' ? '月度' : '周度'} · ${dateRange('current', true)}`)}
-      ${cockpitCards(name)}
+      ${cockpitCards(name)}${laborLink(name)}
       <div class="px-store-charts">${previews.map(([label, sub, href, body]) =>
         `<a class="px-store-chart" href="${href}"><h2>${esc(label)} <span aria-hidden="true">↗</span></h2><p>${esc(sub)}</p>${body}</a>`).join('')}</div>`);
   }
@@ -1686,6 +1776,7 @@
       else if (page === 'priorities') priorities();
       else if (page === 'store') store(Number(arg));
       else if (page === 'kpi') kpiPage(arg, arg2);
+      else if (page === 'labor') laborDetails(arg);
       else if (page === 'meals') meals(Number(arg), arg2);
       else if (page === 'meal-advice') mealAdvice(Number(arg));
       else if (page === 'slots') slots(Number(arg), arg2);

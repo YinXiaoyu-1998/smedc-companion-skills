@@ -2,12 +2,15 @@
 
 ## 启动与保存
 
-`native-adapters.js` 是一个无依赖函数表达式，可在提供实际 `tools` 的宿主 JavaScript 执行环境中求值得到工厂。它直接调用已发现的官方 MCP 和 Codex 工具，没有 HTTP、凭据或替代 MCP 客户端。首版只绑定核心已验证的 canonical smedc 入口：officialBinding={entryName:smedc,namespace:mcp__smedc__,serviceOrigin:官方origin}。由核心安装／登录核实后传入，不来自企业配置；其他命名空间、缺失绑定或跨服务器同名后缀一律拒绝，不猜第一个匹配。
+`native-adapters.js` 是一个无依赖函数表达式，可在提供实际 `tools` 的宿主 JavaScript 执行环境中求值得到工厂。它直接调用已发现的官方 MCP 和 Codex 工具，没有 HTTP、凭据或替代 MCP 客户端。首版只绑定核心已验证的 canonical smedc 入口：officialBinding={entryName:smedc,namespace:mcp__smedc__,serviceOrigin:官方origin,launcherVersion:本机实测版本}。由核心安装／登录核实后传入，不来自企业配置；其他命名空间、缺失绑定或跨服务器同名后缀一律拒绝，不猜第一个匹配。
+
+用核心技能核验本机官方 launcher 版本并传入 officialBinding。绑定未附版本时，另传 `verifiedInstallation:{launcherVersion}`，只取经核心确认的本机运行版本。不要使用其他电脑的中央登记或工作流包最低版本。核实为 0.40.0 或更高时，适配器给工作流列表、详情、状态和动作回执查询的每一页声明 `lecaiAware:true`。低版本或版本不明时沿用原请求，不启动乐才。
 
 先通过本地文件工具读取安装锁哈希已核对的完整脚本；例如 Codex functions.exec 以安全单引号转义的 adapterPath 调用 exec_command 读取，max_output_tokens 设为 50000，检查退出码及无截断后 store('workflowAdapterSource',result.output)，只输出加载字节数。不要将模块全文打印到聊天。下一次调用：
 
 ```javascript
 const native = (0, eval)(load("workflowAdapterSource"))(tools, {
+  officialBinding,
   localScript: "/absolute/installed/skill/scripts/workflow.py",
   saveOutcome, // 下方同样使用真实原子保存的逐动作日志回调
 });
@@ -25,6 +28,7 @@ const saveOutcome = (event) =>
     event,
   );
 native = (0, eval)(load("workflowAdapterSource"))(tools, {
+  officialBinding,
   localScript: scriptPath,
   saveOutcome,
 });

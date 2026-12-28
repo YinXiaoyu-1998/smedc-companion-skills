@@ -33,6 +33,13 @@
       "parent": "home"
     },
     {
+      "id": "labor",
+      "pattern": "labor/:store",
+      "depth": 2,
+      "template": "record_cards",
+      "parent": "store"
+    },
+    {
       "id": "meals",
       "pattern": "meals/:store",
       "depth": 2,

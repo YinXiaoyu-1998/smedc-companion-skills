@@ -2605,3 +2605,132 @@ test("lost final acknowledgement reconciles the same finished daily run without 
   assert.equal(writes.length, 2);
   assert.equal(reads[0], undefined);
 });
+
+test("workflow capability negotiation follows the verified local launcher for list, detail and status", async () => {
+  for (const [launcherVersion, aware] of [[undefined, false], ["0.39.9", false], ["0.40.0", true], ["1.2.0", true]]) {
+    const observed = [];
+    const native = factory()({
+      mcp__smedc__query_enterprise_workflows: async ({query}) => {
+        observed.push(query);
+        return {capability: {id: "enterprise-workflows-v1", configurationSchemaVersion: 1,
+          version: query.lecaiAware ? "1.3.0" : "1.2.0", minimumLauncherVersion: "0.29.0"}};
+      },
+      mcp__smedc__get_workflow_status: async input => {
+        observed.push(input);
+        return {workflowId:"w", runActionRefs: [{runId:"r", actionId:"a"}], nextRunActionCursor:null};
+      },
+      mcp__smedc__record_workflow_action: async input => {
+        observed.push(input);
+        return {actions:[{runId:"r", actionId:"a", state:"intent"}]};
+      },
+    }, {officialBinding: {entryName: "smedc", namespace: "mcp__smedc__",
+      serviceOrigin: "https://api.smedatacenter.xyz", launcherVersion}});
+    await native.discover({lecaiAware: !aware});
+    await native.getWorkflow({enterpriseKey: "e", workflowType: "weekly-business-report"});
+    await native.status({workflowId: "w", actionCursor: "page", lecaiAware: !aware});
+    await native.recoverActions({workflowId: "w", runId: "r"}, async () => {});
+    assert.equal(observed.length, 5);
+    assert.equal(observed[4].operation.kind, "get");
+    for (const input of observed) {
+      assert.equal(Object.hasOwn(input, "lecaiAware"), aware);
+      if (aware) assert.equal(input.lecaiAware, true);
+    }
+  }
+});
+
+test("attendance uses an existing lease, reconciles a lost response and never repeats the import", async () => {
+  const hash = value => require("node:crypto").createHash("sha256").update(JSON.stringify(value)).digest("hex");
+  const day = "2027-01-03", runId = "run";
+  const identity = { companyRef: "lc", kind: "attendance", sourceHash: "a".repeat(64),
+    storeNames: ["甲店"], window: { endDate: day, startDate: day } };
+  const actionId = "attendance_" + hash([runId, identity]).slice(0, 48);
+  const session = { snapshot: { workflowType: "meituan-daily-ingestion", workflowPackageVersion: "1.7.1",
+    lecaiWindow: {startDate: "2026-12-28", endDate: day},
+    configuration: { lecai: {companyRef: "lc", companyName: "集团", stores: [{storeId: "s", storeName: "甲店", fromDay: day, paths: ["集团/甲店"], orgCodes: ["001"]}]} } },
+    runId, lecaiAvailable: true, assignmentEpoch: 1, controlVersion: 2, installationId: "m",
+    lecaiReady: true, lecaiDiscovery: {discoveredAt: new Date().toISOString(), installationId: "m",
+      companyRef: "lc", companyName: "集团", stores: [{code: "001", path: "集团/甲店", departments: []}]},
+    workflowId: "flow", enterpriseKey: "e" };
+  const prepared = { intent: { actionId, identity }, args: {file: {encoding:"path", path: "/tmp/" + identity.sourceHash + ".json"}} };
+  let sent = 0, claims = 0;
+  const native = factory()({
+    mcp__smedc__manage_workflow_run: async () => ({allowed:true}),
+    mcp__smedc__record_workflow_action: async ({operation}) => {
+      if (operation.kind === "intent") {
+        claims++;
+        if (claims === 1) throw new Error("claim response lost");
+        if (claims === 2) session.leaseLost = true;
+        return {actions:[{actionId, state: "intent", permitted: !sent, identityHash:hash(identity)}]};
+      }
+      return {actions: [!sent ? {actionId, identity, runId, state:"intent"}
+        : {actionId, identity, runId, state:"confirmed", receipt:{state:"confirmed", attendance:{
+          receiptId:"receipt", action:"import_external_attendance", days:[{storeId:"s", day}]
+        }}}]};
+    },
+    mcp__smedc__manage_workforce: async ({request}) => {
+      sent++;
+      assert.equal(request.workflowAction.actionId, actionId);
+      assert.equal(request.file.path, prepared.args.file.path);
+      assert.equal(request.enterpriseKey, "e");
+      throw new Error("response lost");
+    },
+  }, {saveOutcome: async () => {}});
+  assert.equal((await native.submitAttendance(session, prepared)).state, "intent");
+  assert.equal((await native.submitAttendance(session, prepared)).state, "intent");
+  assert.equal(sent, 0);
+  session.leaseLost = false;
+  assert.equal((await native.submitAttendance(session, prepared)).state, "confirmed");
+  assert.equal((await native.submitAttendance(session, prepared)).receipt.receiptId, "receipt");
+  await assert.rejects(native.submitAttendance({...session, lecaiAvailable:false}, prepared), /Lecai/);
+  await assert.rejects(native.submitAttendance({...session, lecaiReady:false}, prepared), /Lecai/);
+  session.lecaiDiscovery.stores[0].code = "002";
+  await assert.rejects(native.submitAttendance(session, prepared), /Lecai/);
+  assert.equal(sent, 1);
+});
+
+test("manual Lecai readback before enablement preserves checks and does not start a run", async () => {
+  const old = {capability: "meituan_erp", status: "ready", checkedAt: new Date().toISOString(), nextStep: ""};
+  const installation = {installationId: "m", version: 3, state: "paused", launcherVersion: "0.41.3",
+    workflowPackageVersion: "1.5.0", firstRunVerification: "verified", readinessChecks: [old]};
+  const status = {workflowId: "flow", enterpriseKey: "e", workflowType: "meituan-daily-ingestion",
+    assignedInstallationId: "m", installations: [installation]};
+  const directory = {companyName: "集团", discoveredAt: new Date().toISOString(),
+    stores: [{code: "001", path: "集团/甲店", departments: ["集团/甲店/前厅"]}]};
+  const check = {capability: "lecai", status: "ready", checkedAt: directory.discoveredAt, nextStep: ""};
+  const operation = {kind: "record_checks", installationId: "m", expectedVersion: 3, firstRunVerification: "verified",
+    checks: [old, check], lecaiDiscovery: directory};
+  let writes = 0;
+  const native = factory()({
+    mcp__smedc__get_workflow_status: async () => status,
+    mcp__smedc__manage_workflow_installation: async (value) => {
+      assert.equal(value.operation.kind, "record_checks");
+      assert.equal(value.operation.checks[0].checkedAt, old.checkedAt);
+      writes++;
+      assert.equal(value.operation.expectedVersion, installation.version);
+      installation.version++;
+      installation.readinessChecks = structuredClone(value.operation.checks);
+      return installation;
+    },
+    mcp__smedc__query_enterprise_workflows: async () => ({
+      ...status, capability: {id: "enterprise-workflows-v1", version: "1.3.0", configurationSchemaVersion: 1,
+        minimumLauncherVersion: "0.29.0", lecai: true},
+      lecaiDiscovery: {...directory, installationId: "m", deviceAlias: "电脑", companyRef: "service-only"},
+    }),
+  }, {verifiedInstallation: {launcherVersion: "0.41.3"}});
+  const args = {workflowId: "flow", installationId: "m", prepared: {workflowId: "flow", operation}};
+  const actual = await native.refreshLecai(args);
+  assert.equal(actual.lecaiDiscovery.companyRef, "service-only");
+  await assert.rejects(native.refreshLecai(args), /assigned/);
+  operation.expectedVersion = installation.version;
+  directory.stores[0].employeeId = "forbidden";
+  await assert.rejects(native.refreshLecai(args), /directory/);
+  delete directory.stores[0].employeeId;
+  delete operation.lecaiDiscovery;
+  check.status = "needs_login";
+  await assert.rejects(native.refreshLecai(args), /directory/);
+  check.checkedAt = new Date(Date.parse(directory.discoveredAt) + 1000).toISOString();
+  assert.equal((await native.refreshLecai(args)).lecaiReady, false);
+  status.assignedInstallationId = "other";
+  await assert.rejects(native.refreshLecai(args), /assigned/);
+  assert.equal(writes, 2);
+});

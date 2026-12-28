@@ -1,0 +1,168 @@
+"""Cross-check standalone verification, selected installation and frozen workflow recovery."""
+from datetime import datetime, timedelta, timezone
+import json
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+
+
+ROOT = Path(__file__).resolve().parents[1]
+FLOW = ROOT / "skills/smedc-workflows"
+DOWNLOAD = ROOT / "skills/smedc-download-lecai-attendance"
+sys.path.insert(0, str(FLOW / "scripts"))
+from attendance import action_id, intent
+from execution import plan
+from installation import install
+from lifecycle import cleanup
+from wecom import report_file
+from workflow import readiness
+
+
+class AttendanceWorkflow(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name).resolve()
+        self.run = {"installationId": "mac", "runId": "r", "workflowId": "w", "snapshot": {
+            "workflowType": "meituan-daily-ingestion", "executionDate": "2027-01-04",
+            "configuration": {"type": "meituan-daily-ingestion", "storeNames": ["甲店"], "datasets": ["business"]},
+            "window": {"startDate": "2027-01-03", "endDate": "2027-01-03"},
+            "workflowPackageVersion": "1.9.5",
+        }}
+
+    def fixture(self):
+        folder = self.root / "daily"
+        subprocess.run([sys.executable, str(DOWNLOAD / "tests/fixture.py"), str(folder)], check=True,
+                       stdout=subprocess.DEVNULL)
+        self.manifest_path = next(folder.glob("*.manifest.json"))
+        self.manifest = json.loads(self.manifest_path.read_bytes())
+        scope = dict(self.manifest["scope"])
+        self.run["snapshot"]["lecaiWindow"] = scope.pop("window")
+        self.run["snapshot"]["configuration"]["lecai"] = {**scope, "departments": []}
+
+        self.live = {"lecaiReady": True, "lecaiDiscovery": {"companyRef": scope["companyRef"], "companyName": "集团",
+            "discoveredAt": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"), "installationId": "mac",
+            "stores": [{"code": "001", "path": "集团/甲店", "departments": []}]}}
+
+    def test_legacy_backfill_and_unsupported_login(self):
+        self.assertEqual(len(plan({"run": self.run})["tasks"]), 5)
+        self.fixture()
+        blocked = plan({"run": self.run})
+        self.assertEqual(blocked["next"]["id"], "business/collect")
+        self.assertIn("attendance/collect", blocked["blocked"])
+        self.assertEqual(len([t for t in blocked["tasks"] if t["stage"] == "import_attendance"]), 7)
+        active = plan({"run": self.run, **self.live})
+        self.assertNotIn("attendance/collect", active["blocked"])
+        snapshot = self.run["snapshot"]
+        snapshot["workflowPackageVersion"] = "1.3.9"
+        self.assertEqual(len(plan({"run": self.run})["tasks"]), 5)
+        snapshot["workflowPackageVersion"] = "1.4.0"
+        snapshot["refreshId"] = "m"
+        self.assertEqual(len(plan({"run": self.run})["tasks"]), 5)
+        snapshot.pop("refreshId")
+        snapshot["lecaiWindow"]["startDate"] = "2026-12-29"
+        with self.assertRaisesRegex(ValueError, "frozen"):
+            plan({"run": self.run})
+        snapshot.pop("lecaiWindow")
+        self.assertEqual(len(plan({"run": self.run})["tasks"]), 5)
+
+    def test_manifest_actions_recovery_and_shared_cleanup(self):
+        self.fixture()
+        actions = []
+        for batch in self.manifest["batches"]:
+            args = {**self.live, "run": self.run, "manifestPath": self.manifest_path, "sourceHash": batch["sourceHash"]}
+            prepared = intent(args)
+            self.assertEqual(prepared["args"]["file"]["encoding"], "path")
+            self.assertNotIn("externalId", json.dumps(prepared, ensure_ascii=False))
+            receipt = {"action": "import_external_attendance", "receiptId": "verified", "days": [
+                {"day": batch["day"], "storeId": uid, "rows": 3, "version": 1, "changed": True}
+                for uid in batch["storeIds"]]}
+            actions.append({**prepared["intent"], "runId": "r", "state": "confirmed",
+                            "receipt": {"state": "confirmed", "attendance": receipt}})
+        current = {"run": self.run, "attendanceManifest": self.manifest_path, "attendanceActions": actions}
+        resumed = plan(current)
+        self.assertEqual([t["stage"] for t in resumed["tasks"] if t["id"].startswith("attendance/")
+                          and t["applicable"]], ["cleanup_attendance"])
+        owner = self.root / "lock.json"
+        owner.write_text(json.dumps({"runId": "r"}))
+        book = self.manifest_path.parent / "daily.xlsx"
+        proof = {"runId": "r", "workflowId": "w", "actions": actions,
+                 "expiresAt": (datetime.now(timezone.utc) + timedelta(minutes=1)).isoformat()}
+        request = {**current, "runId": "r", "workflowId": "w", "runRoot": self.root, "lockOwnerPath": owner,
+                   "resultPath": self.root / "cleanup.json", "centralProof": proof, "files": [{
+                       "path": book, "actionId": actions[0]["actionId"], "sha256": self.manifest["originals"][0]["sha256"]
+                   }]}
+        actions[-1]["state"] = "unknown"
+        self.assertIn("attendance/cleanup", plan(current)["blocked"])
+        resumed = plan(current)
+        collect = next(t for t in resumed["tasks"] if t["id"] == "attendance/collect")
+        self.assertFalse(collect["pendingStoreDays"])
+        self.assertEqual(len([t for t in resumed["tasks"] if "confirmedReceipt" in t]), 6)
+        with self.assertRaisesRegex(ValueError, "Reconcile"):
+            intent({**args, "attendanceActions": actions})
+        with self.assertRaisesRegex(ValueError, "missing"):
+            cleanup(request)
+        self.assertTrue(book.exists())
+        actions[-1]["state"] = "confirmed"
+        cleanup(request)
+        self.assertFalse(book.exists())
+        Path(prepared["args"]["file"]["path"]).write_text("{}")
+        with self.assertRaisesRegex(ValueError, "changed"):
+            intent(args)
+
+    def test_resume_only_same_verified_file_after_recovery(self):
+        self.fixture()
+        batch = self.manifest["batches"][-1]
+        base = {**self.live, "run": self.run, "manifestPath": self.manifest_path,
+                "attendanceManifest": self.manifest_path, "sourceHash": batch["sourceHash"]}
+        prepared = intent(base)
+        original = {**prepared["intent"], "runId": "r"}
+        key = "attendance/" + batch["day"] + "/" + batch["storeIds"][0]
+        for state, receipt, allowed in [
+            ("failed", {"state": "failed", "evidence": "request_rejected"}, True),
+            ("intent", None, True), ("intent", {"state": "unknown"}, False),
+            ("unknown", None, False), ("failed", {"state": "failed", "evidence": "transport_unknown"}, False),
+        ]:
+            with self.subTest(state=state, receipt=receipt):
+                action = {**original, "state": state, "receipt": receipt}
+                args = {**base, "attendanceActions": [action]}
+                task = next(t for t in plan(args)["tasks"] if t["id"] == key)
+                if allowed:
+                    self.assertEqual(task["resumeActionId"], original["actionId"])
+                    self.assertEqual(task["state"], "pending")
+                    self.assertEqual(task["dependsOn"], [])
+                    self.assertEqual(intent(args), prepared)
+                    with self.assertRaisesRegex(ValueError, "Reconcile"):
+                        intent({**args, "run": {**self.run, "leaseLost": True}})
+                    action["identity"] = {**action["identity"], "sourceHash": "a" * 64}
+                    action["actionId"] = action_id("r", action["identity"])
+                    self.assertIn(key, plan(args)["blocked"])
+                else:
+                    self.assertEqual(task["state"], "blocked")
+                with self.assertRaisesRegex(ValueError, "Reconcile"):
+                    intent(args)
+
+    def test_selected_dependency_and_readiness_do_not_change_legacy_requirements(self):
+        options = {"sourceRevision": "a" * 40, "sourceSkillsRoot": ROOT / "skills",
+                   "destinationRoot": self.root / "skills", "selected": ["meituan-daily-ingestion"]}
+        self.assertNotIn(DOWNLOAD.name, install(options)["skillHashes"])
+        upgraded = install({**options, "lecaiEnabled": True})
+        self.assertEqual(upgraded["installed"], [DOWNLOAD.name])
+        self.assertFalse(upgraded["tasksCreated"])
+        value = {"workflowType": "meituan-daily-ingestion", "checkedAt": "2027-01-04T08:00:00+08:00",
+                 "host": "workbuddy", "checks": {}}
+        value["checks"] = {x["capability"]: {"status": "ready"} for x in readiness(value)["checks"]}
+        self.assertNotIn("lecai", value["checks"])
+        value["checks"]["lecai"] = {"status": "needs_login"}
+        checked = readiness({**value, "lecaiEnabled": True})
+        self.assertTrue(checked["localReady"])
+        self.assertEqual(checked["checks"][-1]["status"], "needs_login")
+
+    def test_local_workforce_reports_are_excluded_from_wecom(self):
+        report = self.root / "runs/report.html"
+        report.parent.mkdir()
+        report.write_text('<meta name="smedc-local-only" content="labor-efficiency">')
+        with self.assertRaisesRegex(ValueError, "excluded"):
+            report_file(self.root, {"reportPath": report})

@@ -185,3 +185,9 @@ A normal successful run leaves a short result. Report precisely which stage
 was blocked and why, which evidence files were retained, and the exact pending
 scope. Never describe a local delivery as a sent
 message, and never describe a local state file as a central receipt.
+
+### 可选乐才
+
+本包核实本机官方 launcher 不低于 0.40.0 后，在列表与详情的 query 及 get_workflow_status、record_workflow_action 的 get 请求顶层逐页传 lecaiAware:true。旧版或版本不明时省略，沿用原工作流。随乐才检查提交本次安装 version 作为 operation.expectedVersion，保留其他检查，冲突后重新核验。日结须确认收档，缺行节点按日单独核对零值。原 intent 无回执或明确失败时，仅在服务许可后按原动作和同一文件恢复。unknown 只查证。
+
+手动“读取乐才门店”按工作流技能的 `references/lecai.md` 在本机 browser-skill 会话读取组织架构与日结树，再用原生工具提交候选目录。不要求启用乐才。只在同一每日轮有冻结的 lecaiWindow 时按 工作流技能的 `references/execution.md` 乐才执行规则 核对工作流包、服务能力、当前官方 launcher、乐才企业与实际下载证据。使用本机 browser-skill 的 Agent Window，先核对 bsk 能否取得原件，未通过目标宿主小样本验证时记为未就绪，继续原美团任务。运行同一 collect.py 和 workflow.py 校验脚本，写入只能走原生 MCP，按原 actionId 查询服务确认。旧任务与已有通知均不扩大范围。本地附人效的报告不进入企微交接。

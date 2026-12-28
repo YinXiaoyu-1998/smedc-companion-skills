@@ -45,6 +45,11 @@ def install(value):
         if name not in package["workflows"]:
             raise ValueError("Unknown requested workflow")
         wanted.update(package["workflows"][name]["dependencies"])
+    if value.get("lecaiEnabled") is True:
+        daily = "meituan-daily-ingestion"
+        if daily not in selected:
+            raise ValueError("Attendance requires the existing daily workflow")
+        wanted.update(package["workflows"][daily]["optionalDependencies"]["lecai"])
     result = replace_subtrees(value, wanted)
     recovery = Path(
         value.get(

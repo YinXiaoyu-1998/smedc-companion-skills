@@ -4,7 +4,7 @@
 
 先使用核心技能完成官方安装／安全升级／登录。工作流包最低兼容 launcher 为 manifest 声明的版本；这不是安装批准 pin。核心仍批准较旧版本时，显示“工作流暂不可用，等待官方已验证发布”，不自行装候选版本、npm latest 或改现有 MCP 项。普通 SMEDC 功能继续可用。
 
-工作流包 1.3.0 的指定安装需要 launcher 0.35.0 或更新兼容版。`wecomDelivery.mode=server` 还要求服务 `capability.serverWecom === true`、已保存配置有周一 `effectiveFrom`，且冻结窗口不早于它。旧 1.1.0 和 1.2.0 冻结轮可在升级到 1.3.0 后按原快照续轮，沿用冻结的企微交付方式。即使旧轮开启了邮件，也不执行邮件任务。原来是 `host` 的仍由宿主发送，1.2.0 已选 `server` 的仍由服务端接管。
+工作流包 1.4.0 的指定安装需要 launcher 0.40.0 或更新兼容版。`wecomDelivery.mode=server` 还要求服务 `capability.serverWecom === true`、已保存配置有周一 `effectiveFrom`，且冻结窗口不早于它。旧 1.1.0 至 1.3.x 冻结轮可在升级到 1.4.0 后按原快照续轮，沿用冻结的企微交付方式。即使旧轮开启了邮件，也不执行邮件任务。原来是 `host` 的仍由宿主发送，1.2.0 已选 `server` 的仍由服务端接管。
 
 ## 运行组件归属与预检
 
@@ -12,7 +12,7 @@ SMEDC 基础接入的专属 Node 运行时、批准的 Launcher 版本和启动�
 
 需要工作簿、文档或表格生成的任务仍使用宿主提供的 Node.js（例如宿主依赖发现工具返回的路径）和库构建；禁止调用 SMEDC 专属 Node 代替宿主 Node，也不得把专属 Node 加入 PATH 供任意工作流复用。缺少宿主 Node、工作簿库或其他所选依赖只影响对应任务，其他已获得授权且可独立验证的阶段继续；不得因此重装、升级或回退 SMEDC Launcher。企微 CLI、Python 和浏览器能力同样按所选任务单独核对。
 
-从当前宿主发现七个官方工作流工具。用 `query_enterprise_workflows` 读取配置。首次发现传 `{"query":{"mode":"list"}}`，可在 `query` 内加 `enterpriseKey` 筛选企业、用 `limit` 控制页长。有 `nextCursor` 时，以相同筛选条件将其作为下一页的 `cursor`。读取单个工作流配置传 `{"query":{"mode":"detail","enterpriseKey":"demo","workflowType":"weekly-business-report"}}`，其中标识取自实时目录。查看安装、运行和迁移状态用 `get_workflow_status`。
+从当前宿主发现七个官方工作流工具。用 `query_enterprise_workflows` 读取配置。首次发现传 `{"query":{"mode":"list"}}`，可在 `query` 内加 `enterpriseKey` 筛选企业、用 `limit` 控制页长。有 `nextCursor` 时，以相同筛选条件将其作为下一页的 `cursor`。读取单个工作流配置传 `{"query":{"mode":"detail","enterpriseKey":"demo","workflowType":"weekly-business-report"}}`，其中标识取自实时目录。查看安装、运行和迁移状态用 `get_workflow_status`。当前包核实本机官方 launcher 不低于 0.40.0 时，为列表和详情的 query 以及状态工具和 record_workflow_action 的 get 请求顶层参数逐页添加 `lecaiAware:true`。旧版本和未核实版本省略该字段，按服务能力 1.2.0 保留原流程。
 
 安装前确认当前批准 launcher 满足 manifest 要求，列表返回与 manifest 匹配的实时服务 `capability` 及官方 `setupUrl`。若报 `WORKFLOW_VERSION_INCOMPATIBLE`，按核心 Skill 更新 launcher 和工作流，并核对服务能力版本后重新检查。管理员在官方“自动任务”页为所选业务企业复用或一次保存任务设置。不要拼组织 URL。普通账号不能登记、运行或借 admin 代理读取数据；每项业务读取仍需对应类别、门店及密级权限。
 
@@ -40,7 +40,7 @@ SMEDC 基础接入的专属 Node 运行时、批准的 Launcher 版本和启动�
 
 - wecom_cli / wecom_identity / wecom_targets：仅 host 模式的自然周驾驶舱在启用企微或管理员主动准备该渠道时检查。按[企业微信](wecom.md)核对独立机器人授权、官方 CLI／Skill 及已选目标。`wecomDelivery.mode=server` 不检查这些本机能力，调用 `workflow.py readiness` 时传 `wecomMode:"server"`；它只读 workflow 详情的 `serverWecomDiscovery`，不需要本机 CLI、Secret 或近期会话。企微依赖失败不阻塞本地报告。入库和评价的企微通知均由服务端处理，不检查本机企微能力。
 
-通过 `manage_workflow_installation` register / record_checks 保存随机非秘密 installationId、设备别名、包版本和真实检查。`firstRunVerification:not_run`；完成实际运行后才能记录 verified / partial / failed。不要为检查发送测试邮件或发布顾客回复。
+通过 `manage_workflow_installation` register / record_checks 保存随机非秘密 installationId、设备别名、包版本和真实检查。新版每日任务登记检查时带回最新安装的 `expectedVersion`，保留其他检查及其原时间。如版本冲突，先重新读回并核对期间发生的检查，不能套用新版本号强行覆盖。`firstRunVerification:not_run`；完成实际运行后才能记录 verified / partial / failed。不要为检查发送测试邮件或发布顾客回复。
 
 ## 实际宿主安装
 
@@ -83,3 +83,7 @@ SMEDC 基础接入的专属 Node 运行时、批准的 Launcher 版本和启动�
 必需项的检查时间必须在中央时钟过去 24 小时内。旧记录即使标为 ready 也可能已过期。若收到 `WORKFLOW_READINESS_REFRESH_REQUIRED`，保持本机暂停，按错误的 `capabilities` 和[每任务准备检查](#每任务准备检查)逐项实测。自然周任务的 download 需要实测门店范围内的官方下载，不能用读取配置代替。为同一任务提供异步回调 `input.refreshChecks(capabilities)` 并重试 `native.activate`。回调只返回本次要求的真实检查数组，每项包含 capability、status、checkedAt、nextStep，时间取实际检查时刻，禁止给旧结果改时间。已提供回调时入口直接请求缺项，无需先失败一次。
 
 未通过时按具体缺项处理，不执行正式业务或发送测试通知。复检期间若配置、安装归属或本机任务改变，重新核对最新状态再继续。运行期的 `ensureRunReadiness` 要求中央安装已启用，不能替代首次启用入口。
+
+## 可选乐才来源
+
+[读取乐才门店](lecai.md)使用本工作流包已有脚本，可在设置前单独执行。只在原每日任务明确选用乐才时给 install 输入加 `lecaiEnabled:true`，安装 manifest 的 optionalDependencies.lecai，固定同一提交和完整子树摘要。升级时保留旧安装锁并更新原任务，不加独立日程。不选用时无需乐才登录。启用前核对工作流包至少 1.4.0、服务能力至少 1.3.0 且 lecai 为真、核心技能批准的 launcher 至少 0.40.0、正式工具中含 import_external_attendance、本机 openpyxl 和完整来源映射。按当前登录的可见范围小样本核验两个日结来源，不固定登录人。readiness 传 lecaiEnabled 和实际 checks.lecai，目录 ready 仅说明本次可读取，宿主导出能力另外核验，旧任务美团准备状态独立保留。

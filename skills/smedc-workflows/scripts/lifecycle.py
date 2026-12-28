@@ -48,6 +48,34 @@ def cleanup(value):
         or proof.get("workflowId") != value["workflowId"]
     ):
         raise ValueError("Central confirmed receipt binding missing")
+    attendance = [item for item in files if actions.get(item["actionId"], {}).get("identity", {}).get("kind") == "attendance"]
+    if attendance:
+        from attendance import validated_manifest, identity, action_id, confirmed_cells
+
+        run = value["run"]
+        if run["runId"] != proof["runId"] or run["workflowId"] != proof["workflowId"]:
+            raise ValueError("Attendance run ownership mismatch")
+        evidence = validated_manifest(run, value["attendanceManifest"])
+        gaps = {(d["storeId"], d["day"]) for d in evidence["days"] if d["gap"]}
+        if gaps:
+            for action in actions.values():
+                if action.get("identity", {}).get("kind") == "attendance":
+                    gaps.difference_update(confirmed_cells(run["runId"], evidence["scope"], action))
+            if gaps:
+                raise ValueError("Retain shared attendance originals until coverage is complete")
+        originals = {item["sha256"] for item in evidence["originals"]}
+        hashes = {}
+        for batch in evidence["batches"]:
+            expected = identity(evidence["scope"], batch)
+            key = action_id(run["runId"], expected)
+            action = actions.get(key)
+            if (not action or action["identity"] != expected
+                    or not confirmed_cells(run["runId"], evidence["scope"], action)):
+                raise ValueError("A linked attendance receipt is missing")
+            hashes[key] = batch["sourceHash"]
+        if any(item["actionId"] not in hashes or
+               item["sha256"] not in originals | {hashes[item["actionId"]]} for item in attendance):
+            raise ValueError("Attendance file outside checked manifest")
     for item in files:
         action = actions.get(item["actionId"], {})
         if (

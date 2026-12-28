@@ -592,12 +592,12 @@ class WorkflowCliTests(unittest.TestCase):
 
     def test_manifest_declares_the_server_wecom_package_and_launcher_floor(self):
         package = json.loads((ROOT / "manifest.json").read_text())
-        self.assertEqual(package["packageVersion"], "1.3.0")
-        self.assertEqual(package["minimumLauncherVersion"], "0.35.0")
+        self.assertEqual(package["packageVersion"], "1.4.0")
+        self.assertEqual(package["minimumLauncherVersion"], "0.40.0")
         self.assertEqual(package["mailAdapters"], [])
         self.assertNotIn("notify_new_drafts", package["workflows"]["meituan-review-operations"]["stages"])
         for workflow in package["workflows"].values():
-            self.assertEqual(workflow["dependencyCompatibility"]["workflowPackageVersion"], "1.3.0")
+            self.assertEqual(workflow["dependencyCompatibility"]["workflowPackageVersion"], "1.4.0")
 
     def test_installer_copies_only_selected_dependency_closure_and_is_idempotent(self):
         with tempfile.TemporaryDirectory() as temporary:

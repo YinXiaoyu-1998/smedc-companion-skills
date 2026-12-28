@@ -237,7 +237,8 @@ description: >-
    服务端企微（冻结的 `wecomDelivery.mode=server`）在 verify_final 后用同一最终 HTML 的摘要走原生
    `manage_workflow_run.handoff_weekly`，读回 `wecomHandoff`；不依赖本机企微 CLI。旧 `host` 模式在
    WorkBuddy 不执行，应转交已验证的 Codex 安装。
-7. 每日入库及评价新稿的企微投递读 [企业微信](references/wecom.md)。自动任务按中央业务设置运行。按采集范围入库。只有启用自动回复的白名单门店可拟稿、列入新稿通知和自动发布，其他门店不提醒审批。
+7. 核实本机官方 launcher 不低于 0.40.0 后，列表、详情与状态查询按 `workbuddy/WORKFLOWS.md` 声明 lecaiAware。手动[读取乐才门店](references/lecai.md)不要求已启用乐才，不另开任务。乐才考勤仅按中央定时日轮的 lecaiWindow 和 [同轮规则](references/execution.md)执行。核对本机乐才登录、完整下载、工作簿依赖及原生 manage_workforce 能力。缺项只阻塞乐才，不宣称已通过宿主实测。
+8. 每日入库及评价新稿的企微投递读 [企业微信](references/wecom.md)。自动任务按中央业务设置运行。按采集范围入库。只有启用自动回复的白名单门店可拟稿、列入新稿通知和自动发布，其他门店不提醒审批。
 
 用户只问“装好了吗”或“今天跑了吗”时，先查本机任务和中央记录，不试跑、不重装。按所问任务说明当前设备是否已登记、日程是否启用、最近一次实际运行结果。缺项指出在哪台电脑或哪个设置页补什么。已交给服务端的通知按回执区分待投递和企微已受理，不推断已读。
 
@@ -516,6 +517,20 @@ def generate() -> dict[str, dict[str, str]]:
         skill_text = (skill_dir / "SKILL.md").read_text(encoding="utf-8")
         if name == "smedc-workflows":
             files["SKILL.md"] = WORKFLOWS_SKILL
+        elif name == "smedc-download-lecai-attendance":
+            note = f"""## WorkBuddy 宿主适配
+
+按 {MANUAL} 核对本机 Agent Window、乐才登录和实际下载能力。未验证时只报告缺项。
+"""
+            capture = f"""## 下载落地与恢复
+
+先按 {MANUAL} 第 6 节核对当前控件。直接下载用一次 `bsk download <trigger> --out <路径>`。
+异步任务先查原申请时间、范围和任务号，原件未落地且未在传输时只下载该任务一次。
+超时或出现需用户处理的系统界面时保留原请求。不要搬运凭据或切换登录身份。
+"""
+            files["SKILL.md"] = (adapt_skill_md(name, skill_text).replace(HOST_NOTE, note)
+                                 .replace(BROWSER_SECTION, BROWSER_SECTION.replace("美团登录", "乐才登录"))
+                                 .replace(DOWNLOAD_SECTION, capture))
         elif has_host_marker(skill_text) or has_replaced_section(skill_text):
             files["SKILL.md"] = adapt_skill_md(name, skill_text)
 
