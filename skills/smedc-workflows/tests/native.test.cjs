@@ -2524,6 +2524,60 @@ test("daily result is handed to the service once with no local fallback for deli
   }
 });
 
+test("a closure-only partial verifies the finish, retains files and rolls to the next scheduled day", async () => {
+  const workflowType = "meituan-daily-ingestion";
+  const window = {startDate: "2027-01-03", endDate: "2027-01-03"};
+  const snapshot = {workflowType, window, lecaiWindow: {startDate: "2026-12-28", endDate: window.endDate},
+    configurationVersion: 1, integrationVersion: 1};
+  const session = {...dailySession, snapshot};
+  const summary = {...dailySummary(1), status: "partial", unresolved: [
+    {code: "WORKFLOW_SOURCE_UNAVAILABLE", nextStep: "[attendance:not_closed] 已核验的范围将保留。"}]};
+  const current = {workflowId: "daily", workflowType, assignedInstallationId: "mac", controlState: "active",
+    version: 1, integration: {version: 1}, assignmentEpoch: 2, controlVersion: 1,
+    capability: {id: "enterprise-workflows-v1", version: "1.3.0", configurationSchemaVersion: 1,
+      minimumLauncherVersion: "0.29.0", lecai: true}};
+  const history = {workflowId: "daily", id: "day", runId: "day", installationId: "mac", snapshot};
+  const calls = [];
+  let state = "unknown";
+  const native = factory()({
+    mcp__smedc__query_enterprise_workflows: async () => current,
+    mcp__smedc__get_workflow_status: async () => ({
+      ...current, observedAt: new Date().toISOString(), runs: [history], nextCursor: null,
+      installations: [{...readyInstallation(), workflowPackageVersion: "1.4.0", launcherVersion: "0.40.0"}],
+      runActionRefs: [{runId: "day", actionId: "a"}], nextRunActionCursor: null,
+    }),
+    mcp__smedc__record_workflow_action: async () => ({
+      actions: [{runId: "day", actionId: "a", state, receipt: {state}}],
+    }),
+    mcp__smedc__manage_workflow_run: async ({operation}) => {
+      calls.push(operation.kind);
+      if (operation.kind === "finish") {
+        Object.assign(history, {status: "partial", summary: operation.summary, finishedAt: "2027-01-04T01:00:00Z"});
+        throw new Error("lost committed finish response");
+      }
+      assert.equal(operation.kind, "start");
+      return {runId: "next", snapshot: {...snapshot, window: operation.window,
+        lecaiWindow: {startDate: "2026-12-29", endDate: operation.window.endDate}}};
+    },
+  }, {verifiedInstallation: {launcherVersion: "0.40.0"}});
+  for (state of ["unknown", "intent", "failed"])
+    await assert.rejects(native.closeRun(session, summary), /outstanding actions/);
+  assert.deepEqual(calls, []);
+  state = "confirmed";
+  const result = await native.closeRun(session, summary);
+  assert.deepEqual(result.summary, summary);
+  assert.ok(result.finishedAt);
+  await assert.rejects(native.finishedCleanupProof(session), /successful central run/);
+  const input = {workflowId: "daily", workflowType, installationId: "mac", packageVersion: "1.4.0", window};
+  assert.equal((await native.recoverRun(input)).alreadyCompleted, true);
+  assert.deepEqual(calls, ["finish"]);
+  const next = await native.recoverRun({...input, window: {startDate: "2027-01-04", endDate: "2027-01-04"}});
+  assert.equal(next.snapshot.lecaiWindow.startDate, "2026-12-29");
+  assert.deepEqual(calls, ["finish", "start"]);
+  history.summary = {...summary, unresolved: [{code:"WORKFLOW_SOURCE_UNAVAILABLE", nextStep:"其他来源"}]};
+  assert.equal((await native.recoverRun(input)).runId, "next");
+});
+
 test("daily summaries use bounded writes and independently paged, verified readback", async () => {
   for (const count of [100, 120, 1001]) {
     const summary = dailySummary(count);

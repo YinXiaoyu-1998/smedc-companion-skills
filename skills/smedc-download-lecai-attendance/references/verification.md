@@ -27,6 +27,16 @@
 }
 ```
 
+### 先查收档，再登记导出
+
+定时日结在上面的输入中增加 `"workflow":true`。每次读取网页全量筛选后，先运行 `python3 scripts/collect.py preflight QUERY_JSON PRIVATE_DIR`。预检不登记、不触发下载。根据 action 继续。
+
+- `reserve` 表示可按原查询登记。整段全部确认收档时沿用 `closed:true`。页面明确区分各节点各日时，按完整路径在 before、after 分别记录 `closures`，如 `[{"path":"集团/甲店","day":"2027-01-02","closed":true},{"path":"集团/甲店","day":"2027-01-03","closed":false}]`。每项只写一次，覆盖本次查询的每个根路径和每一天。仅前后两次均为 true 且原件无未收档标记的节点可用。借调表仍要覆盖全部相关店日，防止遗漏借入或借出一侧。
+- `split` 表示先别导出。对每个 queries 项按给定 paths、orgCodes 和 window 重新筛选，只查询并记录真实返回的条数与收档信息，分别再做预检。若 03:45 七天合查只有整段未收档标志，先单查前六天，再查昨天。前六天已收档就只登记这六天的合并范围。仍不确定的区间继续拆到单日，再按节点二分。漏项与未知同样拆查，不能从整段 false 推断哪天已收档。各次查询仍限本轮待办，不得通过拆分重导已登记范围。
+- `defer` 表示单一节点单日仍未确认收档。保留两次真实回读，在 reports 记录 `{kind:"daily",before,after,deferred:true}`，不登记、不导出、不附文件。不得以此认定零条。若已经触发合并导出，只核对原请求和文件，不拆分重导。
+
+### 登记和核验
+
 - `python3 scripts/collect.py reserve QUERY_JSON PRIVATE_DIR` 按报表、企业、门店和日期独占登记。已有请求先查原任务。仅在重新核实所有项为否后，给同一输入增添 `"reconciled":{"inFlight":false,"downloadFound":false,"dialogOpen":false,"originalTaskFound":false}`，在同目录运行一次 `recover` 替代 `reserve`。未知项不能记为否。
 - `python3 scripts/collect.py verify INPUT_JSON PRIVATE_DIR` 使用 `{scope,observedAt,reports}`。每个分片写 `{kind,before,after,file}`，kind 为 `daily`、`loan` 或 `department`。file 用完整本机路径，页面明确零条才可省略。observedAt 为本轮实际观测时刻，带时区；续跑保留原值。独立下载不设 workflow。定时任务加 `"workflow":true`，日结与小时借调两类齐备才生成标准化文件。给 `previousLinks` 传入同来源企业前轮已确认清单的 `links`，撤销借调仍需关联两端。定时任务对日结查询前后分别记录 closed。只有从来源确认本次全部节点及日期已收档时才记 true。尚未收档或不能证明的范围单独列为缺口，禁止根据锁定、员工确认或下载成功推断收档。
 - 清单逐个节点、日期分列 daily 与 loan 行数。任一日结节点缺行时，按同一企业、编码与路径单选该节点和一天，只核对查询。确认已收档且全量为零时，给 verify 输入追加 `zeroChecks:[{kind:"daily",before,after}]`，两次读回都必须有单节点、单日、`closed:true` 和 `rowCount:0`。原查询本就是该单节点单日且满足这些条件时不用重复核对。若复查有行，先处理原导出缺口，禁止写零或拼接部分表。借调不能替代普通日结。即使整店为零，也要有每个节点的证据和借调查询结果。

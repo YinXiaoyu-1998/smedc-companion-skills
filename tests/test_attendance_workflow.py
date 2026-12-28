@@ -1,5 +1,6 @@
 """Cross-check standalone verification, selected installation and frozen workflow recovery."""
 from datetime import datetime, timedelta, timezone
+from hashlib import sha256
 import json
 from pathlib import Path
 import subprocess
@@ -15,7 +16,7 @@ sys.path.insert(0, str(FLOW / "scripts"))
 from attendance import action_id, intent
 from execution import plan
 from installation import install
-from lifecycle import cleanup
+from lifecycle import cleanup, lock
 from wecom import report_file
 from workflow import readiness
 
@@ -111,6 +112,73 @@ class AttendanceWorkflow(unittest.TestCase):
         Path(prepared["args"]["file"]["path"]).write_text("{}")
         with self.assertRaisesRegex(ValueError, "changed"):
             intent(args)
+
+    def test_closed_six_partial_finish_retains_originals_and_rechecks_on_next_schedule(self):
+        self.fixture()
+        folder = self.manifest_path.parent
+        value = json.loads((folder / "input.json").read_bytes())
+        value["observedAt"] = "2027-01-04T03:45:00+08:00"
+        dates = [d["day"] for d in self.manifest["days"]]
+        report = value["reports"][0]
+        for view in (report["before"], report["after"]):
+            view.update(closed=False, closures=[{"path": "集团/甲店", "day": d, "closed": d != dates[-1]}
+                                                for d in dates])
+        source = folder / "mixed.json"
+        source.write_text(json.dumps(value))
+        verified = subprocess.run([sys.executable, str(DOWNLOAD / "scripts/collect.py"), "verify",
+                                   str(source), str(folder)], capture_output=True, text=True)
+        self.assertEqual(verified.returncode, 1, verified.stderr)
+        manifest = folder / (json.loads(verified.stdout)["manifest"] + ".manifest.json")
+        saved = json.loads(manifest.read_bytes())
+        self.assertEqual(len(saved["batches"]), 6)
+        owner = self.root / "lock.json"
+        binding = {"path": owner, "runId": "r", "workflowId": "w"}
+        lock({**binding, "mode": "acquire"})
+        actions = []
+        current = {**self.live, "run": self.run, "attendanceManifest": manifest, "attendanceActions": actions}
+        initial = plan(current)
+        self.assertFalse(next(t for t in initial["tasks"] if t["id"] == "attendance/collect")["pendingStoreDays"])
+        self.assertNotIn("readyForPartial", initial)
+        for batch in saved["batches"]:
+            args = {**current, "manifestPath": manifest, "sourceHash": batch["sourceHash"]}
+            prepared = intent(args)
+            receipt = {"action": "import_external_attendance", "receiptId": "verified", "days": [
+                {"day": batch["day"], "storeId": batch["storeIds"][0], "rows": 3, "version": 1, "changed": True}]}
+            actions.append({**prepared["intent"], "runId": "r", "state": "confirmed",
+                            "receipt": {"state": "confirmed", "attendance": receipt}})
+        self.assertNotIn("readyForPartial", plan(current))  # Independent Meituan work remains.
+        evidence = {"path": str(manifest), "sha256": sha256(manifest.read_bytes()).hexdigest()}
+        current["progress"] = {"runId": "r", "bindingHash": initial["bindingHash"], "completed": {
+            t["id"]: {"scopeHash": t["scopeHash"], "evidence": [evidence]}
+            for t in initial["tasks"] if t["id"].startswith("business/")}}
+        final = plan(current)
+        self.assertTrue(final["readyForPartial"])
+        self.assertFalse(final["readyToSummarize"])
+        self.assertIsNone(final["next"])
+        self.assertEqual(sum("confirmedReceipt" in t for t in final["tasks"]), 6)
+        summary = final["partialSummary"]
+        self.assertEqual((summary["status"], summary["cleanup"]), ("partial", "retained"))
+        self.assertTrue(summary["unresolved"][0]["nextStep"].startswith("[attendance:not_closed] "))
+        actions[0]["state"] = "unknown"
+        self.assertNotIn("readyForPartial", plan(current))
+        actions[0]["state"] = "confirmed"
+        book = folder / "daily.xlsx"
+        with self.assertRaisesRegex(ValueError, "Retain shared"):
+            cleanup({**current, "runId": "r", "workflowId": "w", "runRoot": self.root, "lockOwnerPath": owner,
+                     "centralProof": {"actions": actions, "runId": "r", "workflowId": "w"},
+                     "files": [{"path": book, "actionId": actions[0]["actionId"]}]})
+        self.assertTrue(book.exists())
+        with self.assertRaisesRegex(ValueError, "cannot be stolen"):
+            lock({**binding, "mode": "acquire", "runId": "next"})
+        lock({**binding, "mode": "release"})
+        lock({**binding, "mode": "acquire", "runId": "next"})
+        self.run.update(runId="next")
+        self.run["snapshot"].update(executionDate="2027-01-05",
+                                     window={"startDate": "2027-01-04", "endDate": "2027-01-04"},
+                                     lecaiWindow={"startDate": "2026-12-29", "endDate": "2027-01-04"})
+        next_run = plan({"run": self.run, **self.live})
+        collect = next(t for t in next_run["tasks"] if t["id"] == "attendance/collect")
+        self.assertEqual([d["day"] for d in collect["pendingStoreDays"]], dates[1:] + ["2027-01-04"])
 
     def test_resume_only_same_verified_file_after_recovery(self):
         self.fixture()
