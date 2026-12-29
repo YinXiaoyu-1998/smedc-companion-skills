@@ -1,0 +1,27 @@
+/* SMEDC 0.1.0. Data palettes, chart marks and legends retain their own colors. */
+:root {
+  --brand-ink: #292722;
+  --brand-bg: #f8f8f6;
+  --brand-action: #be3e06;
+  --brand-hover: #a73206;
+  --brand-focus: #b84008;
+  --brand-soft: #fff0e5;
+  --brand-line: #e5e4df;
+}
+body { background: var(--brand-bg); }
+:where(a,button,input,summary,select):focus-visible {
+  outline: 2px solid var(--brand-focus);
+  outline-offset: 2px;
+}
+.topbar { background: #fffaf6; border-color: var(--brand-line); }
+.topbar .nav a:hover, .pill-button.active, .pill-button:hover {
+  color: var(--brand-hover);
+  background: var(--brand-soft);
+  border-color: #ffc399;
+}
+.trend-presets button[aria-pressed="true"] {
+  color: var(--brand-hover);
+  border-color: var(--brand-action);
+  background: var(--brand-soft);
+}
+#business-advisory summary { color: var(--brand-action); }

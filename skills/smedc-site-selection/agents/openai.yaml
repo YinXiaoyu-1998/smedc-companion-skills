@@ -1,0 +1,4 @@
+interface:
+  display_name: "企业智脑-餐饮选址报告"
+  short_description: "结合企业实绩、商圈和现场材料，测算开店门槛、承租上限与资金风险"
+  default_prompt: "请用 $smedc-site-selection 评估这个餐饮铺位，主动查企业智脑和公开资料，给出谈租条件、待核事项与可离线试算的选址报告。"
