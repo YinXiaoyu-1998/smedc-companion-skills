@@ -5,7 +5,7 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from fixture import END, HEADERS, LOAN, SECOND, fixture, write
+from fixture import END, HEADERS, LOAN, SECOND, STORE, fixture, write
 from collect import dates, preflight, reserve, verify
 from workbook import intervals, parse, seconds
 
@@ -119,14 +119,14 @@ class AttendanceTest(unittest.TestCase):
         scope = value["scope"]
         days = dates(scope["window"])
         for view in (report["before"], report["after"]):
-            view.pop("closed")
+            view["closed"] = False
         self.assertFalse(self.verified(value)["batches"])
         prior, last = preflight(self.root, {**report, "scope": scope})["queries"]
         write(self.root / "daily.xlsx", HEADERS,
               [["0001", "甲一", "集团/甲店", day, None, None, 1] for day in days[:-1]])
         for view in (report["before"], report["after"]):
             view.update(prior, closed=True, rowCount=6)
-        deferred = {**last, "rowCount": 1, "companyRef": scope["companyRef"]}
+        deferred = {**last, "rowCount": 1, "companyRef": scope["companyRef"], "closed": False}
         value["reports"].append({"kind": "daily", "before": deferred, "after": deferred, "deferred": True})
         result = self.verified(value)
         self.assertEqual([b["day"] for b in result["batches"]], days[:-1])
@@ -179,10 +179,14 @@ class AttendanceTest(unittest.TestCase):
         day = self.read_batch(verified["batches"][-1])["days"][0]
         self.assertCountEqual(day["coverage"], [{"path": paths[0], "rows": 1},
                                            {"path": paths[1], "rows": 0, "zeroConfirmed": True}])
-        for change in ({"closed": False}, {"paths": paths}, {"paths": paths[:1]}, {"rowCount": 1}):
+        for change in ({"closed": False}, {"paths": paths}, {"rowCount": 1}):
             with self.subTest(change=change), self.assertRaises(ValueError):
                 query = {**zero, **change}
                 self.verified({**value, "zeroChecks": [{"kind": "daily", "before": query, "after": query}]})
+        contradictory = {**zero, "paths": paths[:1]}
+        result = self.verified({**value, "zeroChecks": [{"kind": "daily", "before": contradictory,
+                                                          "after": contradictory}]})
+        self.assertEqual(result["days"][-1]["gap"], "contradictory_daily")
 
     def test_zero_closed_and_unclosed_and_linked_partial(self):
         value = fixture(self.root, second=True)
@@ -190,6 +194,7 @@ class AttendanceTest(unittest.TestCase):
         daily = value["reports"][0]
         daily.pop("file")
         daily["before"]["rowCount"] = daily["after"]["rowCount"] = 0
+        daily["before"]["closed"] = daily["after"]["closed"] = True
         self.assertFalse(self.verified(value)["batches"])
         value["previousLinks"] = [{"day": END, "storeIds": [s["storeId"] for s in value["scope"]["stores"]]}]
         value["zeroChecks"] = []
@@ -268,7 +273,7 @@ class AttendanceTest(unittest.TestCase):
         self.assertEqual(len(self.verified(legacy)["batches"]), 7)
 
     def test_mapping_drift_and_export_failures(self):
-        for mutation in ("drift", "parent", "short", "duplicate", "out_of_scope", "total", "zip"):
+        for mutation in ("drift", "parent", "out_of_scope", "total"):
             with self.subTest(mutation=mutation), self.assertRaises((ValueError, OSError)):
                 value = fixture(self.root)
                 report = value["reports"][0]
@@ -276,10 +281,6 @@ class AttendanceTest(unittest.TestCase):
                     report["after"]["companyRef"] = "changed"
                 if mutation == "parent":
                     value["scope"]["stores"][0]["paths"].append("集团")
-                if mutation == "short":
-                    report["before"]["rowCount"] = report["after"]["rowCount"] = 22
-                if mutation == "duplicate":
-                    write(self.root / "daily.xlsx", [*HEADERS, "姓名"], [])
                 if mutation == "out_of_scope":
                     report["before"]["paths"] = report["after"]["paths"] = ["集团/甲"]
                 if mutation == "total":
@@ -290,9 +291,127 @@ class AttendanceTest(unittest.TestCase):
                     book.active["A3"] = "总计"
                     book.save(self.root / "daily.xlsx")
                     parse(self.root / "daily.xlsx", "daily")
-                if mutation == "zip":
-                    (self.root / "daily.xlsx").write_bytes(b"")
                 self.verified(value)
+
+    def test_regular_cross_store_keeps_home_and_uses_work_node_in_one_batch(self):
+        value = fixture(self.root, second=True, window={"startDate": END, "endDate": END})
+        daily = value["reports"][0]
+        value["reports"].pop()  # Department totals are a separate report.
+        a, b = daily["before"]["paths"]
+        related = ["0099", "跨店员工", a + "/档案", END, "10:00-12:00", "10:00-", "工作区", 1]
+        a_row = ["0001", "甲一", a, END, None, None, a, None]
+        b_row = ["0002", "乙一", b, END, None, None, b, 0]
+        value["attendanceDepartmentPaths"] = {"工作区": [b + "/工作区"]}
+        write(self.root / "daily.xlsx", HEADERS, [related, a_row, b_row])
+        daily["before"]["rowCount"] = daily["after"]["rowCount"] = 3
+        self.assertEqual(preflight(self.root, {**daily, "scope": value["scope"]})["action"], "reserve")
+        combined = self.verified(value)
+        self.assertEqual(combined["links"], [{"day": END, "storeIds": [STORE, SECOND]}])
+        self.assertTrue(all(d["coverage"][0]["closed"] is None for d in combined["days"]))
+        self.assertIsNone(combined["days"][0]["actualSeconds"])
+        self.assertEqual(combined["days"][1]["actualSeconds"], 3600)
+        home, work = self.read_batch(combined["batches"][0])["days"]
+        self.assertEqual(home["coverage"], [{"path": a, "rows": 1}])
+        self.assertEqual(work["coverage"], [{"path": b, "rows": 2}])
+        cross = next(row for row in work["rows"] if row["externalId"] == "0099")
+        self.assertEqual((cross["path"], cross["attendancePath"], cross["homeStoreId"]),
+                         (a + "/档案", b + "/工作区", STORE))
+        self.assertIsNone(cross["punches"][0]["end"])
+        self.assertNotIn("loan", cross)
+        self.assertIsNone(home["rows"][0]["actualSeconds"])
+        self.assertEqual(next(row for row in work["rows"] if row["externalId"] == "0002")["actualSeconds"], 0)
+
+        def sliced(path, entries):
+            file = self.root / ("slice-" + str(len(list(self.root.glob("slice-*.xlsx")))) + ".xlsx")
+            write(file, HEADERS, entries)
+            view = {**daily["before"], "paths": [path], "rowCount": len(entries)}
+            return {"kind": "daily", "before": view, "after": view, "file": str(file)}
+
+        first = sliced(a, [related, a_row])
+        copy = [*related[:-2], b + "/工作区", 1]
+        second = sliced(b, [copy, b_row])
+        split = self.verified({**value, "reports": [first, second, value["reports"][1]]})
+        self.assertEqual(split["batches"], combined["batches"])
+        self.assertEqual(len(split["days"][1]["references"]), 3)
+        copy[-1] = 2
+        mismatch = self.verified({**value, "reports": [first, sliced(b, [copy, b_row]), value["reports"][1]]})
+        self.assertFalse(mismatch["batches"])
+        self.assertEqual({d["gap"] for d in mismatch["days"]}, {"duplicate_or_unresolved_loan"})
+        write(self.root / "daily.xlsx", HEADERS, [related, related, a_row, b_row])
+        daily["before"]["rowCount"] = daily["after"]["rowCount"] = 4
+        self.assertFalse(self.verified(value)["batches"])
+
+        related[-2] = a
+        write(self.root / "daily.xlsx", HEADERS, [related, a_row, b_row])
+        daily["before"]["rowCount"] = daily["after"]["rowCount"] = 3
+        corrected = self.verified({**value, "previousLinks": combined["links"]})
+        self.assertFalse(corrected["links"])
+        self.assertEqual(corrected["batches"][0]["storeIds"], [STORE, SECOND])
+
+    def test_ambiguity_and_missing_attendance_only_block_affected_stores(self):
+        value = fixture(self.root, second=True, window={"startDate": END, "endDate": END})
+        daily = value["reports"][0]
+        value["reports"].pop()
+        daily["before"]["rowCount"] = daily["after"]["rowCount"] = 2
+        for name, aliases, gap in [
+            ("简称", {"简称": ["集团/甲店/简称", "集团/外部门店/简称"]}, "attendance_path_conflict"),
+            ("简称", {}, "attendance_path_conflict"),
+            (None, {}, "attendance_path_missing"),
+        ]:
+            with self.subTest(name=name, aliases=aliases):
+                write(self.root / "daily.xlsx", HEADERS, [
+                    ["0001", "甲一", "集团/甲店", END, None, None, name, 1],
+                    ["0002", "乙一", "集团/乙店", END, None, None, "集团/乙店", 0],
+                ])
+                result = self.verified({**value, "attendanceDepartmentPaths": aliases})
+                if aliases:
+                    self.assertEqual([d["gap"] for d in result["days"]], [gap, None])
+                    self.assertEqual([b["storeIds"] for b in result["batches"]], [[SECOND]])
+                else:
+                    self.assertEqual([d["gap"] for d in result["days"]], [gap, gap])
+                    self.assertFalse(result["batches"])
+        old_headers = [header for header in HEADERS if header != "考勤部门"]
+        write(self.root / "daily.xlsx", old_headers, [
+            ["0001", "甲一", "集团/甲店", END, None, None, 1],
+            ["0002", "乙一", "集团/乙店", END, None, None, 0],
+        ])
+        self.assertFalse(self.verified(value)["batches"])
+        legacy = self.verified({**value, "workflow": False})
+        self.assertEqual([d["actualSeconds"] for d in legacy["days"]], [3600, 0])
+
+    def test_unlocked_pending_confirmation_is_valid_but_bad_files_are_isolated(self):
+        value = fixture(self.root, second=True, window={"startDate": END, "endDate": END})
+        daily, loan = value["reports"][:2]
+        a, b = daily["before"]["paths"]
+        headers = [*HEADERS[:-1], "锁定状态", "员工考勤确认", HEADERS[-1]]
+        write(self.root / "daily.xlsx", headers, [
+            ["0001", "甲一", a, END, None, "10:00-", a, "未锁定", "待确认", 1],
+        ])
+        view = {**daily["before"], "paths": [a], "rowCount": 1}
+        daily.update(before=view, after=deepcopy(view))
+        alternate = {**view, "paths": [b]}
+        bad = {"kind": "daily", "before": alternate, "after": deepcopy(alternate),
+               "file": str(self.root / "incomplete.xlsx")}
+        value["reports"] = [daily, bad, loan]
+        for case in ("missing", "corrupt", "count", "changed"):
+            with self.subTest(case=case):
+                if case == "corrupt":
+                    (self.root / "incomplete.xlsx").write_bytes(b"broken")
+                if case == "count":
+                    write(self.root / "incomplete.xlsx", HEADERS, [])
+                if case == "changed":
+                    bad["after"]["rowCount"] = 2
+                manifest = self.verified(value)
+                self.assertEqual([d["gap"] for d in manifest["days"]],
+                                 [None, "unstable_export" if case == "changed" else "incomplete_export"])
+                row = self.read_batch(manifest["batches"][0])["days"][0]["rows"][0]
+                self.assertFalse(row["locked"])
+                self.assertFalse(row["confirmed"])
+                self.assertEqual(row["actualSeconds"], 3600)
+        zero = {**view, "paths": [b], "rowCount": 0}
+        absence = self.verified({**value, "reports": [daily, {"kind": "daily", "before": zero, "after": zero}, loan]})
+        self.assertEqual(absence["days"][-1]["gap"], "missing_daily")
+        self.assertFalse(absence["days"][-1]["coverage"][0]["zeroConfirmed"])
 
     def test_loan_overnight_linked_and_overlap_blocked(self):
         for start, hours, gap in [("21:00", 5, False), ("17:30", 8.5, True), ("21:00", 6, True)]:
@@ -308,7 +427,25 @@ class AttendanceTest(unittest.TestCase):
                 self.assertEqual(len(batch["days"]), 2)
                 work = next(s for s in batch["days"] if s["storeId"] == SECOND)
                 self.assertEqual(sum(r["actualSeconds"] for r in work["rows"]), 18000)
+                self.assertEqual(next(r for r in work["rows"] if r.get("loan"))["attendancePath"], "集团/乙店")
                 self.assertEqual(work["coverage"], [{"path": "集团/乙店", "rows": 2}])
+
+    def test_loan_headers_read_and_explicit_attendance_path_conflict_blocks_both_sides(self):
+        value = fixture(self.root, second=True)
+        loan = value["reports"][1]
+        loan["before"]["rowCount"] = loan["after"]["rowCount"] = 1
+        headers = [*LOAN[:-1], "考勤部门", "应出勤_小时", "最终考勤结果", "状态", "实际出勤_小时"]
+        for path in ("集团/乙店", "集团/甲店"):
+            write(self.root / "loan.xlsx", headers, [["0001", "甲一", "集团/甲店", "集团/乙店", END,
+                  "21:00-02:00", "21:00-02:00", path, 5, "正常", "已完成", 5]])
+            manifest = self.verified(value)
+            if path == "集团/乙店":
+                batch = self.read_batch(manifest["batches"][-1])
+                row = next(r for r in batch["days"][1]["rows"] if r.get("loan"))
+                self.assertEqual((row["dueSeconds"], row["actualSeconds"], row["status"]), (18000, 18000, "正常"))
+            else:
+                self.assertEqual([d["gap"] for d in manifest["days"] if d["day"] == END],
+                                 ["attendance_path_conflict", "attendance_path_conflict"])
 
     def test_loan_requires_home_settlement_to_exclude_borrowed_time(self):
         value = fixture(self.root, second=True)

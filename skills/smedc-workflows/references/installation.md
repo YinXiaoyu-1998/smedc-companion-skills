@@ -4,7 +4,7 @@
 
 先使用核心技能完成官方安装／安全升级／登录。工作流包最低兼容 launcher 为 manifest 声明的版本；这不是安装批准 pin。核心仍批准较旧版本时，显示“工作流暂不可用，等待官方已验证发布”，不自行装候选版本、npm latest 或改现有 MCP 项。普通 SMEDC 功能继续可用。
 
-工作流包 1.4.0 的指定安装需要 launcher 0.40.0 或更新兼容版。`wecomDelivery.mode=server` 还要求服务 `capability.serverWecom === true`、已保存配置有周一 `effectiveFrom`，且冻结窗口不早于它。旧 1.1.0 至 1.3.x 冻结轮可在升级到 1.4.0 后按原快照续轮，沿用冻结的企微交付方式。即使旧轮开启了邮件，也不执行邮件任务。原来是 `host` 的仍由宿主发送，1.2.0 已选 `server` 的仍由服务端接管。
+工作流包 1.4.1 的指定安装需要 launcher 0.40.0 或更新兼容版。`wecomDelivery.mode=server` 还要求服务 `capability.serverWecom === true`、已保存配置有周一 `effectiveFrom`，且冻结窗口不早于它。旧 1.1.0 至 1.3.x 冻结轮可在升级到 1.4.0 后按原快照续轮，沿用冻结的企微交付方式。即使旧轮开启了邮件，也不执行邮件任务。原来是 `host` 的仍由宿主发送，1.2.0 已选 `server` 的仍由服务端接管。
 
 ## 运行组件归属与预检
 
@@ -86,4 +86,4 @@ SMEDC 基础接入的专属 Node 运行时、批准的 Launcher 版本和启动�
 
 ## 可选乐才来源
 
-[读取乐才门店](lecai.md)使用本工作流包已有脚本，可在设置前单独执行。只在原每日任务明确选用乐才时给 install 输入加 `lecaiEnabled:true`，安装 manifest 的 optionalDependencies.lecai，固定同一提交和完整子树摘要。升级时保留旧安装锁并更新原任务，不加独立日程。不选用时无需乐才登录。启用前核对工作流包至少 1.4.0、服务能力至少 1.3.0 且 lecai 为真、核心技能批准的 launcher 至少 0.40.0、正式工具中含 import_external_attendance、本机 openpyxl 和完整来源映射。按当前登录的可见范围小样本核验两个日结来源，不固定登录人。readiness 传 lecaiEnabled 和实际 checks.lecai，目录 ready 仅说明本次可读取，宿主导出能力另外核验，旧任务美团准备状态独立保留。
+[读取乐才门店](lecai.md)使用本工作流包已有脚本，可在设置前单独执行。只在原每日任务明确选用乐才时给 install 输入加 `lecaiEnabled:true`，安装 manifest 的 optionalDependencies.lecai，固定同一提交和完整子树摘要。升级时保留旧安装锁并更新原任务，不加独立日程。不选用时无需乐才登录。启用新版日结和当天恢复前核对工作流包至少 1.4.1、服务能力至少 1.3.1 且 lecai 为真、核心技能批准的 launcher 至少 0.40.0、正式工具中含 import_external_attendance、本机 openpyxl 和完整来源映射。按当前登录的可见范围小样本核验两个日结来源，不固定登录人。readiness 传 lecaiEnabled 和实际 checks.lecai，目录 ready 仅说明本次可读取，宿主导出能力另外核验，旧任务美团准备状态独立保留。

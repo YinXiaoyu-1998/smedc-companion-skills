@@ -10,6 +10,10 @@ import json
 import os
 import sys
 from uuid import UUID
+from xml.etree.ElementTree import ParseError
+from zipfile import BadZipFile
+
+from openpyxl.utils.exceptions import InvalidFileException
 
 from workbook import ValidationError, parse, require
 
@@ -93,6 +97,7 @@ def filters(view, *, omit_closure=False):
 
 def closed_cells(view, cells):
     """A whole-query negative says nothing about which individual nodes are open."""
+    require(view.get("closed") is None or type(view["closed"]) is bool, "Invalid closure readback")
     if "closures" not in view:
         return cells if view.get("closed") is True else set()
     states = {}
@@ -105,6 +110,10 @@ def closed_cells(view, cells):
     confirmed = {cell for cell, closed in states.items() if closed}
     require(not (confirmed == cells and view.get("closed") is False), "Conflicting closure readback")
     return confirmed
+
+
+def closure_absent(view):
+    return "closed" not in view and "closures" not in view
 
 
 def request_key(kind, view):
@@ -132,7 +141,7 @@ def preflight(root, value):
     complete = "closures" not in view or (
         len(view["closures"]) == len(cells) and all(item.get("closed") is not None for item in view["closures"])
     )
-    if confirmed and complete:
+    if closure_absent(view) or (confirmed and complete):
         return {"action": "reserve"}
     if len(cells) == 1:
         return {"action": "defer"}
@@ -180,10 +189,31 @@ def reserve(root, value, retry=False):
     return {"request": key, "trigger": view["rowCount"] > 0, "retry": retry}
 
 
+def mapped_root(path, paths):
+    if path and all(part and part == part.strip() for part in path.split("/")):
+        return next((p for p in paths if path == p or path.startswith(p + "/")), None)
+    return None
+
+
 def root_path(path, paths):
-    matches = [p for p in paths if path == p or path.startswith(p + "/")]
-    require(len(matches) == 1, "Unknown or ambiguous store node")
-    return matches[0]
+    root = mapped_root(path, paths)
+    require(root, "Unknown or ambiguous store node")
+    return root
+
+
+def attendance_paths(value):
+    paths = value.get("attendanceDepartmentPaths", {})
+    require(isinstance(paths, dict) and all(
+        name and "/" not in name and isinstance(candidates, list)
+        and all(isinstance(path, str) and "/" in path and path.rsplit("/", 1)[-1] == name for path in candidates)
+        for name, candidates in paths.items()), "Invalid attendance department lookup")
+    return {name: set(candidates) for name, candidates in paths.items()}
+
+
+def attendance_location(label, aliases):
+    if not label:
+        return set()
+    return {label} if "/" in label else aliases.get(label, set())
 
 
 def verified_loan(entries):
@@ -227,7 +257,8 @@ def compare_hours(departments, rows, expected):
     for (path, day), values in evidence.items():
         node = root_path(path, {p for p, d in expected if d == day})
         uid = expected[node, day]
-        seconds = [r["actualSeconds"] for r in rows[uid, day] if r["path"] == path]
+        seconds = [r["actualSeconds"] for r in rows[uid, day]
+                   if (r["path"] if r.get("loan") else r.get("attendancePath", r["path"])) == path]
         state = "unverified"
         if len(values) == 1 and values[0] is not None and seconds and None not in seconds:
             state = "matched" if sum(seconds) == Decimal(values[0]) * 3600 else "difference"
@@ -242,9 +273,21 @@ def verify(value, root):
     covered, originals, refs, departments = defaultdict(set), [], defaultdict(list), []
     observed = datetime.fromisoformat(value["observedAt"])
     require(observed.tzinfo, "Observation offset required")
-    by_person, links = defaultdict(list), defaultdict(list)
-    ordinary, pending = Counter(), {}
-    counts, zeros, closed = Counter(), set(), set()
+    by_person, links, current_links = defaultdict(list), defaultdict(list), set()
+    unresolved_people = {}
+    ordinary, loans, pending = Counter(), Counter(), {}
+    verified_loan_cells = set()
+    zeros, closed, blocked_closure, known_open = set(), set(), set(), set()
+    aliases = attendance_paths(value)
+    workflow = value.get("workflow")
+    active_paths = defaultdict(dict)
+    for (path, day), uid in expected.items():
+        active_paths[day][path] = uid
+
+    def mark(cells, reason):
+        for cell in cells:
+            pending.setdefault((expected[cell], cell[1]), reason)
+
     # A multi-node or multi-day export cannot prove an individual zero.
     for check in value.get("zeroChecks", []):
         view = check["before"]
@@ -255,8 +298,7 @@ def verify(value, root):
         require(len(cells) == 1 and not cells & zeros and closed_cells(view, cells),
                 "Expected one unique closed node and day")
         zeros.update(cells)
-    # The last accepted local manifest carries prior loan pairs, including loans
-    # removed by this export. Never extend the currently authorized store set.
+    # Retain prior links long enough to replace both sides of a correction.
     for pair in value.get("previousLinks", []):
         day = pair["day"]
         if day not in dates(scope["window"]):
@@ -268,31 +310,52 @@ def verify(value, root):
                 pending[uid, day] = "linked_store_out_of_scope"
         elif active:
             links[day].append(active)
-    current_links = []
-    for report in value["reports"]:
+
+    for slice_index, report in enumerate(value["reports"]):
         kind, view, after = report["kind"], report["before"], report["after"]
         daily = kind == "daily"
-        require(filters(view, omit_closure=daily) == filters(after, omit_closure=daily),
-                "Source or filters changed")
         cells = request(scope, view, kind)
         require(not covered[kind] & cells, "Overlapping export slices")
         covered[kind].update(cells)
+        if filters(view, omit_closure=daily) != filters(after, omit_closure=daily):
+            after_cells = request(scope, after, kind)
+            require(workflow and kind in ("daily", "loan"), "Source or filters changed")
+            mark(cells | after_cells, "unstable_export")
+            continue
         if daily:
             confirmed = closed_cells(view, cells) & closed_cells(after, cells)
             closed.update(confirmed)
-            if value.get("workflow"):
-                for cell in cells - confirmed:
-                    pending[expected[cell], cell[1]] = "not_closed"
+            if not (closure_absent(view) and closure_absent(after)):
+                blocked_closure.update(cells - confirmed)
+                for readback in (view, after):
+                    if "closures" in readback:
+                        known_open.update((item["path"], item["day"]) for item in readback["closures"]
+                                          if item.get("closed") is False)
+                    elif readback.get("closed") is False and len(cells) == 1:
+                        known_open.update(cells)
+                if workflow:
+                    mark(cells - confirmed, "not_closed")
             if report.get("deferred") is True:
                 require(len(cells) == 1 and not confirmed and not report.get("file"),
                         "Only defer one unverified node and day")
+                mark(cells, "not_closed")
                 continue
-            if confirmed and len(cells) == 1 and view["rowCount"] == 0:
-                zeros.update(cells)
+        independent_zero = (daily and len(cells) == 1 and not view["rowCount"] and confirmed
+                            and view.get("closed") is True and after.get("closed") is True)
         if not view["rowCount"] and not report.get("file"):
+            if independent_zero:
+                zeros.update(cells)
+            if kind == "loan":
+                verified_loan_cells.update(cells)
             continue
-        book = parse(report["file"], kind)
-        require(view["rowCount"] == book["count"], "Incomplete export count")
+        try:
+            book = parse(report.get("file"), kind)
+            require(view["rowCount"] == book["count"], "Incomplete export count")
+        except (OSError, TypeError, ValueError, KeyError, BadZipFile, ParseError, InvalidFileException):
+            if not workflow or kind == "department":
+                raise
+            mark(cells, "incomplete_export")
+            continue
         originals.append({"kind": kind, "sha256": book["sha256"], "count": book["count"]})
         if kind == "department":
             for item in book["rows"]:
@@ -300,74 +363,110 @@ def verify(value, root):
                         "Department outside selected range")
                 departments.append(item)
             continue
-        for line, day, home, row in book["rows"]:
-            path = root_path(row["path"], view["paths"])
-            require((path, day) in cells, "Unexpected store-day")
-            uid = expected[path, day]
-            counts[path, day] += 1
-            if row.get("status") == "未收档":
-                closed.discard((path, day))
-                pending[uid, day] = "not_closed"
-            if kind == "loan":
-                source = root_path(home, {p for p, d in expected if day == d})
-                home_uid = expected[source, day]
-                row.update(loan=True, homeStoreId=home_uid)
-                links[day].append({uid, home_uid})
-                current_links.append({"day": day, "storeIds": sorted({uid, home_uid})})
-                if home_uid == uid:
-                    pending[uid, day] = "ambiguous_loan"
+        if independent_zero:
+            zeros.update(cells)
+        if kind == "loan":
+            verified_loan_cells.update(cells)
+
+        for line, day, home, row, facts in book["rows"]:
+            paths = active_paths[day]
+            home_root = mapped_root(home, paths)
+            attendance_label = row.pop("attendancePath", "").strip()
+            candidates = attendance_location(attendance_label, aliases)
+            attendance = next(iter(candidates)) if len(candidates) == 1 else None
+            attendance_root = mapped_root(attendance, paths)
+            if daily:
+                work_root = home_root if not workflow and not attendance_label else attendance_root
+                selected = (home_root, day) in cells or (work_root, day) in cells
             else:
-                ordinary[path, day] += 1
-                if row.get("attendancePath") and "/" in row["attendancePath"]:
-                    if not any((row["attendancePath"] == p or row["attendancePath"].startswith(p + "/"))
-                               and owner == uid and day == d for (p, d), owner in expected.items()):
-                        pending[uid, day] = "attendance_path_conflict"
-            by_person[day, row["externalId"]].append((uid, row))
+                work_root = mapped_root(row["path"], paths)
+                selected = (work_root, day) in cells
+            related = {(p, day) for p in (home_root, work_root) if p}
+            if not selected or not home_root or not work_root:
+                # If the row cannot be anchored to its query at all, preserve that slice.
+                related.update((p, day) for candidate in candidates if (p := mapped_root(candidate, paths)))
+                if not selected or (daily and not candidates):
+                    related.update({cell for cell in cells if cell[1] == day} or cells)
+                reason = "attendance_path_missing" if daily and not attendance_label else "attendance_path_conflict"
+                mark(related, reason)
+                unresolved_people[day, row["externalId"]] = reason
+                continue
+            uid, home_uid = paths[work_root], paths[home_root]
+            if uid != home_uid:
+                pair = {uid, home_uid}
+                links[day].append(pair)
+                current_links.add((day, tuple(sorted(pair))))
+                row["homeStoreId"] = home_uid
+            if attendance:
+                row["attendancePath"] = attendance
+            if "未收档" in (row.get("status"), facts.get("收档状态"), facts.get("状态")):
+                known_open.add((work_root, day))
+                blocked_closure.add((work_root, day))
+                closed.discard((work_root, day))
+                mark(related, "not_closed")
+            if not daily:
+                row.update(loan=True, homeStoreId=home_uid)
+                if not attendance_label:
+                    row["attendancePath"] = row["path"]
+                if home_uid == uid:
+                    mark(related, "ambiguous_loan")
+                if attendance_label and attendance_root != work_root:
+                    related.update((p, day) for candidate in candidates if (p := mapped_root(candidate, paths)))
+                    mark(related, "attendance_path_conflict")
+                    unresolved_people[day, row["externalId"]] = "attendance_path_conflict"
+            by_person[day, row["externalId"]].append((uid, work_root, row, slice_index, facts))
             refs[uid, day].append([book["sha256"], line])
     if departments:
         save(root / "department.json", departments)
-    owners, employees = defaultdict(set), defaultdict(set)
+
+    owners, employees, rows = defaultdict(set), defaultdict(set), defaultdict(list)
     for (day, external), entries in by_person.items():
-        for uid, row in entries:
-            # Provisional rows cannot establish (or undermine) another day's identity.
-            if (uid, day) in pending or (row.get("homeStoreId", uid), day) in pending:
-                continue
-            owner = (row.get("homeStoreId", uid), row["name"])
-            owners[external].add(owner)
-            employees[owner].add(external)
-    rows = defaultdict(list)
-    for (day, _), entries in by_person.items():
-        regular = [(uid, row) for uid, row in entries if not row.get("loan")]
-        loans = [(uid, row) for uid, row in entries if row.get("loan")]
-        homes = {row.get("homeStoreId", uid) for uid, row in entries}
-        if len(regular) > 1 or (loans and (len(homes) != 1 or not verified_loan(entries))):
-            for uid, _ in entries:
-                pending[uid, day] = "duplicate_or_unresolved_loan"
-        for uid, row in entries:
-            owner = (row.get("homeStoreId", uid), row["name"])
-            if len(owners[row["externalId"]]) > 1 or len(employees[owner]) > 1:
-                row["identityConflict"] = True
+        regular = [entry for entry in entries if not entry[2].get("loan")]
+        borrowed = [entry for entry in entries if entry[2].get("loan")]
+        if len(regular) > 1:
+            first = regular[0]
+            if (len({entry[3] for entry in regular}) == len(regular)
+                    and all((entry[:3], entry[4]) == (first[:3], first[4]) for entry in regular)):
+                regular = [first]
+        unique = regular + borrowed
+        settlements = [(uid, row) for uid, _, row, _, _ in unique]
+        homes = {row.get("homeStoreId", uid) for uid, row in settlements}
+        if len(regular) > 1 or (borrowed and (len(homes) != 1 or not verified_loan(settlements))):
+            for uid, row in settlements:
+                pending.setdefault((uid, day), "duplicate_or_unresolved_loan")
+                pending.setdefault((row.get("homeStoreId", uid), day), "duplicate_or_unresolved_loan")
+        for uid, path, row, _, _ in unique:
+            if reason := unresolved_people.get((day, external)):
+                pending.setdefault((uid, day), reason)
+                pending.setdefault((row.get("homeStoreId", uid), day), reason)
+            (loans if row.get("loan") else ordinary)[path, day] += 1
             rows[uid, day].append(row)
-    required = {"daily", "loan"} if value.get("workflow") else {r["kind"] for r in value["reports"]}
+    required = {"daily", "loan"} if workflow else {r["kind"] for r in value["reports"]}
     require(required, "Report selection required")
     evidence = defaultdict(list)
-    require(zeros <= covered["daily"] and not zeros.intersection(ordinary), "Contradictory daily evidence")
+    require(zeros <= covered["daily"], "Independent zero outside selected daily coverage")
+    contradictory = zeros.intersection(ordinary)
+    if contradictory:
+        require(workflow, "Contradictory daily evidence")
+        mark(contradictory, "contradictory_daily")
+        zeros.difference_update(contradictory)
+    closed.update(zeros - blocked_closure)
     for cell, uid in sorted(expected.items()):
         path, day = cell
         if any(cell not in covered[k] for k in required):
-            pending[uid, day] = "missing_slice"
+            pending.setdefault((uid, day), "missing_slice")
         elif "daily" in required and cell not in ordinary and cell not in zeros:
             pending.setdefault((uid, day), "missing_daily")
         evidence[uid, day].append({
-            "path": path, "closed": cell in closed,
-            "daily": ordinary[cell] if cell in covered["daily"] and (not value.get("workflow") or cell in closed) else None,
-            "loan": counts[cell] - ordinary[cell] if cell in covered["loan"] else None,
-            "zeroConfirmed": cell in zeros and cell in closed,
+            "path": path, "closed": True if cell in closed else False if cell in known_open else None,
+            "daily": ordinary[cell] if cell in ordinary and cell not in blocked_closure else 0 if cell in zeros else None,
+            "loan": loans[cell] if cell in verified_loan_cells else None,
+            "zeroConfirmed": cell in zeros and cell not in blocked_closure,
         })
-    batches = []
+    ready = []
     for day in dates(scope["window"]):
         # Independent groups can be committed and resumed separately. Never split
-        # a loan or its reversal. The official launcher handles transport chunks.
+        # a cross-store record or its reversal. The launcher handles transport chunks.
         for group in groups({uid for uid, d in stores if d == day}, links[day]):
             if any((uid, day) in pending for uid in group):
                 reason = ("linked_store_not_closed" if any(pending.get((uid, day)) == "not_closed" for uid in group)
@@ -375,27 +474,43 @@ def verify(value, root):
                 for uid in group:
                     pending.setdefault((uid, day), reason)
                 continue
-            if not value.get("workflow"):
-                continue
-            entries = []
+            ready.append((day, group))
+
+    for (uid, day), store_rows in rows.items():
+        if (uid, day) in pending:
+            continue
+        for row in store_rows:
+            owner = (row.get("homeStoreId", uid), row["name"])
+            owners[row["externalId"]].add(owner)
+            employees[owner].add(row["externalId"])
+    for (uid, _), store_rows in rows.items():
+        for row in store_rows:
+            owner = (row.get("homeStoreId", uid), row["name"])
+            if len(owners[row["externalId"]]) > 1 or len(employees[owner]) > 1:
+                row["identityConflict"] = True
+
+    batches = []
+    for day, group in ready if workflow else ():
+        entries = []
+        for uid in group:
+            nodes = [{"path": e["path"], "rows": e["daily"] + e["loan"],
+                      **({"zeroConfirmed": True} if e["zeroConfirmed"] else {})}
+                     for e in evidence[uid, day]]
+            entries.append({"storeId": uid, "day": day, "coverage": nodes,
+                            "rows": sorted(rows[uid, day], key=encode)})
+        batch = {"companyRef": scope["companyRef"], "observedAt": value["observedAt"], "days": entries}
+        if (len(entries) > 1000 or any(len(entry["rows"]) > 20000 for entry in entries)
+                or len(encode(batch)) > 16 * 1024 ** 2):
             for uid in group:
-                nodes = [{"path": e["path"], "rows": e["daily"] + e["loan"],
-                          **({"zeroConfirmed": True} if e["zeroConfirmed"] else {})}
-                         for e in evidence[uid, day]]
-                entries.append({"storeId": uid, "day": day, "coverage": nodes,
-                                "rows": sorted(rows[uid, day], key=encode)})
-            batch = {"companyRef": scope["companyRef"], "observedAt": value["observedAt"], "days": entries}
-            if (len(entries) > 1000 or any(len(entry["rows"]) > 20000 for entry in entries)
-                    or len(encode(batch)) > 16 * 1024 ** 2):
-                for uid in group:
-                    pending[uid, day] = "atomic_batch_limit"
-                continue
-            key = digest(batch)
-            save(root / (key + ".json"), batch)
-            batches.append({"day": day, "storeIds": group, "sourceHash": key})
+                pending[uid, day] = "atomic_batch_limit"
+            continue
+        key = digest(batch)
+        save(root / (key + ".json"), batch)
+        batches.append({"day": day, "storeIds": group, "sourceHash": key})
     comparisons = compare_hours(departments, rows, expected) if ordinary and departments else []
-    result = {"departmentChecks": comparisons, "parserVersion": 2, "scope": scope, "observedAt": value["observedAt"],
-              "originals": originals, "links": current_links, "batches": batches, "days": [
+    result = {"departmentChecks": comparisons, "parserVersion": 3, "scope": scope, "observedAt": value["observedAt"],
+              "originals": originals, "links": [{"day": day, "storeIds": ids} for day, ids in sorted(current_links)],
+              "batches": batches, "days": [
                   {"storeId": uid, "day": day, "count": len(rows[uid, day]), "references": refs[uid, day],
                    "coverage": evidence[uid, day],
                    "actualSeconds": sum(r["actualSeconds"] for r in rows[uid, day])

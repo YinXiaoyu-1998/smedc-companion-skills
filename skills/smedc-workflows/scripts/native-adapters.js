@@ -831,6 +831,14 @@
       input.resume.workflowId !== current.workflowId
     )
       throw new Error("Resume workflow binding mismatch");
+    if (input.attendanceSource && (!sameAttendanceBinding(input.attendanceSource, current) ||
+        !versionAtLeast(current.capability.version, "1.3.1")))
+      throw new Error("Attendance retry scope changed before start");
+    if (!input.resume && input.workflowType === "meituan-daily-ingestion" &&
+        !input.backfill && current.configuration?.lecai?.stores?.length &&
+        versionAtLeast(input.packageVersion, "1.4.1") &&
+        (!current.capability.lecai || !versionAtLeast(current.capability.version, "1.3.1")))
+      throw new Error("WORKFLOW_VERSION_INCOMPATIBLE: Lecai service 1.3.1 or later required");
     if (!input.resume) await ensureRunReadiness({
       ...input, workflowId: current.workflowId, minimumLauncherVersion: current.capability.minimumLauncherVersion,
     });
@@ -882,18 +890,66 @@
       controlVersion: current.controlVersion,
     };
   }
-  function closurePartial(summary) {
+  function attendancePartial(summary) {
     const issue = summary?.unresolved?.[0];
     return summary?.status === "partial" && summary.phase === "finished" &&
       summary.cleanup === "retained" && summary.unresolved?.length === 1 &&
       summary.observations?.every((item) => ["confirmed", "observed_zero"].includes(item.status)) &&
       issue?.code === "WORKFLOW_SOURCE_UNAVAILABLE" && !issue.actionId &&
-      issue.nextStep?.startsWith("[attendance:not_closed] ");
+      (issue.nextStep?.startsWith("[attendance:not_closed] ") ||
+        issue.nextStep?.startsWith("[attendance:review] "));
   }
   async function verifyClosureActions(session) {
     const actions = await recoverActions(session, async () => {});
     if (actions.unresolved || actions.failed)
       throw new Error("Reconcile outstanding actions before deferring attendance");
+  }
+  function sameAttendanceBinding(source, current) {
+    return source.workflowId === current.workflowId && source.installationId === current.assignedInstallationId &&
+      source.assignmentEpoch === current.assignmentEpoch && source.snapshot.configurationVersion === current.version &&
+      source.snapshot.integrationVersion === current.integration?.version &&
+      canonical(source.snapshot.configuration.lecai) === canonical(current.configuration?.lecai);
+  }
+  async function retryAttendance(input, current, source, running, expectedWindow) {
+    if (input.workflowType !== "meituan-daily-ingestion" || input.backfill || !lecaiAware() ||
+        !versionAtLeast(input.packageVersion, "1.4.1") || !versionAtLeast(current.capability.version, "1.3.1") ||
+        current.capability.lecai !== true || typeof tools.mcp__smedc__manage_workforce !== "function" ||
+        !source?.finishedAt || source.id !== input.retryAttendanceRunId || source.mode !== "scheduled" ||
+        source.status !== "partial" || !source.snapshot.lecaiWindow || !source.snapshot.configuration?.lecai?.stores?.length ||
+        !sameAttendanceBinding(source, current) || canonical(input.window) !== canonical(source.snapshot.window) ||
+        (!running && canonical(input.window) !== canonical(expectedWindow)) ||
+        (input.resume && input.resume.runId !== running?.id) ||
+        (running && (input.resume?.runId !== running.id || running.mode !== "scheduled" || !sameAttendanceBinding(running, current) ||
+          canonical(running.snapshot.window) !== canonical(input.window) ||
+          running.workflowPackageVersion !== input.packageVersion || running.userAccountId !== source.userAccountId)))
+      throw new Error("Attendance retry requires the same assigned daily window and latest closed partial");
+    const original = await readSummary(source);
+    if (original.id !== source.id || original.userAccountId !== source.userAccountId ||
+        original.finishedAt !== source.finishedAt || !sameAttendanceBinding(original, current))
+      throw new Error("Attendance source changed while reading the original run");
+    const {summary} = original;
+    if (!attendancePartial(summary) || !summary.unresolved[0].nextStep.startsWith("[attendance:not_closed] ") ||
+        !summary.observations.length)
+      throw new Error("Only a finished attendance deferral can be retried");
+    const inventory = await recoverActions({workflowId: input.workflowId, runId: source.id}, async page => {
+      if (page.actions.some(a => !a.identity?.kind || a.identity.kind === "attendance"))
+        throw new Error("Reconcile prior attendance before retrying");
+    });
+    if (inventory.failed || inventory.unresolved)
+      throw new Error("Reconcile outstanding actions before retrying attendance");
+    if (running) await recoverActions({workflowId: input.workflowId, runId: running.id}, async page => {
+      if (page.actions.some(a => a.identity?.kind !== "attendance"))
+        throw new Error("Cannot repurpose an unfinished daily run");
+    });
+    const session = await openRun({...input, attendanceSource: source,
+      ...(running ? {resume: {workflowId: input.workflowId, runId: running.id}} : {})});
+    if (!session.lecaiAvailable || session.runId === source.id || session.userAccountId !== source.userAccountId ||
+        canonical(session.snapshot.lecaiWindow) !== canonical(source.snapshot.lecaiWindow) ||
+        canonical(session.snapshot.configuration) !== canonical(source.snapshot.configuration) ||
+        canonical(session.snapshot.window) !== canonical(source.snapshot.window))
+      throw new Error("Reconcile the new lease: attendance retry binding changed");
+    return {...session, attendanceRetry: {sourceRunId: source.id, observations: summary.observations,
+      observationsHash: summaryDigest(summary.observations)}};
   }
   // A missing local checkpoint is not evidence that the central run is new.
   async function recoverRun(input) {
@@ -910,7 +966,7 @@
       throw new Error("Workflow paused or assigned elsewhere");
     const unfinished = [],
       seen = new Set();
-    let cursor, latestForWindow;
+    let cursor, latestForWindow, latestFinished, expectedWindow;
     do {
       const page = await mcp("get_workflow_status", {
         workflowId: input.workflowId,
@@ -919,8 +975,11 @@
       });
       if (page.workflowId !== input.workflowId)
         throw new Error("Status workflow binding mismatch");
+      expectedWindow ??= page.expectedWindow;
       for (const run of page.runs ?? []) {
         if (!run.finishedAt) unfinished.push(run);
+        else if (!latestFinished && run.mode === "scheduled" &&
+                 canonical(run.snapshot?.window) === canonical(input.window)) latestFinished = run;
         if (
           !latestForWindow &&
           input.window &&
@@ -945,13 +1004,16 @@
     if (unfinished.length > 1)
       throw new Error("Multiple unfinished runs require reconciliation");
     const run = unfinished[0];
-    // Only a finished, closure-only partial is terminal for the same window.
+    const retryId = input.retryAttendanceRunId ?? input.resume?.attendanceRetry?.sourceRunId;
+    if (retryId !== undefined)
+      return retryAttendance({...input, retryAttendanceRunId: retryId}, current, latestFinished, run, expectedWindow);
+    // Only a finished, attendance-only partial is terminal for the same window.
     // All other partials retain their original recovery path.
     if (!run && !input.backfill && input.workflowType === "meituan-daily-ingestion" &&
         latestForWindow?.finishedAt && latestForWindow.status === "partial" &&
         latestForWindow.snapshot.lecaiWindow) {
       const { summary } = await completeSummary(latestForWindow);
-      if (closurePartial(summary)) {
+      if (attendancePartial(summary)) {
         await verifyClosureActions({ workflowId: input.workflowId, runId: latestForWindow.id });
         return { alreadyCompleted: true, workflowId: input.workflowId, runId: latestForWindow.id,
           snapshot: latestForWindow.snapshot, summary, finishedAt: latestForWindow.finishedAt };
@@ -1261,6 +1323,8 @@
     });
   }
   async function check(session, intent) {
+    if (session.attendanceRetry && intent.identity?.kind !== "attendance")
+      throw new Error("Attendance-only recovery cannot claim another action");
     if (intent.identity?.kind === "email") throw emailDisabled();
     if (session.leaseLost)
       throw new Error("Run lease lost; reconcile before new actions");
@@ -1307,6 +1371,7 @@
     return response;
   }
   function linkedUploadArgs(session, intent, input) {
+    if (session.attendanceRetry) throw new Error("Attendance-only recovery cannot upload business data");
     const catalog = intent.identity?.dataset === "dish_catalog";
     if (intent.identity?.kind !== "upload" || !intent.actionId ||
         (catalog ? !input.workbookPath || input.dataset !== undefined : intent.identity.dataset !== input.dataset))
@@ -2376,6 +2441,9 @@
   }
   async function writeSummary(session, summary, target) {
     const { workflowId, runId } = session;
+    if (session.attendanceRetry &&
+        session.attendanceRetry.observationsHash !== summaryDigest(summary.observations))
+      throw new Error("Attendance retry must retain the original business observations");
     const binding = bind(session);
     const send = (kind, body, summaryBatch) => mcp("manage_workflow_run", {
       workflowId, operation: { kind, ...binding, summary: body, ...(summaryBatch ? { summaryBatch } : {}) },
@@ -2421,7 +2489,7 @@
     }
   }
   async function closeRun(session, summary) {
-    if (session.snapshot?.lecaiWindow && closurePartial(summary)) {
+    if (session.snapshot?.lecaiWindow && attendancePartial(summary)) {
       if (session.leaseLost) throw new Error("Resume the original run before finish");
       await verifyClosureActions(session);
       try {
