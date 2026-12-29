@@ -1,0 +1,4 @@
+interface:
+  display_name: "企业智脑-餐饮人效分析"
+  short_description: "对比门店、部门和餐段的人时产出，查明工时差异并给出排班建议"
+  default_prompt: "请用 $smedc-labor-efficiency 对比上周各店人效，找出最值得调整的部门和餐段。"
