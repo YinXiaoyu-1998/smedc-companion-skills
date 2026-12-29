@@ -18,7 +18,7 @@ from execution import plan
 from installation import install
 from lifecycle import cleanup, lock
 from wecom import report_file
-from workflow import readiness
+from workflow import digest, readiness
 
 
 class AttendanceWorkflow(unittest.TestCase):
@@ -68,6 +68,25 @@ class AttendanceWorkflow(unittest.TestCase):
             plan({"run": self.run})
         snapshot.pop("lecaiWindow")
         self.assertEqual(len(plan({"run": self.run})["tasks"]), 5)
+
+    def test_retry_keeps_effective_dates_and_never_queues_meituan(self):
+        self.fixture()
+        self.run["mode"] = "scheduled"
+        self.run["snapshot"]["configuration"]["lecai"]["stores"][0]["fromDay"] = "2026-12-29"
+        observations = [{"status": "confirmed", "dataset": "business", "storeName": "甲店", "date": "2027-01-03"}]
+        self.run["attendanceRetry"] = {"sourceRunId": "original", "observations": observations,
+                                       "observationsHash": digest(observations)}
+        self.live["lecaiDiscovery"]["stores"][0]["departments"] = ["集团/甲店/小时工"]
+        result = plan({"run": self.run, **self.live})
+        self.assertTrue(all(t["id"].startswith("attendance/") for t in result["tasks"]))
+        task = result["next"]
+        self.assertEqual(task["id"], "attendance/collect")
+        self.assertEqual(task["attendanceDepartmentPaths"]["小时工"], ["集团/甲店/小时工"])
+        self.assertEqual(len(task["pendingStoreDays"]), 6)
+        self.assertEqual(task["pendingStoreDays"][0]["day"], "2026-12-29")
+        observations[0]["date"] = "2027-01-02"
+        with self.assertRaisesRegex(ValueError, "recovery evidence"):
+            plan({"run": self.run, **self.live})
 
     def test_manifest_actions_recovery_and_shared_cleanup(self):
         self.fixture()

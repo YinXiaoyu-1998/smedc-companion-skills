@@ -143,7 +143,7 @@ The core Skill has its own [replacement procedure](https://github.com/YinXiaoyu-
 
 ## Menu ingestion
 
-Workflow 1.4.0 checks service capability 1.3.0 and the approved launcher (0.40.0 or newer) against the manifest.
+Workflow 1.4.1 uses LeCai service capability 1.3.1 or later and the approved launcher (0.40.0 or newer) against the manifest.
 Enable new datasets explicitly in the [existing daily workflow](skills/smedc-workflows/references/execution.md).
 Standalone exports only download and verify files. Run `python3 tests/menu_fixture.py OUTPUT_DIR`
 in a fresh temporary directory to build the S0 originals and checksum manifest, then run

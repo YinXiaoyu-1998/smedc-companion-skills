@@ -55,8 +55,16 @@ def plan(value):
     if kind == "meituan-daily-ingestion":
         from menu import daily_scopes, weekly_index, weekly_state
 
+        retry = run.get("attendanceRetry")
+        if retry is not None:
+            from attendance import scope_for
+            if (not scope_for(snapshot) or not retry.get("sourceRunId") or retry["sourceRunId"] == run_id
+                    or run.get("mode") != "scheduled" or not retry.get("observations")
+                    or any(o["status"] not in ("confirmed", "observed_zero") for o in retry["observations"])
+                    or retry.get("observationsHash") != digest(retry["observations"])):
+                raise ValueError("Invalid attendance-only recovery evidence")
         updates = weekly_index(value)
-        for key, scope in daily_scopes(snapshot):
+        for key, scope in (() if retry is not None else daily_scopes(snapshot)):
             state, update = weekly_state(value, scope, updates) if "weekStart" in scope else ("due", None)
             previous = []
             for stage in stages:
@@ -184,7 +192,8 @@ def plan(value):
         "remaining": sum(s not in terminal for s in states.values()),
         "blocked": blocked, "readyToSummarize": all(s in terminal for s in states.values()),
     }
-    waiting = {t["id"] for t in tasks if t.get("awaitingClosure")}
+    review = {t["id"] for t in tasks if t.get("awaitingReview")}
+    waiting = review | {t["id"] for t in tasks if t.get("awaitingClosure")}
     if (waiting and not run.get("leaseLost") and not (run.get("summary") or {}).get("unresolved")
             and {key for key, state in states.items() if state not in terminal} == waiting | {"attendance/cleanup"}
             and not any(a["state"] in ("intent", "unknown", "failed") for a in value.get("attendanceActions", []))):
@@ -194,6 +203,7 @@ def plan(value):
         result["partialSummary"] = {
             "phase": "finished", "status": "partial", "cleanup": "retained",
             "unresolved": [{"code": "WORKFLOW_SOURCE_UNAVAILABLE",
-                            "nextStep": "[attendance:not_closed] 日结收档尚未确认，保留原结果，随下一次定时任务复查。"}],
+                            "nextStep": ("[attendance:review] 日结人员、考勤部门或覆盖待核，请核对本机清单。"
+                                         if review else "[attendance:not_closed] 日结收档尚未确认，保留原结果，随下一次定时任务复查。")}],
         }
     return result

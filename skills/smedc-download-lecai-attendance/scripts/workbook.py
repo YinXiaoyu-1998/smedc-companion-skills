@@ -11,7 +11,9 @@ from openpyxl import load_workbook
 
 SHANGHAI = timezone(timedelta(hours=8))
 ALIASES = {"部门完整路径": "部门", "部门路径": "部门", "所在部门": "部门",
-           "借调时间": "借调时段", "有效打卡": "有效打卡数据", "日期": "考勤日期"}
+           "考勤部门路径": "考勤部门", "考勤部门完整路径": "考勤部门",
+           "借调时间": "借调时段", "有效打卡": "有效打卡数据", "日期": "考勤日期",
+           "最终考勤结果": "当日最终考勤结果"}
 CLOCK = re.compile(r"(次日|翌日|\+1)?\s*(\d{1,2}):(\d\d)(?::(\d\d))?")
 
 
@@ -29,6 +31,9 @@ def canonical_header(value):
     for key in ("实际出勤时长", "应出勤时长", "排班工时"):
         if re.fullmatch(key + r"(?:[\W_]*小时[\W_]*)?", label):
             return key
+    for key in ("实际出勤", "应出勤"):
+        if re.fullmatch(key + r"[\W_]*小时[\W_]*", label):
+            return key + "时长"
     if re.fullmatch(r"日?出勤项", label):
         return "出勤项"
     return ALIASES.get(label, label)
@@ -109,11 +114,16 @@ def employee(row, loan):
             item[target] = str(row[source])
     for source, target in (("锁定状态", "locked"), ("员工考勤确认", "confirmed")):
         raw = row.get(source)
+        if source == "锁定状态" and raw is None and row.get("状态") in ("未锁定", "已锁定"):
+            raw = row["状态"]
         if raw in ("已锁定", "已确认", "是", "锁定", True):
             item[target] = True
-        elif raw in ("未锁定", "未确认", "否", False):
+        elif raw in ("未锁定", "未确认", "待确认", "否", False):
             item[target] = False
-    return day, row["部门"], item
+    # Keep source facts beyond the normalized upload fields for slice deduplication.
+    # Normalize the attendance label separately against the verified organization tree.
+    facts = {field: value for field, value in row.items() if field not in ("序号", "考勤部门")}
+    return day, row["部门"], item, facts
 
 
 def department(headers, data):

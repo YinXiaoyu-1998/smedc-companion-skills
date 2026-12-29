@@ -2788,3 +2788,72 @@ test("manual Lecai readback before enablement preserves checks and does not star
   await assert.rejects(native.refreshLecai(args), /assigned/);
   assert.equal(writes, 2);
 });
+
+test("explicit same-window attendance retry preserves only confirmed business evidence", async () => {
+  const workflowType = "meituan-daily-ingestion";
+  const window = {startDate: "2027-01-03", endDate: "2027-01-03"};
+  const configuration = {type: workflowType, lecai: {stores: [{storeId:"s", fromDay:"2026-12-29"}]}};
+  const snapshot = {workflowType, window, configuration, workflowPackageVersion:"1.4.0",
+    lecaiWindow:{startDate:"2026-12-28",endDate:window.endDate}, configurationVersion:1, integrationVersion:1};
+  const summary = {...dailySummary(120),status:"partial",unresolved:[
+    {code:"WORKFLOW_SOURCE_UNAVAILABLE",nextStep:"[attendance:not_closed] 已延期"}]};
+  const prior = {...dailySession,id:"day",snapshot,userAccountId:"u",mode:"scheduled",status:"partial",
+    finishedAt:"2027-01-04T01:00:00Z",summary};
+  const current = {workflowId:"daily",workflowType,configuration,assignedInstallationId:"mac",controlState:"active",
+    version:1,integration:{version:1},assignmentEpoch:2,controlVersion:1,expectedWindow:window,
+    capability:{id:"enterprise-workflows-v1",version:"1.3.1",configurationSchemaVersion:1,minimumLauncherVersion:"0.29.0",lecai:true}};
+  const next={...prior, id:"next",runId:"next",workflowPackageVersion:"1.4.1",status:"running",
+    snapshot:{...snapshot,workflowPackageVersion:"1.4.1"},finishedAt:null,summary:null};
+  const calls=[];
+  let state="confirmed", kind="upload", running=false;
+  const native=factory()({
+    mcp__smedc__query_enterprise_workflows:async()=>current,
+    mcp__smedc__get_workflow_status:async({runId,summaryPage})=>{
+      const offset=summaryPage?.offset??0;
+      const old={...prior,summary:{...summary,observations:summary.observations.slice(offset,offset+100),
+        unresolved:offset?summary.unresolved:[]},summaryPage:{offset,totalItems:121,summaryHash:summaryDigest(summary),
+          nextOffset:offset?null:100}};
+      return {...current,observedAt:new Date().toISOString(),runs:running&&!runId?[next,old]:[old],nextCursor:null,
+        installations:[{...readyInstallation(),workflowPackageVersion:"1.4.1",launcherVersion:"0.40.0"}],
+        runActionRefs:runId==="next"?[]:[{runId:"day",actionId:"a"}],nextRunActionCursor:null};
+    },
+    mcp__smedc__record_workflow_action: async({operation})=>{
+      assert.equal(operation.kind,"get");
+      return {actions:[{runId:"day",actionId:"a",identity:{kind},state,receipt:{state}}]};
+    },
+    mcp__smedc__manage_workforce: async()=>assert.fail("must not write during recovery"),
+    mcp__smedc__manage_workflow_run: async({operation})=>{
+      calls.push(operation.kind);
+      if(operation.kind==="start") assert.equal(operation.mode,"scheduled");
+      else assert.equal(operation.kind,"resume");
+      return next;
+    }
+  },{verifiedInstallation:{launcherVersion:"0.40.0"}});
+  const input={workflowType,workflowId:"daily",installationId:"mac",window,packageVersion:"1.4.1",retryAttendanceRunId:"day"};
+  await assert.rejects(native.recoverRun({...input,backfill:{}}),/same assigned/);
+  await assert.rejects(native.recoverRun({...input,retryAttendanceRunId:"different"}),/same assigned/);
+  current.capability.version="1.3.0";
+  await assert.rejects(native.recoverRun(input),/same assigned/);
+  current.capability.version="1.3.1";
+  current.expectedWindow={startDate:"2027-01-04",endDate:"2027-01-04"};
+  await assert.rejects(native.recoverRun(input),/same assigned/);
+  current.expectedWindow=window;
+  kind="attendance";
+  await assert.rejects(native.recoverRun(input),/prior attendance/);
+  kind="upload"; state="unknown";
+  await assert.rejects(native.recoverRun(input),/outstanding/);
+  state="confirmed";
+  assert.deepEqual(calls,[]);
+  const retry=await native.recoverRun(input);
+  assert.equal(retry.runId,"next");
+  assert.equal(retry.attendanceRetry.sourceRunId,"day");
+  assert.equal(retry.attendanceRetry.observations.length,120);
+  await assert.rejects(native.claim(retry,{identity:{kind:"upload"}}),/Attendance-only/);
+  assert.throws(()=>native.linkedUploadArgs(retry,{},{}),/Attendance-only/);
+
+  await assert.rejects(native.closeRun(retry,dailySummary(1)),/business observations/);
+  running=true;
+  await assert.rejects(native.recoverRun(input),/same assigned/);
+  assert.equal((await native.recoverRun({...input,resume:{runId:"next"}})).runId,"next");
+  assert.deepEqual(calls,["start","resume"]);
+});

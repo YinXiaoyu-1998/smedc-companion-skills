@@ -15,7 +15,7 @@ from collect import dates, verify
 STORE = "11111111-1111-4111-8111-111111111111"
 SECOND = "22222222-2222-4222-8222-222222222222"
 END = "2027-01-03"
-HEADERS = ["序号", "工号", "姓名", "部门", "考勤日期", "班次时间", "有效打卡数据", "实际出勤时长_小时"]
+HEADERS = ["序号", "工号", "姓名", "部门", "考勤日期", "班次时间", "有效打卡数据", "考勤部门", "实际出勤时长_小时"]
 LOAN = ["序号", "工号", "姓名", "所在部门", "借调部门", "考勤日期", "借调时段", "有效打卡数据", "实际出勤时长"]
 
 
@@ -24,9 +24,11 @@ def write(path, headers, rows, total=True, mislabel=False):
     sheet = workbook.active
     sheet.append(headers)
     for i, row in enumerate(rows, 1):
+        if headers == HEADERS and len(row) == len(headers) - 2:
+            row = [*row[:-1], row[2], row[-1]]
         sheet.append([str(i), *row])
     if total:
-        sheet.append(["总计", *[None] * (len(headers) - 2), sum(row[-1] for row in rows)])
+        sheet.append(["总计", *[None] * (len(headers) - 2), sum(row[-1] or 0 for row in rows)])
     workbook.save(path)
     if mislabel:
         with ZipFile(path) as source:
@@ -42,8 +44,9 @@ def fixture(root, *, corrected=False, second=False, store=STORE, company="lc-01"
             observed=None, window=None):
     window = window or {"startDate": "2026-12-28", "endDate": END}
     stores = [{"storeId": store, "storeName": "甲店", "paths": [path], "fromDay": window["startDate"]}]
+    days = dates(window)
     rows = []
-    for day in dates(window):
+    for day in days:
         rows.extend([
             ["0001", "甲一", path + "/小时工", day, "10:00-12:00 | 17:00-19:00",
              "10:00:00-12:00:00 | 17:00:00-19:00:00", 4],
@@ -60,12 +63,13 @@ def fixture(root, *, corrected=False, second=False, store=STORE, company="lc-01"
             "paths": [s["paths"][0] for s in stores], "rowCount": len(rows)}
     write(root / "daily.xlsx", HEADERS, rows, mislabel=True)
     write(root / "loan.xlsx", LOAN, [])
-    write(root / "department.xlsx", ["序号", "部门", "日出勤项", *dates(window), "合计"],
-          [[path, "实际出勤时长", *([2.5 if corrected else 2] * 7), 17.5 if corrected else 14],
-           [path + "/小时工", "实际出勤时长", *([4] * 7), 28]], total=False)
+    direct_hours = 2.5 if corrected else 2
+    write(root / "department.xlsx", ["序号", "部门", "日出勤项", *days, "合计"],
+          [[path, "实际出勤时长", *([direct_hours] * len(days)), direct_hours * len(days)],
+           [path + "/小时工", "实际出勤时长", *([4] * len(days)), 4 * len(days)]], total=False)
     reports = []
     for kind, count in [("daily", len(rows)), ("loan", 0), ("department", 2)]:
-        filters = {**view, "rowCount": count, **({"closed": True} if kind == "daily" else {})}
+        filters = {**view, "rowCount": count}
         reports.append({"kind": kind, "before": filters, "after": deepcopy(filters),
                         "file": str(root / (kind + ".xlsx"))})
     return {"workflow": True, "scope": scope, "reports": reports,
