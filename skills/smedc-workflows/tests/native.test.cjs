@@ -2856,4 +2856,21 @@ test("explicit same-window attendance retry preserves only confirmed business ev
   await assert.rejects(native.recoverRun(input),/same assigned/);
   assert.equal((await native.recoverRun({...input,resume:{runId:"next"}})).runId,"next");
   assert.deepEqual(calls,["start","resume"]);
+
+  const upgrade={...input, retryAttendanceRunId:undefined, packageVersion:"1.4.2",
+    window:{startDate:"2027-01-04",endDate:"2027-01-04"}};
+  await assert.rejects(native.recoverRun(upgrade),/original package/);
+  current.capability.version="1.3.2";
+  next.mode="backfill";
+  await assert.rejects(native.recoverRun(upgrade),/original package/);
+  next.mode="scheduled";
+  const resumed=await native.recoverRun(upgrade);
+  assert.equal(resumed.runId,"next");
+  assert.deepEqual(resumed.snapshot.window,window);
+  assert.deepEqual(calls,["start","resume","resume"]);
+  running=false;
+  summary.unresolved[0].nextStep="[attendance:file] retained";
+  await assert.rejects(native.recoverRun(input),/finished attendance deferral/);
+  assert.equal((await native.recoverRun({...input, packageVersion:"1.4.2",retryAttendanceRunId:undefined})).alreadyCompleted,true);
+  await assert.rejects(native.closeRun(resumed,{...summary,observations:[]}),/daily evidence/);
 });

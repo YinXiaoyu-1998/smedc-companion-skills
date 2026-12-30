@@ -834,6 +834,11 @@
     if (input.attendanceSource && (!sameAttendanceBinding(input.attendanceSource, current) ||
         !versionAtLeast(current.capability.version, "1.3.1")))
       throw new Error("Attendance retry scope changed before start");
+    if (input.workflowType === "meituan-daily-ingestion" && !input.backfill &&
+        versionAtLeast(input.packageVersion, "1.4.2") &&
+        (current.configuration?.lecai?.stores?.length || input.resume?.lecaiWindow) &&
+        (!current.capability.lecai || !versionAtLeast(current.capability.version, "1.3.2")))
+      throw new Error("WORKFLOW_VERSION_INCOMPATIBLE: Lecai service 1.3.2 or later required");
     if (!input.resume && input.workflowType === "meituan-daily-ingestion" &&
         !input.backfill && current.configuration?.lecai?.stores?.length &&
         versionAtLeast(input.packageVersion, "1.4.1") &&
@@ -897,7 +902,8 @@
       summary.observations?.every((item) => ["confirmed", "observed_zero"].includes(item.status)) &&
       issue?.code === "WORKFLOW_SOURCE_UNAVAILABLE" && !issue.actionId &&
       (issue.nextStep?.startsWith("[attendance:not_closed] ") ||
-        issue.nextStep?.startsWith("[attendance:review] "));
+        issue.nextStep?.startsWith("[attendance:review] ") ||
+        issue.nextStep?.startsWith("[attendance:file] "));
   }
   async function verifyClosureActions(session) {
     const actions = await recoverActions(session, async () => {});
@@ -928,7 +934,10 @@
         original.finishedAt !== source.finishedAt || !sameAttendanceBinding(original, current))
       throw new Error("Attendance source changed while reading the original run");
     const {summary} = original;
-    if (!attendancePartial(summary) || !summary.unresolved[0].nextStep.startsWith("[attendance:not_closed] ") ||
+    const fileRetry = versionAtLeast(input.packageVersion, "1.4.2") &&
+      versionAtLeast(current.capability.version, "1.3.2") &&
+      summary?.unresolved?.[0]?.nextStep?.startsWith("[attendance:file] ");
+    if (!attendancePartial(summary) || !(fileRetry || summary.unresolved[0].nextStep.startsWith("[attendance:not_closed] ")) ||
         !summary.observations.length)
       throw new Error("Only a finished attendance deferral can be retried");
     const inventory = await recoverActions({workflowId: input.workflowId, runId: source.id}, async page => {
@@ -1068,7 +1077,12 @@
       versionAtLeast(pinnedVersion, "1.0.0") &&
       versionAtLeast(input.packageVersion, pinnedVersion) &&
       !versionAtLeast(pinnedVersion, attendancePackageVersion);
-    if (run && pinnedVersion && input.packageVersion !== pinnedVersion && !upgradingLegacyRun)
+    const resumeLecai = pinnedVersion === "1.4.1" && input.packageVersion === "1.4.2" &&
+      run.snapshot?.workflowPackageVersion === pinnedVersion && run.mode === "scheduled" &&
+      run.installationId === input.installationId && run.snapshot.lecaiWindow &&
+      input.workflowType === "meituan-daily-ingestion" && !input.backfill &&
+      current.capability?.lecai && versionAtLeast(current.capability.version, "1.3.2");
+    if (run && pinnedVersion && input.packageVersion !== pinnedVersion && !upgradingLegacyRun && !resumeLecai)
       throw new Error(
         "Resume requires original package version " + pinnedVersion,
       );
@@ -1078,6 +1092,8 @@
         ? { resume: { workflowId: input.workflowId, runId: run.id } }
         : {}),
     });
+    if (resumeLecai && canonical(run.snapshot) !== canonical(session.snapshot))
+      throw new Error("Reconcile the original LeCai snapshot before continuing");
     // The resume response contains the immutable snapshot but not the delivery plan.
     // A missing local checkpoint must not turn an accepted report into new work.
     if (input.workflowType === weeklyType && ownsWeeklyDelivery(run?.wecomHandoff))
@@ -2489,6 +2505,9 @@
     }
   }
   async function closeRun(session, summary) {
+    if (summary.unresolved?.some(issue => issue.nextStep?.startsWith("[attendance:file] ")) &&
+        (!session.snapshot?.lecaiWindow || !attendancePartial(summary) || !summary.observations.length))
+      throw new Error("Reconcile the daily evidence before deferring a LeCai export");
     if (session.snapshot?.lecaiWindow && attendancePartial(summary)) {
       if (session.leaseLost) throw new Error("Resume the original run before finish");
       await verifyClosureActions(session);

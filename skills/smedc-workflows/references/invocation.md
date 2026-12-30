@@ -46,7 +46,7 @@
 
 ## 当天只补乐才
 
-仅在用户明确要求、指定的 Codex 宿主已原地升级工作流包至 1.4.1 或更新兼容版、服务返回 `lecai:true` 和能力 1.3.1 以上时使用。原轮必须是同一上海执行日、同一安装和同一配置的最近一次定时轮，已经以 `[attendance:not_closed]` 为唯一缺口结束，所有原动作均已确认且没有认领过乐才写入。普通定时提示词不携带恢复参数。
+仅在用户明确要求、指定的 Codex 宿主已原地升级工作流包至 1.4.1 或更新兼容版、服务返回 `lecai:true` 和能力 1.3.1 以上时使用。原轮必须是同一上海执行日、同一安装和同一配置的最近一次定时轮，已经以 `[attendance:not_closed]` 或 `[attendance:file]` 为唯一缺口结束（后者要求工作流 1.4.2 和服务能力 1.3.2 以上），所有原动作均已确认且没有认领过乐才写入。普通定时提示词不携带恢复参数。
 
 1. 核对原任务安装锁、原轮释放及当前租约，按中央 `expectedWindow` 传昨日单日 `input.window`。调用 `native.recoverRun({...input, retryAttendanceRunId: 原轮ID})`。这是本地适配器选项，不能写进中央操作。不要传 backfill，不重开已结束的 runId，不新建定时任务。
 2. 保存返回的新 session 和新 runId，使用本轮独立目录、锁和进度。若开轮结果未知先查中央未完成轮，核实确为本次开出的新轮，传 `resume: {runId: 新轮ID}` 和同一 retryAttendanceRunId 接续。不得覆盖其他未完成轮，也不得把旧轮的延期清单带入新轮。
@@ -57,7 +57,9 @@
 
 `readyToSummarize=true` 只表示已保存全部阶段证据。再核对中央动作及各业务技能的完成门槛，调用 closeRun 并读回 finishedAt/summary；随后登记真实 firstRunVerification，按 [临时文件清理](runtime.md#临时文件清理) 完成本地收尾，再释放本轮锁。清理受阻时保存待清理清单和原因，交付中央业务结果与清理状态。遇到无法继续的真实阻塞，保存证据和剩余队列，按宿主 Goal 的阻塞规则处理；不要以另开新日期轮消解原轮。
 
-每日任务已核完其他来源、只剩明确未收档、归属或日结覆盖待核的店日、关联组和待清理文件时，计划会给出 `readyForPartial:true`，此时 `readyToSummarize` 仍为 false。先重新读完中央动作，确认没有其他失败、待核或结果未知。保留本轮美团 observations，使用 `native.closeRun(session, {...plan.partialSummary, observations})`。不要更改返回的未决原因、partial 或 retained，不填不存在的 actionId。适配器核对已结束的同一轮与完整摘要。读回失败时保留本地锁，按原 runId 查回执，禁止重放 finish。
+文件错误先按[原件复核步骤](execution.md#每日任务中的乐才考勤)处理。缺列需重导时只按下载技能的授权和防重条件办理。确认原件可恢复后，表头、合计、条数等确定性错误可按计划延期。缺文件、损坏、传输中、结果未知不适用。保留每个 fileGap 的本机原因、范围与原件。下一轮比对日期，单列滑出七天窗口仍未处理的店日，不能擅自扩大范围。
+
+每日任务已核完其他来源、只剩明确未收档、归属、日结覆盖或确定性文件校验待核的店日、关联组和待清理文件时，计划会给出 `readyForPartial:true`，此时 `readyToSummarize` 仍为 false。先重新读完中央动作，确认没有其他失败、待核或结果未知。保留本轮美团 observations，使用 `native.closeRun(session, {...plan.partialSummary, observations})`。不要更改返回的未决原因、partial 或 retained，不填不存在的 actionId。适配器核对已结束的同一轮与完整摘要。读回失败时保留本地锁，按原 runId 查回执，禁止重放 finish。
 
 确认 finishedAt、partial、未决项和原安装一致后，保存摘要和待清理清单，登记实际首轮验证结果。保留原件及规范文件，不运行成功清理。用原 runId 和原锁路径执行 `workflow.py lock` 的 release，结束此轮。若关轮后本机中断仍有旧锁，启动下一轮前用锁中原 workflowId、runId 核对旧轮，确认原安装、本地持有者及已结束回执一致后，按原轮收尾并释放旧锁。没有证明时保留原锁。相同窗口恢复时复用已结束的部分结果。下一次正常定时触发按新冻结窗口复查仍在范围内的延期店日，不把上一轮的清单、完成记录或动作带入新轮。若有其他阻塞，沿用该阻塞原有的核对流程，不能套用收档延期。
 

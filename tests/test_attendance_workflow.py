@@ -13,7 +13,7 @@ ROOT = Path(__file__).resolve().parents[1]
 FLOW = ROOT / "skills/smedc-workflows"
 DOWNLOAD = ROOT / "skills/smedc-download-lecai-attendance"
 sys.path.insert(0, str(FLOW / "scripts"))
-from attendance import action_id, intent
+from attendance import action_id, intent, recheck
 from execution import plan
 from installation import install
 from lifecycle import cleanup, lock
@@ -131,6 +131,48 @@ class AttendanceWorkflow(unittest.TestCase):
         Path(prepared["args"]["file"]["path"]).write_text("{}")
         with self.assertRaisesRegex(ValueError, "changed"):
             intent(args)
+
+    def test_file_partial_and_retained_recheck_are_scoped(self):
+        self.fixture()
+        folder = self.manifest_path.parent
+        source = folder / "input.json"
+        run = {**self.run, "mode": "scheduled", "lecaiAvailable": True}
+        initial = plan({"run": run, **self.live})
+        evidence = {"path": str(source), "sha256": sha256(source.read_bytes()).hexdigest()}
+        progress = {"runId": "r", "bindingHash": initial["bindingHash"], "completed": {
+            t["id"]: {"scopeHash": t["scopeHash"], "evidence": [evidence]}
+            for t in initial["tasks"] if t["id"].startswith("business/")}}
+        hashes = [sha256(Path(r["file"]).read_bytes()).hexdigest()
+                  for r in json.loads(source.read_bytes())["reports"] if r.get("file")]
+        for gap in ("incomplete_export", "unstable_export", "missing_header", "invalid_header",
+                    "header_conflict", "hours_mismatch", "count_mismatch"):
+            invalid = {**self.manifest, "batches": [],
+                       "originals": [{"gap": gap, "file": str(folder / "daily.xlsx"), "sha256": hashes[0]}],
+                       "days": [{**day, "gap": gap} for day in self.manifest["days"]]}
+            path = folder / (digest(invalid) + ".manifest.json")
+            path.write_text(json.dumps(invalid))
+            args = {**self.live, "run": run, "attendanceManifest": path, "attendanceActions": [],
+                    "verifyInput": source, "originalHashes": hashes}
+            self.assertNotIn("readyForPartial", plan(args))
+            planned = plan({**args, "progress": progress})
+            if gap in ("incomplete_export", "unstable_export"):
+                self.assertNotIn("readyForPartial", planned)
+                continue
+            self.assertTrue(planned["readyForPartial"])
+            self.assertTrue(planned["partialSummary"]["unresolved"][0]["nextStep"].startswith("[attendance:file] "))
+            self.assertFalse(recheck(args)["trigger"])
+            self.assertNotIn("readyForPartial", plan({**args, "progress": progress, "run": {**run, "leaseLost": True}}))
+        daily = folder / "daily.xlsx"
+        original = daily.read_bytes()
+        daily.write_bytes(b"changed")
+        self.assertNotIn("readyForPartial", plan({**args, "progress": progress}))
+        daily.unlink()
+        self.assertNotIn("readyForPartial", plan({**args, "progress": progress}))
+        daily.write_bytes(original)
+        for change in ({"originalHashes": []}, {"attendanceActions": [{"identity": {"kind": "attendance"}}]},
+                       {"run": {**run, "finishedAt": "closed"}}, {"attendanceManifest": self.manifest_path}):
+            with self.assertRaises(ValueError):
+                recheck({**args, **change})
 
     def test_closed_six_partial_finish_retains_originals_and_rechecks_on_next_schedule(self):
         self.fixture()

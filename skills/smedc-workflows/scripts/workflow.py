@@ -189,6 +189,7 @@ def main():
             "execution-plan",
             "lecai-discovery",
             "attendance-intent",
+            "attendance-recheck",
             "menu-intent",
             "menu-zero",
             "wecom",
@@ -209,6 +210,10 @@ def main():
             from lecai import prepare
 
             result = prepare(value)
+        elif args.operation == "attendance-recheck":
+            from attendance import recheck
+
+            result = recheck(value)
         elif args.operation == "attendance-intent":
             from attendance import intent
 

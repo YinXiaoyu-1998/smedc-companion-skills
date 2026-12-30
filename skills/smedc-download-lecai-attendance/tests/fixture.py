@@ -11,12 +11,15 @@ from openpyxl import Workbook
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 from collect import dates, verify
+from workbook import DAILY_COLUMNS, CONDITIONAL_COLUMNS
 
 STORE = "11111111-1111-4111-8111-111111111111"
 SECOND = "22222222-2222-4222-8222-222222222222"
 END = "2027-01-03"
 HEADERS = ["序号", "工号", "姓名", "部门", "考勤日期", "班次时间", "有效打卡数据", "考勤部门", "实际出勤时长_小时"]
 LOAN = ["序号", "工号", "姓名", "所在部门", "借调部门", "考勤日期", "借调时段", "有效打卡数据", "实际出勤时长"]
+COLUMNS = {"selected": [*DAILY_COLUMNS, *CONDITIONAL_COLUMNS[:3]],
+           "visible": list(CONDITIONAL_COLUMNS[:3])}
 
 
 def write(path, headers, rows, total=True, mislabel=False):
@@ -72,7 +75,7 @@ def fixture(root, *, corrected=False, second=False, store=STORE, company="lc-01"
         filters = {**view, "rowCount": count}
         reports.append({"kind": kind, "before": filters, "after": deepcopy(filters),
                         "file": str(root / (kind + ".xlsx"))})
-    return {"workflow": True, "scope": scope, "reports": reports,
+    return {"workflow": True, "scope": scope, "reports": reports, "columns": COLUMNS,
             "observedAt": observed or "2027-01-04T08:00:00+08:00"}
 
 
