@@ -145,6 +145,29 @@ class MenuInstallationTests(unittest.TestCase):
         for n in REPORTS:
             self.run_cli(self.root/n/"scripts/build_report.py","--facts",path,"--output",self.home/(n+"-bad.html"),ok=False)
 
+    def test_v3_same_sale_sources_in_four_isolated_reports(self):
+        from importlib.util import spec_from_file_location, module_from_spec
+        spec = spec_from_file_location("synthetic_inputs", ROOT/"skills"/PREP/"tests"/"test_inputs.py")
+        fixture = module_from_spec(spec)
+        spec.loader.exec_module(fixture)
+        fixture.mixed_bundle(self.home/"input")
+        self.workbuddy("install", *REPORTS)
+        config = self.home/"config.json"
+        config.write_text(json.dumps(dict(fixture.POS, source="smedc", files=["input"], **fixture.CONTEXT)))
+        out = self.home/"ready"
+        self.run_cli(self.root/PREP/"scripts/prepare.py", "--config", config, "--output", out)
+        for report in REPORTS:
+            output = self.home/(report+".html")
+            self.run_cli(self.root/report/"scripts/build_report.py", "--facts", out/"facts.json", "--output", output)
+            html = output.read_text()
+            self.assertIn('"source":"group"', html)
+            self.assertIn('"day":"2026-04-14"', html)
+            self.assertIn('"day":"2026-04-11"', html)
+            self.assertIn('"lineCost":"6"', html)
+            self.assertIn('"profit":14', html)
+            self.assertNotIn(str(self.home), html)
+            self.assertIn("按行分别选取最近的菜单和适用配方", html)
+
     def test_preparation_only_and_additive_selection(self):
         self.workbuddy("install", PREP)
         self.workbuddy("verify", PREP)

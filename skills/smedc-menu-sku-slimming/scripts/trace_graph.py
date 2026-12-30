@@ -28,10 +28,11 @@ def compact(data, facts):
         c = r.get("simulationCard" if facts["mode"] == "simulation" else "storeCard")
         if not c:
             return None
-        k = (r.get("sku"), c.get("version"), c.get("sourceRow"))
+        k = (r.get("sku"), c.get("version"), c.get("sourceRow"), c.get("reference"))
         if k not in keys:
             keys[k] = len(cards)
-            cards.append({key:c.get(key) for key in ("version","sourceRow","portions","unitCost","outputUnit","configured","ingredients","total","other")})
+            cards.append({key:c.get(key) for key in ("version","sourceRow","portions","unitCost","outputUnit","configured","ingredients","total","other",
+                        "source","sourceRef","day","dataset","observedAt","current","recipe")})
         return keys[k]
 
     products = {p["id"]:i for i,p in enumerate(facts["products"])}
@@ -55,11 +56,18 @@ def compact(data, facts):
             raise ValueError("溯源记录缺少有效头单")
         i = products[r["product"]]
         groups[i].append(r)
+        source = None
+        if r.get("nativeV3") and facts["mode"] == "observed":
+            source = dict(menu=r["menuSource"], menuDelta=r["menuDelta"], costDelta=r["costDelta"],
+                          conversion=r["conversion"], lineCost=r["lineCost"])
         lines.append([i,h,r["day"],ref(r.get("ref")),r["qty"],r["revenue"],r.get("expense"),r.get("income"),
-                      card(r),r.get("costReason"),r["name"],r.get("spec"),r.get("cost"),r.get("kind"),r.get("menuRow")])
+                      card(r),r.get("costReason"),r["name"],r.get("spec"),r.get("cost"),r.get("kind"),r.get("menuRow"),source])
     for i,p in enumerate(facts["products"]):
-        for field in ("qty","revenue","expense"):
-            total = sum((r.get(field) or 0 for r in groups[i]), Decimal(0))
+        for field in ("qty","revenue","expense","coveredRevenue"):
+            if field == "coveredRevenue":
+                total = sum((r["revenue"] for r in groups[i] if r.get("expense") is not None), Decimal(0))
+            else:
+                total = sum((r.get(field) or 0 for r in groups[i]), Decimal(0))
             if total != (p.get(field) or 0):
                 raise ValueError("规格与溯源明细不一致")
     if facts["summary"]["orders"] is not None and len(orders)!=facts["summary"]["orders"]:
