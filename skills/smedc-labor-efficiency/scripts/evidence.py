@@ -495,10 +495,12 @@ def build_evidence(facts: dict, analysis: dict) -> dict:
     summaries = {}
     for key, period in current.items():
         field = key[2]
+        alias = field + "_per_hour"
         result = summarize(g, period, field)
-        if not result:
-            continue
-        summaries[key] = result
+        if result:
+            summaries[(*key[:2], alias)] = result
+        # A paired subset can have a provable count even when multiple
+        # positive dayparts prevent deduplication across the full period.
         selection = comparisons.get(key[:2], {}).get(field)
         if key not in prior or not selection or selection["growth"] is None:
             continue
@@ -508,22 +510,20 @@ def build_evidence(facts: dict, analysis: dict) -> dict:
             continue
         g.scope = g.nodes[new]["scope"]
         g.version = digest([g.nodes[new]["version"], g.nodes[old]["version"]])
-        diff = g.node(result+".difference", "较对照期变化", g.nodes[new]["unit"], "subtract", [new, old])
-        g.node(result+".growth", g.nodes[new]["label"]+"增幅", "倍", "divide", [diff, old], growth=True,
-               records=g.nodes[new]["records"])
+        base = result or new
+        diff = g.node(base+".difference", "较对照期变化", g.nodes[new]["unit"], "subtract", [new, old])
+        growth = g.node(base+".growth", g.nodes[new]["label"]+"增幅", "倍", "divide", [diff, old],
+                        growth=True, records=g.nodes[new]["records"])
+        summaries[(*key[:2], alias+".growth")] = growth
     highlights = []
     scopes = {k[:2] for k in summaries}
-    for (store, dept, field), result in summaries.items():
+    for (store, dept, alias), result in summaries.items():
         if focus and (store != focus["storeId"] or dept != focus.get("departmentId")):
             continue
         if not focus and len(scopes) > 1:
             continue
-        alias = field + "_per_hour"
         g.nodes[alias] = g.nodes[result]
         highlights.append(alias)
-        if result+".growth" in g.nodes:
-            g.nodes[alias+".growth"] = g.nodes[result+".growth"]
-            highlights.append(alias+".growth")
     if focus and not highlights:
         # Keep the authorized raw inputs visible when this scope has no ratio.
         _, rows, _, _ = read_pages(facts["current"]["pages"])

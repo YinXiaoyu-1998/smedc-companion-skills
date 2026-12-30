@@ -397,3 +397,30 @@ class ReportTests(unittest.TestCase):
         self.assertEqual(selection["orders"]["current"]["numerator"], 1)
         self.assertEqual(selection["orders"]["current"]["seconds"], 7200)
         self.assertEqual(recompute(build_evidence(facts, result),"orders_per_hour"),Decimal(".5"))
+
+    def test_paired_lunch_growth_survives_missing_full_day_order_keys(self):
+        def period(day, buckets):
+            return v2([row(day, 100, 1, 1, departmentId=HOT, bucket=b) for b in buckets],
+                      {}, grain="meal")
+
+        facts = dict(current=period(DAY, ["午市", "晚市"]), baseline=period("2026-12-15", ["午市"]),
+                     brief=dict(title="午市人时单量增幅 {{orders_per_hour.growth}}",
+                                action="复查备料", check="按同星期复查"))
+        result = analyze(facts)
+        self.assertEqual(result["comparisons"][0]["orders"]["growth"], 0)
+        graph = build_evidence(facts, result)
+        nodes = graph["nodes"]
+        self.assertNotIn("orders_per_hour", nodes)
+        self.assertIn("orders_per_hour.growth", graph["highlights"])
+        growth = nodes["orders_per_hour.growth"]
+        self.assertEqual(Decimal(growth["value"]), 0)
+        diff, baseline = growth["inputs"]
+        current, prior = nodes[diff]["inputs"]
+        self.assertEqual(prior, baseline)
+        for rate in (current, prior):
+            orders, hours = nodes[rate]["inputs"]
+            self.assertEqual([recompute(graph, key) for key in (orders, hours)], [1, 1])
+            for key in (orders, hours):
+                entry, = nodes[key]["inputs"]
+                self.assertIn("午市", nodes[entry]["scope"])
+        self.assertIn('class="inline" data-key="orders_per_hour.growth"', self.render(graph, result))
