@@ -254,8 +254,14 @@ def period(block):
                                    "availableStoreDays": totals["availableStoreDays"]},
               "warnings": warnings, "versions": versions, "groups": list(groups.values())}
     if block.get("contributions") or block.get("decisions"):
-        from decisions import apply_decisions
-        result["local"] = apply_decisions(block, block.get("decisions", []))
+        from decisions import apply_decisions, coverage_summary
+        local = result["local"] = apply_decisions(block, block.get("decisions", []))
+        if q["byDepartment"]:
+            by_store = defaultdict(list)
+            for line in local["lines"]:
+                by_store[line["storeId"]].append(line)
+            local["byStore"] = [dict(storeId=store, coverage=coverage_summary(by_store[store]))
+                                for store in versions]
     return q, result, groups
 
 

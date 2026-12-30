@@ -49,11 +49,9 @@ def example(spec="标准"):
 
 
 class DecisionTests(unittest.TestCase):
-    def test_duplicate_decision_rejected(self):
+    def test_duplicate_decision_is_idempotent(self):
         data, d = example()
-        with self.assertRaises(ValueError):
-            apply_decisions(data, [d, d])
-        result = apply_decisions(data, [d])
+        result = apply_decisions(data, [d, d])
         self.assertEqual(result, apply_decisions(data, [d]))
         self.assertEqual(result["groups"][0]["after"], dict(sales=80, orders=1, salesPerHour=40, ordersPerHour=0.5))
         self.assertEqual(result["groups"][0]["deltaSales"], 40)
@@ -90,7 +88,7 @@ class DecisionTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             apply_decisions(dict(pages=data["pages"]), [d])
 
-    def test_other_day_same_store_is_evidence_only(self):
+    def test_other_day_same_store_cannot_supply_evidence(self):
         from test_analysis import DAY, OTHER, STORE
         rows = [row(day="2026-12-21", departmentId=HOT, sales=800, orders=1, hours=8),
                 row(day=DAY, departmentId=HOT, sales=0, orders=0, hours=2),
@@ -101,11 +99,9 @@ class DecisionTests(unittest.TestCase):
         choice = dict(resultRef=BATCH, metricRef=source["metricRef"], reference="today",
                       targetRef=target["metricRef"], basis=["prior"], reason="同店档口未变",
                       counterexample="核对两个营业日的营业品类", match="department")
-        result = apply_decisions(data, [choice])
-        self.assertEqual(result["groups"][0]["after"], dict(sales=40, orders=1, salesPerHour=20, ordersPerHour=0.5))
-        self.assertEqual(result["groups"][0]["decisions"][0]["evidence"][0]["day"], "2026-12-21")
-        with self.assertRaises(ValueError):
-            apply_decisions(data, [{**choice, "targetRef": prior["metricRef"]}])
+        for dest in (target, prior):
+            with self.assertRaises(ValueError):
+                apply_decisions(data, [{**choice, "targetRef": dest["metricRef"]}])
         prior["storeId"] = OTHER
         for page in [*data["pages"], *data["contributions"]]:
             page["request"]["storeIds"] = [STORE, OTHER]

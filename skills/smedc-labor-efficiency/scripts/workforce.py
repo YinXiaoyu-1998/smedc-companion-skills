@@ -3,6 +3,7 @@ from datetime import date, datetime
 from decimal import Decimal, ROUND_HALF_UP
 from hashlib import sha256
 import json
+import re
 from uuid import UUID
 
 
@@ -257,6 +258,30 @@ def check_detail(line, row, visible):
         require(line["departmentId"] == row["departmentId"], "明细部门不一致")
 
 
+def check_attribution(proof, query):
+    """Only the department evidence extension is accepted, never caller-defined facts."""
+    require(query["byDepartment"] and type(proof["policyVersion"]) is int and proof["policyVersion"] == 1
+            and proof["relationState"] in ("assigned", "unresolved", "name_difference", "conflict",
+                                          "excluded", "revoked", "suppressed")
+            and proof["orderState"] in ("matched", "missing_head", "multiple_heads", "refund", "not_completed",
+                                       "unknown_channel", "missing_number")
+            and isinstance(proof["reasonCodes"], list) and all(isinstance(x, str) for x in proof["reasonCodes"]),
+            "归属证据版本或状态不可用")
+    candidates = proof["candidates"]
+    require(isinstance(candidates, list) and proof["candidateRefs"] == [c["ref"] for c in candidates]
+            and len(set(proof["candidateRefs"])) == len(candidates))
+    for ref in [proof["sourceIdentityRef"], proof["menuRef"]]:
+        require(ref is None or re.fullmatch("[a-f0-9]{64}", ref))
+    for item in candidates:
+        require(item["kind"] in ("store_menu", "catalog", "relation")
+                and isinstance(item["version"], str) and item["version"] and re.fullmatch("[a-f0-9]{64}", item["ref"]))
+        if item["departmentId"] is not None:
+            ids([item["departmentId"]], 1)
+            require(item["departmentId"] in query.get("departmentIds", [item["departmentId"]]))
+    if proof["menuRef"]:
+        require(any(c["kind"] == "store_menu" and c["ref"] == proof["menuRef"] for c in candidates))
+
+
 def read_contributions(block):
     q, rows, _, _ = read_pages(block["pages"])
     pages = block.get("contributions", [])
@@ -266,6 +291,10 @@ def read_contributions(block):
     result_ref = payload(block["pages"][0]["response"])["resultRef"]
     scope = {k: v for k, v in q.items() if k != "version"}
     scope.update(action="labor_contributions", resultRef=result_ref)
+    extended = pages[0]["request"].get("includeAttributionEvidence", False)
+    require(type(extended) is bool and (not extended or q["byDepartment"]))
+    if "includeAttributionEvidence" in pages[0]["request"]:
+        scope["includeAttributionEvidence"] = extended
     summary = {row["metricRef"]: row for row in rows}
     details, cursors, visibility, seen, refs = {}, {}, {}, set(), set()
     for page in pages:
@@ -288,7 +317,12 @@ def read_contributions(block):
         require(isinstance(lines, list) and len(lines) <= 500)
         for line in lines:
             check_detail(line, row, visible)
-            key = (line["kind"], ref if line["kind"] == "hours" else None, line["reference"])
+            if line["kind"] == "sale":
+                require(("attributionEvidence" in line) == extended, "缺少同批归属证据或使用了未请求的字段")
+                if extended:
+                    check_attribution(line["attributionEvidence"], q)
+            key = (line["kind"], ref if line["kind"] == "hours" else (row["storeId"], row["day"]),
+                   line["reference"])
             require(key not in refs, "重复贡献记录")
             refs.add(key)
         for name, n in contribution_totals(lines, visible).items():

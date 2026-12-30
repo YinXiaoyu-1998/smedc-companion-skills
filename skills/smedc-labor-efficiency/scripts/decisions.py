@@ -1,71 +1,218 @@
-"""Reversible, period-local departmental assignments over authorized sale references."""
+"""Reversible department decisions and independently reconciled local totals."""
 from collections import defaultdict
 from decimal import Decimal, ROUND_HALF_UP
 
-from workforce import amount, metric_eligibility, order_key, payload, read_contributions, read_pages, require
+from attribution import index_evidence, validate_decision
+from workforce import HOUR_GAPS, TIME_GAPS, amount, metric_eligibility, order_key, read_contributions, require
+
+FIELDS = ("sales", "orders", "salesPerHour", "ordersPerHour")
+STAGES = ("paired", "unpaired", "pending", "excluded", "unresolved")
 
 
-def rate(value, row, field):
-    # A local assignment changes the numerator only. It cannot certify a
-    # withheld denominator or restore a rate suspended by the service.
-    if value is None or not metric_eligibility(row, field)["subtotal"]:
-        return None
-    return Decimal(value * 3600 / Decimal(row["seconds"])).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+def coverage_summary(lines):
+    totals = {k: dict(sales=Decimal(0), rows=0, positive=Decimal(0), negative=Decimal(0))
+              for k in ("total", "formal", "candidate", "verified", *STAGES)}
+    for line in lines:
+        stage = line["stage"]
+        categories = ["total", stage]
+        if line["formalDepartmentId"]:
+            categories.append("formal")
+        if stage in ("paired", "unpaired", "pending"):
+            categories.append("candidate")
+        if stage in ("paired", "unpaired"):
+            categories.append("verified")
+        for k in categories:
+            piece, value = totals[k], line["amount"]
+            piece["rows"] += 1
+            piece["sales"] += value
+            piece["positive" if value >= 0 else "negative"] += value
+    denominator = totals["total"]["sales"]
+    for piece in totals.values():
+        piece["percent"] = piece["sales"] * 100 / denominator if denominator > 0 else None
+    require(sum(totals[k]["sales"] for k in STAGES) == denominator, "归属分类未守恒")
+    return totals
+
+
+def expanded(ctx, choices):
+    results = defaultdict(list)
+    for decision in choices:
+        require(decision.get("resultRef") == ctx["resultRef"], "归属判断已过期")
+        if "groupId" in decision:
+            require("metricRef" not in decision and "reference" not in decision and "basis" not in decision)
+            group = ctx["groups"].get(decision["groupId"])
+            require(group, "归属组不在当前结果中")
+            require(all(p["ref"] in {c["ref"] for c in group["options"]} for p in decision.get("evidence", [])),
+                    "归属组引用失效")
+            keys = group["members"]
+            decision = {k: v for k, v in decision.items() if k != "groupId"}
+        else:
+            keys = [(decision["metricRef"], decision["reference"])]
+        for key in keys:
+            require(key in ctx["lines"], "待归属销售不在明细内")
+            d = dict(decision, metricRef=key[0], reference=key[1])
+            dept, proof, flags = validate_decision(ctx["lines"][key], d, ctx)
+            result = dict(match=d["match"], departmentId=dept, reason=d["reason"],
+                          counterexample=d["counterexample"], evidence=proof, blockers=flags)
+            if result not in results[key]:
+                results[key].append(result)
+    return results
+
+
+def project_decisions(ctx, choices):
+    decisions = expanded(ctx, choices)
+    targets = {(r["storeId"], r["day"], r["bucket"], r["departmentId"]): r
+               for r in ctx["byRef"].values() if r["departmentId"]}
+    result = []
+    for key, line in ctx["lines"].items():
+        ref, reference = key
+        row, entries = ctx["byRef"][ref], decisions[key]
+        formal = line["departmentId"]
+        status = line["status"]
+        pending = (status == "pending" or not line["orderRef"]
+                   or line.get("attributionEvidence", {}).get("orderState", "matched") != "matched")
+        dept, flags = formal, []
+        if status == "excluded":
+            state = "excluded"
+        elif not entries:
+            state = "formal" if formal else "unresolved"
+            if not formal:
+                flags = ctx["groups"][ctx["slots"][key]]["blockers"]
+        elif len({e["departmentId"] for e in entries}) > 1:
+            state, flags = "conflict", ["contradictory_evidence"]
+        elif entries[0]["match"] == "exclude":
+            state, dept = "excluded", None
+        else:
+            flags = sorted({flag for e in entries for flag in e["blockers"]})
+            state = "blocked" if flags else "accepted"
+            dept = None if flags else entries[0]["departmentId"]
+        target = targets.get((row["storeId"], row["day"], row["bucket"], dept))
+        if state == "excluded":
+            stage = "excluded"
+        elif not dept:
+            stage = "unresolved"
+        elif pending:
+            stage = "pending"
+        elif target and target["seconds"] and row["bucket"] != "—":
+            stage = "paired"
+        else:
+            stage = "unpaired"
+        evidence = {(p["kind"], p["ref"]): p for e in entries for p in e["evidence"]}
+        result.append(dict(metricRef=ref, reference=reference, groupId=ctx["slots"][key], storeId=row["storeId"],
+                           day=row["day"], bucket=row["bucket"], amount=amount(line["amount"]), stage=stage,
+                           formalDepartmentId=formal, departmentId=dept, targetRef=target and target["metricRef"],
+                           orderPending=pending, decisionState=state, blockers=flags, evidence=list(evidence.values()),
+                           match=entries[0]["match"] if entries else None,
+                           reason=" / ".join(dict.fromkeys(e["reason"] for e in entries)),
+                           counterexample=" / ".join(dict.fromkeys(e["counterexample"] for e in entries))))
+    return result
+
+
+def trial_rate(row, field, value, resolved):
+    if not row:
+        return None, ["missing_target"], False
+    status = row.get("metricCoverage", {}).get(field)
+    eligibility = metric_eligibility(row, field)
+    reasons = set(eligibility["reasons"])
+    if not row["seconds"]:
+        reasons.add("zero_hours" if row["seconds"] == 0 else "unknown_hours")
+    if row["unknownPeople"]:
+        reasons.add("unknown_hours")
+    if row["bucket"] != "day":
+        reasons.update(set(row["warnings"]) & {"incomplete_punches", "outside_business_window", "overlapping_meals"})
+    # The service can expose a verified subtotal while withholding full comparability.
+    # Only a sole unassigned gap with a complete, reconciled scope can be cleared.
+    restored = (resolved and reasons == {"unassigned_sales"} and row["coverage"] != "unavailable"
+                and (not status or status["state"] == "partial" and status["unlocated"] is not None)
+                and row["bucket"] != "—" and row[field] is not None)
+    if restored:
+        reasons.clear()
+    if (value is None or not row["seconds"] or reasons & (HOUR_GAPS | TIME_GAPS | {"zero_hours",
+            "incomplete_punches", "outside_business_window"}) or not (eligibility["subtotal"] or restored)):
+        return None, sorted(reasons or {"withheld"}), False
+    rate = (Decimal(value) * 3600 / row["seconds"]).quantize(Decimal(".01"), rounding=ROUND_HALF_UP)
+    return rate, sorted(reasons), bool(restored or eligibility["comparable"])
+
+
+def trial_groups(ctx, lines):
+    def scope(r):
+        return r["storeId"], r["day"], r["bucket"]
+    rows = {(*scope(r), r["departmentId"]): r for r in ctx["byRef"].values() if r["departmentId"]}
+    cells, unresolved = defaultdict(list), defaultdict(list)
+    balances, changed, unavailable = {}, set(), set()
+    unassigned_sales, unassigned_orders = defaultdict(Decimal), defaultdict(set)
+    for ref, r in ctx["byRef"].items():
+        if ref not in ctx["details"] or r["sales"] is None or "missing_amount" in r["warnings"]:
+            unavailable.add(scope(r))
+        if r["unassigned"] and ref in ctx["details"]:
+            balances[ref] = dict(metricRef=ref, before=Decimal(0), transferred=Decimal(0), excluded=Decimal(0))
+    for line in lines:
+        source = line["metricRef"]
+        stage = line["stage"]
+        if source in balances:
+            sale = ctx["lines"][source, line["reference"]]
+            if sale["status"] != "excluded":
+                unassigned_sales[scope(line)] += line["amount"]
+                if key := order_key(sale):
+                    unassigned_orders[scope(line)].add(key)
+                if not sale.get("attributionEvidence") or line["orderPending"]:
+                    unavailable.add(scope(line))
+            balance = balances[source]
+            balance["before"] += line["amount"]
+            if stage in ("paired", "unpaired"):
+                balance["transferred"] += line["amount"]
+                changed.add(scope(line))
+            if stage == "excluded":
+                balance["excluded"] += line["amount"]
+        if stage in ("paired", "unpaired"):
+            cells[(*scope(line), line["departmentId"])].append(line)
+        elif stage in ("unresolved", "pending"):
+            unresolved[scope(line)].append(line)
+    for b in balances.values():
+        b["after"] = b["before"] - b["transferred"] - b["excluded"]
+    trials, groups = [], []
+    for key in dict.fromkeys([*rows, *cells]):
+        store, day, bucket, dept = key
+        row = rows.get(key)
+        ref = row and row["metricRef"]
+        members = cells[key]
+        raw = [ctx["lines"][l["metricRef"], l["reference"]] for l in members]
+        before = {k: row and row[k] for k in FIELDS}
+        known = not row or ref in ctx["details"] and row["sales"] is not None
+        sales = sum((l["amount"] for l in members), Decimal(0)) if known else None
+        orders = None
+        if row and ref in ctx["details"] and row["orders"] is not None and all(
+                not s["orderCounted"] or order_key(s) for s in raw):
+            orders = len({order_key(s) for s in raw if order_key(s)})
+        after, reasons, comparable = dict(sales=sales, orders=orders), {}, {}
+        resolved = key[:3] in changed and key[:3] not in unavailable and not unresolved[key[:3]]
+        # The service excludes already counted orders from each department's order gap.
+        known_orders = {order_key(s) for s in raw if s["departmentId"] == dept and order_key(s)}
+        gaps = dict(sales=unassigned_sales[key[:3]].quantize(Decimal(".01"), rounding=ROUND_HALF_UP),
+                    orders=len(unassigned_orders[key[:3]] - known_orders))
+        for field in ("sales", "orders"):
+            status = row and row.get("metricCoverage", {}).get(field)
+            verified = resolved and (not status or status["unlocated"] == gaps[field])
+            after[field+"PerHour"], reasons[field], comparable[field] = trial_rate(row, field, after[field], verified)
+        delta = sales - before["sales"] if sales is not None and before["sales"] is not None else None
+        trial = dict(targetRef=ref, storeId=store, day=day, bucket=bucket, departmentId=dept,
+                     departmentName=row and row["departmentName"], seconds=row and row["seconds"],
+                     before=before, after=after, deltaSales=delta, reasons=reasons, comparable=comparable)
+        trials.append(trial)
+        additions = [l for l in members if l["decisionState"] == "accepted"]
+        if ref and additions and delta is not None and delta == sum(l["amount"] for l in additions):
+            groups.append(dict(trial, decisions=additions))
+    return trials, groups, list(balances.values())
 
 
 def apply_decisions(facts, decisions):
-    q, rows, _, _ = read_pages(facts["pages"])
-    require(q.get("version") == 2)
-    version = payload(facts["pages"][0]["response"])["resultRef"]
-    details = read_contributions(facts)
-    by_ref = {row["metricRef"]: row for row in rows}
-    sales = {line["reference"]: (ref, line) for ref, lines in details.items()
-             for line in lines if line["kind"] == "sale"}
-    unresolved = {ref for ref, (r, line) in sales.items()
-                  if line["status"] == "unresolved" and by_ref[r]["unassigned"]}
-    targets = defaultdict(list)
-    for decision in decisions:
-        key, dest = decision["reference"], decision["targetRef"]
-        require(q["byDepartment"] and version == decision["resultRef"] and key in unresolved
-                and dest in by_ref and by_ref[dest]["departmentId"], "来源变化、重复、非待归属或目标不可用")
-        ref, line = sales[key]
-        source, target = by_ref[ref], by_ref[dest]
-        require(ref == decision["metricRef"] and all(source[k] == target[k]
-                for k in ("storeId", "day", "bucket", "version", "source")) and source["bucket"] != "—"
-                and target["sales"] is not None, "判断跨店、跨期、跨时段或销售未知")
-        require(all(isinstance(decision[k], str) and decision[k].strip() for k in ("reason", "counterexample"))
-                and decision["match"] in ("department", "sku")
-                and isinstance(decision["basis"], list) and decision["basis"], "请记录证据与反向核查")
-        evidence = []
-        # Confirmation may come from another daypart in this same query.
-        # Only the pending sale moves, never the confirming line or its hours.
-        for basis in decision["basis"]:
-            require(basis in sales, "未取得指定销售证据")
-            basis_ref, candidate = sales[basis]
-            related = by_ref[basis_ref]
-            require(candidate["status"] == "assigned" and related["storeId"] == target["storeId"]
-                    and related["departmentId"] == candidate["departmentId"] == target["departmentId"],
-                    "只可引用同批同店已归属目标部门的销售证据")
-            evidence.append(dict(reference=basis, metricRef=basis_ref, day=related["day"],
-                                 bucket=related["bucket"], version=related["version"]))
-            if decision["match"] == "sku":
-                require(all(line.get(k) and line[k] == candidate.get(k) for k in ("unit", "spec"))
-                        and candidate.get("code"), "规格、单位或商品身份待核，可只判部门")
-        choice = {k: decision[k] for k in ("reference", "reason", "counterexample", "basis", "match")}
-        targets[dest].append(dict(choice, evidence=evidence))
-        unresolved.remove(key)
-    groups = []
-    for ref, choices in targets.items():
-        row = by_ref[ref]
-        new = [sales[d["reference"]][1] for d in choices]
-        delta = sum(amount(line["amount"]) for line in new)
-        revenue = row["sales"] + delta
-        existing = [line for line in details.get(ref, []) if line["kind"] == "sale"]
-        orders = None
-        if ref in details and row["orders"] is not None and all(order_key(line) for line in new):
-            orders = len({order_key(line) for line in existing + new if order_key(line)})
-        before = {k: row[k] for k in ("sales", "orders", "salesPerHour", "ordersPerHour")}
-        after = dict(sales=revenue, orders=orders, salesPerHour=rate(revenue, row, "salesPerHour"),
-                     ordersPerHour=rate(orders, row, "ordersPerHour"))
-        groups.append(dict(targetRef=ref, decisions=choices, before=before, after=after, deltaSales=delta))
-    return dict(groups=groups, pending=sorted(unresolved))
+    require(isinstance(decisions, list))
+    if not facts["pages"][0]["request"]["byDepartment"]:
+        require(not decisions, "本期归属只适用于部门查询")
+        read_contributions(facts)
+        return dict(groups=[], pending=[])
+    ctx = index_evidence(facts)
+    lines = project_decisions(ctx, decisions)
+    trials, groups, balances = trial_groups(ctx, lines)
+    return dict(groups=groups, lines=lines, coverage=coverage_summary(lines), trialGroups=trials,
+                balances=balances, complete=ctx["complete"], resultRef=ctx["resultRef"],
+                pending=sorted(l["reference"] for l in lines if l["stage"] in ("unresolved", "pending")))
