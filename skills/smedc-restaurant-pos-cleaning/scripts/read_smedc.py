@@ -566,6 +566,12 @@ def validate_sources(records, deps, part, coverage):
     _require(len(refs) == expected == len(records["takeawayOrder"])
              and all(orders[0]["hash"]+"#"+str(i+1) in refs for i in range(expected)), "外卖单头缺失或重复")
     used = {item[k] for item in records["item"] for k in ("menuRef", "costRef") if item[k] is not None}
+    snapshots = {}
+    for dataset in SNAPSHOTS:
+        for file in deps[dataset]:
+            identity = (dataset, file["storeScope"], file["hash"], file["day"], _time(file["observedAt"]))
+            _require(snapshots.setdefault(identity, file["sourceStoreName"]) == file["sourceStoreName"],
+                     "同版本快照的来源门店不一致")
     seen = set()
     for source in records["source"]:
         key, dataset = _hash(source["reference"]), source["dataset"]
@@ -582,13 +588,12 @@ def validate_sources(records, deps, part, coverage):
             _require(stamp <= _time(coverage["cutoff"]) and stamp.date() == _day(source["day"]),
                      "来源日期或截止时间不符")
         if dataset in SNAPSHOTS:
-            _require(any(file["hash"] == source["version"] and file["day"] == source["day"]
-                         and _time(file["observedAt"]) == _time(source["observedAt"])
-                         for file in deps[dataset]), "来源版本不在本店清单")
+            identity = (dataset, part["storeScope"], source["version"], source["day"], _time(source["observedAt"]))
+            _require(identity in snapshots, "来源版本不在本店清单")
+            # A store can be renamed between the sale and the selected snapshot.
+            source["sourceStoreName"] = snapshots[identity]
             if dataset == "store_dish_catalog":
-                row = source["facts"]["row"]
-                _require(row.get("门店名称", part["sourceStoreName"]) == part["sourceStoreName"],
-                         "菜单行与门店不符")
+                _require(facts["row"].get("门店名称") == source["sourceStoreName"], "菜单行与快照门店不符")
     _require(used == seen, "销售与资料引用不符")
 
 
@@ -612,7 +617,10 @@ def resolve_line_sources(item: dict, sources: dict) -> dict:
     menu = select("menu", {"store_dish_catalog", "dish_catalog"})
     source = select("cost", {"store_cost_cards", "cost_cards"})
     metadata = ("source", "dataset", "version", "day", "current", "sourceRef", "reference", "observedAt")
-    result = dict(nativeV3=True, menuSource={k: menu[k] for k in metadata} if menu else None,
+    menu_source = {k: menu[k] for k in metadata} if menu else None
+    if menu and "sourceStoreName" in menu:
+        menu_source["sourceStoreName"] = menu["sourceStoreName"]
+    result = dict(nativeV3=True, menuSource=menu_source,
                   menuDelta=item["menuDelta"], costDelta=item["costDelta"], conversion=item["conversion"],
                   lineCost=item["lineCost"], costStatus=item["reason"], storeCard=None)
     if not source:
@@ -624,6 +632,8 @@ def resolve_line_sources(item: dict, sources: dict) -> dict:
     _require(source["dataset"] == "cost_cards" or len(rows) == len(ingredients), "缺少本店卡原料行")
     _require(len(rows) == len(set(rows)) and all(rows), "原料引用重复或无效")
     card = {k: source[k] for k in metadata}
+    if "sourceStoreName" in source:
+        card["sourceStoreName"] = source["sourceStoreName"]
     card.update(configured=True, portions=facts["portions"], total=facts["totalCostTaxIncluded"],
                 unitCost=facts["unitCost"], sourceRow=rows[0] if rows else source["sourceRef"],
                 ingredients=ingredients, outputUnit=item.get("menuUnit"), recipe=facts.get("recipe"))

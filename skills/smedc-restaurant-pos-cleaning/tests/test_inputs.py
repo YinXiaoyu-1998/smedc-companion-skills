@@ -656,11 +656,7 @@ class InputTests(unittest.TestCase):
             read_pos.load(file, ENTERPRISE, "其他店", DAY, DAY)
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
-def mixed_bundle(base, update=None):
+def mixed_bundle(base, update=None, *, menu_name=STORE, menu_scope=None):
     """A store menu plus a later, applicable group card with two ingredients."""
     bundle(base, v2=True)
     file = base / "menu-relations.jsonl"
@@ -668,6 +664,10 @@ def mixed_bundle(base, update=None):
     records = [json.loads(line) for line in file.read_text().splitlines()]
     records[0].update(schemaVersion=3, rules="menu-relations.v3")
     doc["menuAnalysis"].update(schemaVersion=3, rules="menu-relations.v3")
+    metadata = next(f for f in records[0]["files"] if f["dataset"] == "store_dish_catalog")
+    metadata.update(sourceStoreName=menu_name, mapping="recorded" if menu_name != STORE else "formal",
+                    storeScope=menu_scope or CONTEXT["storeScope"])
+    records[3]["row"]["门店名称"] = menu_name
     menu, cost = "6"*64, "7"*64
     item = records[5]
     for key in ("storeCard", "exclusion", "cards", "candidates", "costStatus"):
@@ -738,6 +738,17 @@ class MixedInputTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     mixed_bundle(Path(root)/str(i), patch)
 
+    def test_renamed_store_uses_snapshot_alias(self):
+        with TemporaryDirectory() as root:
+            data = mixed_bundle(Path(root)/"ok", menu_name="旧名")
+            self.assertEqual(data["items"][0]["menuSource"]["sourceStoreName"], "旧名")
+            with self.assertRaises(ValueError):
+                mixed_bundle(Path(root)/"other", menu_name="旧名", menu_scope="b"*64)
+            def foreign(menu, card, item):
+                menu["facts"]["row"]["门店名称"] = STORE
+            with self.assertRaises(ValueError):
+                mixed_bundle(Path(root)/"mismatch", foreign, menu_name="旧名")
+
     def test_unit_conversion_once(self):
         from prepare import select_cost
         def convert(menu, card, item):
@@ -755,3 +766,7 @@ class MixedInputTests(unittest.TestCase):
             facts = prepare(data, dict(POS, source="smedc"))
             self.assertIsNone(facts["summary"]["profit"])
             self.assertEqual(facts["summary"]["revenue"], 20)
+
+
+if __name__ == "__main__":
+    unittest.main()
