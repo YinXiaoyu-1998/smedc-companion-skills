@@ -69,6 +69,55 @@ def validated_manifest(run, path):
     return manifest
 
 
+FILE_ERRORS = {"missing_header", "header_conflict", "invalid_header", "hours_mismatch", "count_mismatch"}
+
+
+def retained_file_errors(manifest, directory):
+    """Only defer deterministic failures with the exact private original still present."""
+    reasons = set()
+    for item in manifest["originals"]:
+        if item.get("gap") not in FILE_ERRORS:
+            continue
+        try:
+            path = regular(item["file"])
+            if (path.parent != directory or not 0 < path.stat().st_size <= 64 * 1024**2
+                    or sha256(path.read_bytes()).hexdigest() != item["sha256"]):
+                return set()
+        except (KeyError, OSError, ValueError):
+            return set()
+        reasons.add(item["gap"])
+    return reasons
+
+
+def recheck(value):
+    """Check the retained inputs before rerunning collect.py verify in place."""
+    run = value["run"]
+    manifest = validated_manifest(run, value["attendanceManifest"])
+    path = regular(value["verifyInput"])
+    source = load(path)
+    if (run.get("finishedAt") or run.get("leaseLost") or run.get("mode") != "scheduled"
+            or not run.get("runId") or run.get("lecaiAvailable") is not True
+            or any(action["identity"]["kind"] == "attendance" for action in value["attendanceActions"])
+            or manifest["batches"] or not any(d["gap"] in FILE_ERRORS | {"incomplete_export"} for d in manifest["days"])
+            or path.parent != regular(value["attendanceManifest"]).parent
+            or source.get("workflow") is not True or source["scope"] != manifest["scope"]
+            or source["observedAt"] != manifest["observedAt"]):
+        raise ValueError("Reconcile the original scheduled attendance run and its files")
+    hashes = []
+    for report in source["reports"]:
+        if not report.get("file"):
+            if report["before"]["rowCount"] and not report.get("deferred"):
+                raise ValueError("Missing retained export")
+            continue
+        book = regular(report["file"])
+        if book.parent != path.parent or book.suffix.lower() != ".xlsx" or not 0 < book.stat().st_size <= 64 * 1024**2:
+            raise ValueError("Expected a local original in the verification directory")
+        hashes.append(sha256(book.read_bytes()).hexdigest())
+    if not hashes or hashes != value["originalHashes"]:
+        raise ValueError("Retained original hash mismatch")
+    return {"verifyInput": str(path), "privateDir": str(path.parent), "trigger": False}
+
+
 def identity(scope, batch, names=None):
     date_text = batch["day"]
     if names is None:
@@ -193,8 +242,9 @@ def add_tasks(value, add, blocked):
     closure = {"not_closed", "linked_store_not_closed"}
     review = {"attendance_path_missing", "attendance_path_conflict", "ambiguous_loan",
               "duplicate_or_unresolved_loan", "linked_store_pending", "missing_daily"}
+    file_errors = retained_file_errors(manifest, regular(value["attendanceManifest"]).parent) if manifest else set()
     deferred = {(d["storeId"], d["day"]): d["gap"] for d in manifest["days"]
-                if d["gap"] in closure | review} if manifest else {}
+                if d["gap"] in closure | review | file_errors} if manifest else {}
     prepared = {(uid, b["day"]) for b in manifest["batches"] for uid in b["storeIds"]} if manifest else set()
     to_collect = remaining - prepared - deferred.keys()
     collect = add("attendance/collect", "collect_attendance", scope, applicable=bool(to_collect))
@@ -233,7 +283,11 @@ def add_tasks(value, add, blocked):
                                              "companyRef": scope["companyRef"]},
                    ["attendance/validate"] if (uid, day) in to_collect else [], (uid, day) in outstanding)
         if (uid, day) in deferred and (uid, day) in remaining:
-            task["awaitingClosure" if deferred[uid, day] in closure else "awaitingReview"] = True
+            reason = deferred[uid, day]
+            if reason in FILE_ERRORS:
+                task["fileGap"] = reason
+            else:
+                task["awaitingClosure" if reason in closure else "awaitingReview"] = True
         if (uid, day) in resume and (uid, day) in remaining:
             task["resumeActionId"] = resume[uid, day]
         if (uid, day) in verified:

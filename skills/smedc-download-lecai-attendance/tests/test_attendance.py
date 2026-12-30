@@ -2,12 +2,15 @@ from copy import deepcopy
 from hashlib import sha256
 import json
 from pathlib import Path
+import subprocess
+import sys
 import tempfile
 import unittest
 
-from fixture import END, HEADERS, LOAN, SECOND, STORE, fixture, write
-from collect import dates, preflight, reserve, verify
-from workbook import intervals, parse, seconds
+from fixture import COLUMNS, END, HEADERS, LOAN, SECOND, STORE, fixture, write
+from collect import dates, filters, preflight, reexport, request_key, reserve, verify
+from workbook import (CONDITIONAL_COLUMNS, DAILY_COLUMNS, ValidationError, column_check,
+                      intervals, parse, seconds)
 
 
 class AttendanceTest(unittest.TestCase):
@@ -26,6 +29,15 @@ class AttendanceTest(unittest.TestCase):
         self.assertFalse(raw.endswith(b"\n"))
         self.assertNotIn(str(self.root).encode(), raw)
         return json.loads(raw)
+
+    def one_day(self, headers=None, rows=None, *, count=None, second=False, total=False):
+        value = fixture(self.root, window={"startDate": END, "endDate": END}, second=second)
+        value["reports"].pop()
+        daily, loan = value["reports"]
+        if headers is not None:
+            write(self.root / "daily.xlsx", headers, rows, total=total)
+            daily["before"]["rowCount"] = daily["after"]["rowCount"] = count if count is not None else len(rows)
+        return value, daily, loan
 
     def test_real_dimensions_leading_zero_split_shift_and_recheck(self):
         for corrected, total in [(False, 21600), (True, 23400)]:
@@ -90,7 +102,8 @@ class AttendanceTest(unittest.TestCase):
             store["orgCodes"] = [code]
         def query(part):
             return {"workflow": True, "scope": scope, "kind": "daily",
-                    "requestedAt": value["observedAt"], "before": {**view, **part}}
+                    "requestedAt": value["observedAt"], "before": {**view, **part},
+                    "columns": COLUMNS}
         initial = preflight(self.root, query({}))
         self.assertEqual(initial["action"], "split")
         prior, last = initial["queries"]
@@ -403,7 +416,8 @@ class AttendanceTest(unittest.TestCase):
                     bad["after"]["rowCount"] = 2
                 manifest = self.verified(value)
                 self.assertEqual([d["gap"] for d in manifest["days"]],
-                                 [None, "unstable_export" if case == "changed" else "incomplete_export"])
+                                 [None, "unstable_export" if case == "changed" else
+                                  "count_mismatch" if case == "count" else "incomplete_export"])
                 row = self.read_batch(manifest["batches"][0])["days"][0]["rows"][0]
                 self.assertFalse(row["locked"])
                 self.assertFalse(row["confirmed"])
@@ -472,3 +486,206 @@ class AttendanceTest(unittest.TestCase):
         self.assertTrue(reserve(self.root, req, True)["retry"])
         with self.assertRaises(FileExistsError):
             reserve(self.root, req, True)
+
+    def test_column_selection_readback_is_checked_before_trigger_and_legacy_recovery_stays_available(self):
+        selected = [*DAILY_COLUMNS, *CONDITIONAL_COLUMNS[:3]]
+        checked = column_check({"selected": selected, "visible": list(CONDITIONAL_COLUMNS[:3])})
+        self.assertTrue(checked["ok"])
+        self.assertEqual(checked["standard"], list(DAILY_COLUMNS))
+        self.assertIn("实际出勤时长_小时", checked["standard"])
+        self.assertIn("考勤部门", checked["standard"])
+        self.assertFalse(column_check({"selected": list(DAILY_COLUMNS),
+                                       "visible": list(CONDITIONAL_COLUMNS[:3])})["ok"])
+        self.assertEqual(column_check({"selected": list(DAILY_COLUMNS),
+                                      "visible": ["公休"]})["missing"], ["公休"])
+        alias = ["实际出勤时长（小时）" if h == "实际出勤时长_小时" else h for h in DAILY_COLUMNS]
+        self.assertTrue(column_check({"selected": alias, "visible": []})["ok"])
+        with self.assertRaises(ValueError):
+            column_check({"selected": [*DAILY_COLUMNS, "工号"], "visible": []})
+
+        with self.assertRaises(ValueError):
+            column_check({"selected": [*DAILY_COLUMNS, "职位"], "visible": []})
+        value, daily, _ = self.one_day()
+        req = {**daily, "scope": value["scope"], "requestedAt": value["observedAt"],
+               "workflow": True}
+        with self.assertRaises(ValueError):
+            reserve(self.root, req)
+        self.assertFalse(list(self.root.glob("*.request")))
+        self.assertTrue(reserve(self.root, {**req, "columns": COLUMNS})["trigger"])
+        marker, = self.root.glob("*.request")
+        saved = json.loads(marker.read_bytes())
+        self.assertEqual(saved["columns"], {"selected": COLUMNS["selected"], "visible": COLUMNS["visible"]})
+        # A legacy request without a column readback remains recoverable once, without relaxing recover.
+        other = self.root / "legacy"
+        other.mkdir(mode=0o700)
+        key = request_key("daily", req["before"])
+        (other / (key + ".request")).write_bytes(json.dumps({
+            "requestedAt": req["requestedAt"], "before": filters(req["before"])}, ensure_ascii=False).encode())
+        with self.assertRaises(ValueError):
+            reserve(other, req, True)
+        reconciled = {**req, "reconciled": {k: False for k in
+                      ("inFlight", "downloadFound", "dialogOpen", "originalTaskFound")}}
+        self.assertTrue(reserve(other, reconciled, True)["retry"])
+        with self.assertRaises(FileExistsError):
+            reserve(other, reconciled, True)
+        column_input = self.root / "columns.json"
+        column_input.write_text(json.dumps({"selected": list(DAILY_COLUMNS), "visible": []}))
+        cli = subprocess.run([sys.executable, str(Path(__file__).resolve().parents[1] / "scripts/collect.py"),
+                              "columns", str(column_input), str(self.root / "cli")],
+                             capture_output=True, text=True)
+        self.assertEqual(cli.returncode, 0, cli.stderr)
+        self.assertTrue(json.loads(cli.stdout)["ok"])
+
+    def test_duplicate_unrelated_preserved_and_core_merge_only_when_cells_match(self):
+        headers = [*HEADERS, "职位", "职位"]
+        row = ["0001", "甲一", "集团/甲店", END, "10:00-12:00", "10:00:00-12:00:00",
+               "集团/甲店", 2, "经理", "经理"]
+        value, daily, _ = self.one_day(headers, [row])
+        manifest = self.verified(value)
+        self.assertEqual([d["gap"] for d in manifest["days"]], [None])
+        duplicate = next(o for o in manifest["originals"] if o["kind"] == "daily")["duplicateHeaders"]
+        self.assertEqual(duplicate, [{"name": "职位", "count": 2, "headers": ["职位", "职位"]}])
+        self.assertEqual(len(self.read_batch(manifest["batches"][0])["days"][0]["rows"]), 1)
+
+        core = [*HEADERS, "实际出勤时长"]
+        core_row = ["0001", "甲一", "集团/甲店", END, None, None, "集团/甲店", 2, 2]
+        value, daily, _ = self.one_day(core, [core_row])
+        manifest = self.verified(value)
+        self.assertEqual([d["gap"] for d in manifest["days"]], [None])
+        self.assertEqual(manifest["originals"][0]["duplicateHeaders"][0]["name"], "实际出勤时长")
+
+        for differing in (1, "2"):
+            bad = [*core_row[:-1], differing]
+            value, daily, _ = self.one_day(core, [bad])
+            manifest = self.verified(value)
+            self.assertEqual([d["gap"] for d in manifest["days"]], ["header_conflict"])
+            self.assertFalse(manifest["batches"])
+        loan_headers = [*LOAN, "职位", "职位"]
+        write(self.root / "loan.xlsx", loan_headers, [
+            ["0001", "甲一", "集团/甲店", "集团/乙店", END, "21:00-02:00",
+             "21:00-02:00", 5, "经理", "经理"]], total=False)
+        parsed = parse(self.root / "loan.xlsx", "loan")
+        self.assertEqual(parsed["duplicateHeaders"][0]["name"], "职位")
+        write(self.root / "loan.xlsx", loan_headers, [
+            ["0001", "甲一", "集团/甲店", "集团/乙店", END, "21:00-02:00",
+             "21:00-02:00", 5, "经理", "主管"]], total=False)
+        loan = parse(self.root / "loan.xlsx", "loan")
+        self.assertEqual(loan["rows"][0][-1]["职位"], ("经理", "主管"))
+
+    def test_duplicate_header_facts_keep_slice_consistency_and_conflicts_are_not_merged(self):
+        value, daily, loan = self.one_day(second=True)
+        a, b = daily["before"]["paths"]
+        value["attendanceDepartmentPaths"] = {"工作区": [b + "/工作区"]}
+        headers = [*HEADERS, "职位", "职位"]
+        related = ["0099", "跨店员工", a + "/档案", END, "10:00-12:00", "10:00-",
+                   "工作区", 1, "经理", "经理"]
+        a_row = ["0001", "甲一", a, END, None, None, a, None, "经理", "经理"]
+        b_row = ["0002", "乙一", b, END, None, None, b, 0, "经理", "经理"]
+        write(self.root / "daily.xlsx", headers, [related, a_row, b_row], total=False)
+        daily["before"]["rowCount"] = daily["after"]["rowCount"] = 3
+        loan["before"]["rowCount"] = loan["after"]["rowCount"] = 0
+
+        def sliced(path, entries, name):
+            file = self.root / (name + ".xlsx")
+            write(file, headers, entries, total=False)
+            view = {**daily["before"], "paths": [path], "rowCount": len(entries)}
+            return {"kind": "daily", "before": view, "after": deepcopy(view), "file": str(file)}
+
+        first = sliced(a, [related, a_row], "slice-a")
+        same = sliced(b, [related, b_row], "slice-b")
+        merged = self.verified({**value, "reports": [first, same, loan]})
+        self.assertFalse([d["gap"] for d in merged["days"] if d["gap"]])
+        self.assertTrue(merged["batches"])
+        self.assertTrue(all(o.get("duplicateHeaders") for o in merged["originals"] if o["kind"] == "daily"))
+        changed = [*related[:-1], "主管"]
+        conflict = sliced(b, [changed, b_row], "slice-b-conflict")
+        rejected = self.verified({**value, "reports": [first, conflict, loan]})
+        self.assertFalse(rejected["batches"])
+        self.assertEqual({d["gap"] for d in rejected["days"]}, {"duplicate_or_unresolved_loan"})
+
+    def test_verify_uses_static_format_gap_codes_and_keeps_unknown_or_file_errors_incomplete(self):
+        headers = [h for h in HEADERS if h != "有效打卡数据"]
+        row = ["0001", "甲一", "集团/甲店", END, None, "集团/甲店", 1]
+        value, daily, _ = self.one_day(headers, [row])
+        self.assertEqual(self.verified(value)["days"][0]["gap"], "missing_header")
+
+        value, daily, _ = self.one_day([*HEADERS, ""], [["0001", "甲一", "集团/甲店", END,
+                                                          None, None, "集团/甲店", 1, None]])
+        self.assertEqual(self.verified(value)["days"][0]["gap"], "invalid_header")
+
+        value, daily, _ = self.one_day(HEADERS, [["0001", "甲一", "集团/甲店", END,
+                                                  "25:00-26:00", None, "集团/甲店", 1]])
+        self.assertEqual(self.verified(value)["days"][0]["gap"], "invalid_header")
+
+        value, daily, _ = self.one_day()
+        from openpyxl import load_workbook
+        book = load_workbook(self.root / "daily.xlsx")
+        extra = book.create_sheet("extra")
+        extra["A1"] = "x"
+        book.save(self.root / "daily.xlsx")
+        self.assertEqual(self.verified(value)["days"][0]["gap"], "invalid_header")
+
+        value, daily, _ = self.one_day(HEADERS, [["0001", "甲一", "集团/甲店", END,
+                                                  None, None, "集团/甲店", 1]])
+        book = load_workbook(self.root / "daily.xlsx")
+        book.active.cell(row=2, column=len(HEADERS) + 1).value = "extra"
+        book.save(self.root / "daily.xlsx")
+        self.assertEqual(self.verified(value)["days"][0]["gap"], "invalid_header")
+
+        value, daily, _ = self.one_day(HEADERS, [["0001", "甲一", "集团/甲店", END, None, None,
+                                                  "集团/甲店", 1]], count=2)
+        self.assertEqual(self.verified(value)["days"][0]["gap"], "count_mismatch")
+
+        value, daily, _ = self.one_day(HEADERS, [["0001", "甲一", "集团/甲店", END, None, None,
+                                                  "集团/甲店", 1]], total=True)
+        book = load_workbook(self.root / "daily.xlsx")
+        book.active.cell(row=3, column=len(HEADERS)).value = 2
+        book.save(self.root / "daily.xlsx")
+        self.assertEqual(self.verified(value)["days"][0]["gap"], "hours_mismatch")
+
+        value, daily, _ = self.one_day(HEADERS, [["0001", "甲一", "集团/甲店", END, None, None,
+                                                  "集团/甲店", 1]])
+        daily["file"] = str(self.root / "absent.xlsx")
+        self.assertEqual(self.verified(value)["days"][0]["gap"], "incomplete_export")
+        (self.root / "absent.xlsx").write_bytes(b"broken")
+        self.assertEqual(self.verified(value)["days"][0]["gap"], "incomplete_export")
+
+    def test_controlled_one_time_reexport_requires_missing_header_authorization_and_archive(self):
+        headers = [h for h in HEADERS if h != "有效打卡数据"]
+        row = ["0001", "甲一", "集团/甲店", END, None, "集团/甲店", 1]
+        value, daily, _ = self.one_day(headers, [row])
+        self.assertEqual(self.verified(value)["days"][0]["gap"], "missing_header")
+        req = {**daily, "scope": value["scope"], "requestedAt": value["observedAt"],
+               "workflow": True, "columns": COLUMNS}
+        reserve(self.root, req)
+        self.verified(value)
+        original = self.root / "daily.xlsx"
+        original_sha = sha256(original.read_bytes()).hexdigest()
+        auth = {"authorized": True, "gap": "missing_header", "inFlight": False,
+                "dialogOpen": False, "downloadInProgress": False, "originalFile": str(original), "originalSha256": original_sha}
+        reinput = {**req, "reauthorization": auth}
+        for change in ({"authorized": False}, {"inFlight": True}, {"dialogOpen": None}, {"downloadInProgress": True},
+                       {"originalSha256": "0" * 64}, {"originalFile": str(self.root / "missing.xlsx")}):
+            with self.subTest(change=change), self.assertRaises((ValueError, OSError)):
+                reexport(self.root, {**reinput, "reauthorization": {**auth, **change}})
+        self.assertFalse(list(self.root.glob("*.reissue")))
+        changed_scope = deepcopy(value["scope"])
+        changed_scope["stores"][0]["storeId"] = "33333333-3333-4333-8333-333333333333"
+        with self.assertRaises(ValueError):
+            reexport(self.root, {**reinput, "scope": changed_scope})
+        with self.assertRaises(ValueError):
+            reexport(self.root, {**reinput, "before": {**daily["before"], "rowCount": 2}})
+        valid_file = self.root / "valid.xlsx"
+        write(valid_file, HEADERS, [["0001", "甲一", "集团/甲店", END, None, None, "集团/甲店", 1]])
+        with self.assertRaises(ValueError):
+            reexport(self.root, {**reinput, "reauthorization": {**auth, "originalFile": str(valid_file)}})
+        with self.assertRaises(ValueError):
+            reexport(self.root, {**reinput, "columns": {"selected": list(DAILY_COLUMNS[:-1]), "visible": []}})
+        result = reexport(self.root, reinput)
+        self.assertTrue(result["trigger"] and result["reissue"])
+        self.assertEqual(result["originalSha256"], original_sha)
+        preserved, = self.root.glob("*.original.xlsx")
+        self.assertEqual(sha256(preserved.read_bytes()).hexdigest(), original_sha)
+        with self.assertRaises(ValueError):
+            reexport(self.root, reinput)
+        self.assertFalse(list(self.root.glob("*.retry")))

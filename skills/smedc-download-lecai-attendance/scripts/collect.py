@@ -15,7 +15,7 @@ from zipfile import BadZipFile
 
 from openpyxl.utils.exceptions import InvalidFileException
 
-from workbook import ValidationError, parse, require
+from workbook import FORMAT_CODES, ValidationError, column_check, parse, require, require_columns
 
 
 def encode(value):
@@ -120,11 +120,13 @@ def request_key(kind, view):
     return digest([kind, view["companyRef"], view["window"], sorted(view["paths"])])
 
 
-def check_overlap(root, kind, view, cells):
+def check_overlap(root, kind, view, cells, skip=None):
     # A smaller query has a different request hash, but may already be in flight
     # as part of an earlier combined export. Only recover the original request.
     for marker in root.glob("*.request"):
         require(not marker.is_symlink(), "Invalid reservation")
+        if marker.stem == skip:
+            continue
         other = json.loads(marker.read_bytes())["before"]
         if other["companyRef"] == view["companyRef"] and marker.stem == request_key(kind, other):
             require(cells.isdisjoint((p, d) for p in other["paths"] for d in dates(other["window"])),
@@ -135,6 +137,9 @@ def preflight(root, value):
     """Read-only daily query plan. Only reserve can authorize an export click."""
     view = value["before"]
     require(value["kind"] == "daily", "Expected daily query")
+    selection = value.get("columns")
+    if selection is not None:
+        require_columns(selection, "daily")
     cells = request(value["scope"], view, "daily")
     check_overlap(root, "daily", view, cells)
     confirmed = closed_cells(view, cells)
@@ -170,23 +175,96 @@ def reserve(root, value, retry=False):
     key = request_key(kind, view)
     first = root / (key + ".request")
     marker = first
+    columns = None
     if retry:
         require(first.is_file() and not first.is_symlink() and value.get("reconciled") == {
             "inFlight": False, "downloadFound": False, "dialogOpen": False,
             "originalTaskFound": False}, "Reconcile original request first")
-        require(filters(json.loads(first.read_text(encoding="utf-8"))["before"]) == filters(view),
+        prior = json.loads(first.read_bytes())
+        require(not any((root / (key + ext)).exists() for ext in (".reissue", ".missing-header.json")),
+                "Reconcile retained original first")
+        if "columns" in prior:
+            selection = require_columns(value.get("columns"), kind)
+            require(prior["columns"]["selected"] == selection["selected"] and
+                    prior["scopeHash"] == digest(value["scope"]), "Export scope or columns changed")
+        require(filters(prior["before"]) == filters(view),
                 "Query changed since initial export")
         marker = root / (key + ".retry")
     elif not first.exists():
         if kind == "daily" and value.get("workflow"):
             require(preflight(root, value)["action"] == "reserve", "Check smaller daily queries before reserving")
+            if view["rowCount"]:
+                columns = require_columns(value.get("columns"), "daily")
         else:
             check_overlap(root, kind, view, cells)
     with marker.open("xb") as stream:
-        stream.write(encode({"requestedAt": value["requestedAt"], "before": filters(view)}))
+        record = {"requestedAt": value["requestedAt"], "before": filters(view)}
+        if not retry:
+            record["scopeHash"] = digest(value["scope"])
+        if columns is not None:
+            record["columns"] = {"selected": columns["selected"], "visible": columns["visible"]}
+        stream.write(encode(record))
         stream.flush()
         os.fsync(stream.fileno())
     return {"request": key, "trigger": view["rowCount"] > 0, "retry": retry}
+
+
+def reexport(root, value):
+    """One controlled re-export for an archived original verified missing a header."""
+    view, kind = value["before"], value["kind"]
+    require(kind in ("daily", "loan"), "Missing-column re-export requires an attendance report")
+    cells = request(value["scope"], view, kind)
+    key = request_key(kind, view)
+    first = root / (key + ".request")
+    require(first.is_file() and not first.is_symlink(), "Original request required")
+    original_record = json.loads(first.read_bytes())
+    original_view = original_record["before"]
+    require(request_key(kind, original_view) == key and filters(original_view) == filters(view),
+            "Original request differs")
+    require(original_record.get("scopeHash") == digest(value["scope"]),
+            "Original scope differs")
+    marker = root / (key + ".reissue")
+    require(not marker.exists() and not marker.is_symlink(), "Re-export already reserved")
+    auth = value.get("reauthorization")
+    require(isinstance(auth, dict) and auth.get("authorized") is True and auth.get("gap") == "missing_header"
+            and auth.get("inFlight") is False and auth.get("dialogOpen") is False
+            and auth.get("downloadInProgress") is False and view["rowCount"] > 0,
+            "Require explicit missing-column authorization and completed download")
+    original = Path(auth.get("originalFile") or "").absolute()
+    require(original.parent == root and original.is_file() and not original.is_symlink()
+            and 0 < original.stat().st_size <= 64 * 1024**2, "Expected a retained original")
+    raw = original.read_bytes()
+    original_sha = sha256(raw).hexdigest()
+    require(auth.get("originalSha256") == original_sha, "Original file changed")
+    proof = root / (key + ".missing-header.json")
+    require(proof.is_file() and not proof.is_symlink() and json.loads(proof.read_bytes()) ==
+            {"sha256": original_sha, "scopeHash": digest(value["scope"]), "before": filters(view)},
+            "Missing original verification evidence")
+    columns = require_columns(value.get("columns"), kind)
+    check_overlap(root, kind, view, cells, skip=key)
+    preserved = root / (key + ".original.xlsx")
+    require(not preserved.is_symlink(), "Invalid preserved original")
+    if preserved.exists():
+        require(preserved.read_bytes() == raw, "Preserved original differs")
+    else:
+        with preserved.open("xb") as stream:
+            stream.write(raw)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.chmod(preserved, 0o600)
+    with marker.open("xb") as stream:
+        stream.write(encode({
+            "requestedAt": value["requestedAt"], "before": filters(view),
+            "columns": {"selected": columns["selected"], "visible": columns["visible"]},
+            "reauthorization": {"authorized": True, "gap": "missing_header",
+                                "inFlight": False, "dialogOpen": False,
+                                "originalSha256": original_sha, "original": preserved.name},
+        }))
+        stream.flush()
+        os.fsync(stream.fileno())
+    return {"request": key, "trigger": view["rowCount"] > 0, "reissue": True,
+            "originalSha256": original_sha}
+
 
 
 def mapped_root(path, paths):
@@ -286,7 +364,11 @@ def verify(value, root):
 
     def mark(cells, reason):
         for cell in cells:
-            pending.setdefault((expected[cell], cell[1]), reason)
+            key = expected[cell], cell[1]
+            if reason in ("incomplete_export", "unstable_export"):
+                pending[key] = reason
+            else:
+                pending.setdefault(key, reason)
 
     # A multi-node or multi-day export cannot prove an individual zero.
     for check in value.get("zeroChecks", []):
@@ -349,14 +431,32 @@ def verify(value, root):
                 verified_loan_cells.update(cells)
             continue
         try:
-            book = parse(report.get("file"), kind)
-            require(view["rowCount"] == book["count"], "Incomplete export count")
+            book = parse(report.get("file"), kind, workflow=workflow)
+            require(view["rowCount"] == book["count"], "Incomplete export count", "count_mismatch")
+        except ValidationError as error:
+            if not workflow or kind == "department":
+                raise
+            gap = error.code if error.code in FORMAT_CODES else "incomplete_export"
+            if gap in FORMAT_CODES:
+                source = Path(report["file"]).absolute()
+                key = request_key(kind, view)
+                checksum = sha256(source.read_bytes()).hexdigest()
+                originals.append({"kind": kind, "sha256": checksum, "gap": gap,
+                                  "request": key, "file": str(source)})
+                if gap == "missing_header" and source.parent == root and (root / (key + ".request")).is_file():
+                    save(root / (key + ".missing-header.json"),
+                         {"sha256": checksum, "scopeHash": digest(scope), "before": filters(view)})
+            mark(cells, gap)
+            continue
         except (OSError, TypeError, ValueError, KeyError, BadZipFile, ParseError, InvalidFileException):
             if not workflow or kind == "department":
                 raise
             mark(cells, "incomplete_export")
             continue
-        originals.append({"kind": kind, "sha256": book["sha256"], "count": book["count"]})
+        original = {"kind": kind, "sha256": book["sha256"], "count": book["count"]}
+        if book.get("duplicateHeaders"):
+            original["duplicateHeaders"] = book["duplicateHeaders"]
+        originals.append(original)
         if kind == "department":
             for item in book["rows"]:
                 require((root_path(item["path"], view["paths"]), item["day"]) in cells,
@@ -523,7 +623,8 @@ def verify(value, root):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("operation", choices=["preflight", "reserve", "recover", "verify"])
+    parser.add_argument("operation", choices=["preflight", "reserve", "recover", "verify",
+                                              "columns", "reexport"])
     parser.add_argument("input", type=Path)
     parser.add_argument("directory", type=Path)
     args = parser.parse_args()
@@ -534,10 +635,16 @@ def main():
         require(not any(p.is_symlink() for p in [root, *root.parents]), "Private directory required")
         root.mkdir(mode=0o700, parents=True, exist_ok=True)
         require(os.name == "nt" or not root.stat().st_mode & 0o077, "Private directory required")
-        if args.operation == "preflight":
+        if args.operation == "columns":
+            result = column_check(value, value.get("kind", "daily") if isinstance(value, dict) else "daily")
+            print(json.dumps(result))
+            return 0 if result["ok"] else 1
+        elif args.operation == "preflight":
             result = preflight(root, value)
         elif args.operation == "verify":
             result = verify(value, root)
+        elif args.operation == "reexport":
+            result = reexport(root, value)
         else:
             result = reserve(root, value, args.operation == "recover")
         print(json.dumps(result))

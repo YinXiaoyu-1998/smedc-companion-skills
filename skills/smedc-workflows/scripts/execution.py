@@ -193,17 +193,23 @@ def plan(value):
         "blocked": blocked, "readyToSummarize": all(s in terminal for s in states.values()),
     }
     review = {t["id"] for t in tasks if t.get("awaitingReview")}
-    waiting = review | {t["id"] for t in tasks if t.get("awaitingClosure")}
+    files = {t["id"] for t in tasks if t.get("fileGap")}
+    waiting = files | review | {t["id"] for t in tasks if t.get("awaitingClosure")}
     if (waiting and not run.get("leaseLost") and not (run.get("summary") or {}).get("unresolved")
             and {key for key, state in states.items() if state not in terminal} == waiting | {"attendance/cleanup"}
             and not any(a["state"] in ("intent", "unknown", "failed") for a in value.get("attendanceActions", []))):
         # No action was claimed for these gaps. Preserve original business
         # observations separately and do not expose employee or store details.
+        if files and waiting == files:
+            message = "[attendance:file] 乐才导出文件校验未通过，保留原件和原结果，请核对本机清单。"
+        elif review or files:
+            message = "[attendance:review] 日结人员、考勤部门、文件或覆盖待核，请核对本机清单。"
+        else:
+            message = "[attendance:not_closed] 日结收档尚未确认，保留原结果，随下一次定时任务复查。"
         result["readyForPartial"] = True
         result["partialSummary"] = {
             "phase": "finished", "status": "partial", "cleanup": "retained",
             "unresolved": [{"code": "WORKFLOW_SOURCE_UNAVAILABLE",
-                            "nextStep": ("[attendance:review] 日结人员、考勤部门或覆盖待核，请核对本机清单。"
-                                         if review else "[attendance:not_closed] 日结收档尚未确认，保留原结果，随下一次定时任务复查。")}],
+                            "nextStep": message}],
         }
     return result
