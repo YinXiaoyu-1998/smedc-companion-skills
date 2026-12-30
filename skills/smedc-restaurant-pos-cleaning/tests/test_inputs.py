@@ -742,6 +742,50 @@ class MixedInputTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     mixed_bundle(Path(root)/str(i), patch)
 
+    def test_v3_signed_return_once_and_legacy_income(self):
+        for version, exported, expected in [(3, "20", 80), (3, "-20", 80), (2, "20", 120)]:
+            with self.subTest(version=version, exported=exported), TemporaryDirectory() as folder:
+                base = Path(folder)/"input"
+                if version == 3:
+                    mixed_bundle(base)
+                else:
+                    bundle(base, v2=True)
+                manifest = base/"manifest.json"
+                doc = json.loads(manifest.read_text())
+                part = doc["files"][0]
+                path = base/part["fileName"]
+                with path.open(encoding="utf-8-sig") as stream:
+                    sale = next(csv.DictReader(stream))
+                sale.update({"销售金额(元)":"100", "品项收入(元)":"100"})
+                refund = {**sale, "原始行号":"5", "销售方式":"退菜", "销售数量":"1", "退菜数量":"1",
+                          "销售金额(元)":exported, "品项收入(元)":exported}
+                csv_file(path, [list(sale), list(sale.values()), list(refund.values())])
+                digest = sha(path.read_bytes())
+                doc["totalRowCount"] = 2
+                part.update(checksumSha256=digest, byteSize=path.stat().st_size, rowCount=2)
+                rel = base/"menu-relations.jsonl"
+                records = [json.loads(line) for line in rel.read_text().splitlines()]
+                groups = {r["kind"]:r for r in records}
+                source = next(f for f in records[0]["files"] if f["dataset"] == "item_sales")
+                source.update(hash=digest, rows=2, bytes=part["byteSize"])
+                groups["item"]["reference"] = digest+"#4"
+                records.append(dict(groups["item"], reference=digest+"#5", quantity="-1", lineCost="-3"))
+                order = groups["order"]
+                order["itemIncome"] = order["candidates"][0]["dishIncome"] = str(expected)
+                groups["quality"].update(itemRows=2, sourceHash=sha(dump([digest,"a"*64]).encode()))
+                rel.write_text("".join(dump(line)+"\n" for line in records))
+                doc["menuAnalysis"].update(rowCount=len(records), checksumSha256=sha(rel.read_bytes()),
+                                           byteSize=rel.stat().st_size)
+                manifest.write_text(dump(doc))
+                data = read_smedc.load([base], *SCOPE, context=CONTEXT)
+                for field in ("sales", "income"):
+                    self.assertEqual(sum(Decimal(r[field]) for r in data["items"]), expected)
+                facts = prepare(data, dict(POS, source="smedc"))
+                self.assertEqual(facts["summary"]["orderIncome"], expected)
+                self.assertEqual(Decimal(data["orders"][0]["difference"]), 0)
+                for field in ("sales", "income"):
+                    self.assertEqual(sum(r[field] for r in data["items"]), expected)
+
     def test_renamed_store_uses_snapshot_alias(self):
         with TemporaryDirectory() as root:
             data = mixed_bundle(Path(root)/"ok", menu_name="旧名")

@@ -688,8 +688,13 @@ def _items(base, part, records, coverage, heads):
             "品项来源行或规格、店日不符",
         )
         number = row["订单号"]
+        sales, income = row["销售金额(元)"], row["品项收入(元)"]
+        # V3 uses the same signed amounts for order reconciliation and the
+        # local sales ledger. Some exports already carry the refund sign.
+        if v3 and row["销售方式"] == "退菜":
+            sales, income = (str(-abs(_number(value))) for value in (sales, income))
         if row["订单分类"] == "店内销售" and not (v3 and obj["orderMatch"]["packageHeader"]):
-            order_incomes[number] += _number(row["品项收入(元)"])
+            order_incomes[number] += _number(income)
         matches = by_number.get(number, 0)
         if v3:
             match = obj["orderMatch"]
@@ -816,8 +821,8 @@ def _items(base, part, records, coverage, heads):
             "event": row["销售方式"],
             "qty": row["销售数量"],
             "netQuantity": obj.get("quantity"),
-            "sales": row["销售金额(元)"],
-            "income": row["品项收入(元)"],
+            "sales": sales,
+            "income": income,
             "returnQty": row["退菜数量"] or None,
             "giftQty": row["赠送数量"] or None,
             "returnAmount": row.get("退菜金额(元)"),
