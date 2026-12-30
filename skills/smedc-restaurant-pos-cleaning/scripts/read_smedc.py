@@ -9,7 +9,7 @@ import re
 import unicodedata
 from collections import defaultdict
 from datetime import date, datetime, timedelta, timezone
-from decimal import Decimal, InvalidOperation, localcontext
+from decimal import Decimal, InvalidOperation, ROUND_HALF_UP, localcontext
 from pathlib import Path
 
 SHANGHAI = timezone(timedelta(hours=8))
@@ -471,11 +471,14 @@ def _check_day(day, records, deps, part, zero_events, schema, cutoff):
     tomorrow = (_day(day) + timedelta(days=1)).isoformat()
     _require(
         [d["day"] for d in event_days] == [day, tomorrow]
-        and all(d["status"] in {"complete", "partial", "unavailable"} for d in event_days),
+        and all(d["status"] in {"complete", "partial", "unavailable", "conflict"} for d in event_days),
         "核销窗口缺失或越界",
     )
     for d in event_days:
-        if d["status"] != "unavailable":
+        if d["status"] == "conflict":
+            _require(any(z["day"] == d["day"] and z["status"] == "conflict" for z in zero_events.values()),
+                     "核销冲突缺少零日依据")
+        elif d["status"] != "unavailable":
             choices = EVENTS if d["status"] == "partial" else {"coupon_redemptions"}
             _require(
                 any(f["day"] == d["day"] for source in choices for f in deps[source])
@@ -550,7 +553,18 @@ SOURCE_TYPES = {"store_dish_catalog": {"store"}, "dish_catalog": {"headquarters"
                 "store_cost_cards": {"store"}, "cost_cards": {"group", "group_store"}}
 
 
+def _digest(value):
+    return hashlib.sha256(json.dumps(value, ensure_ascii=False, separators=(",", ":")).encode()).hexdigest()
+
+
 def validate_sources(records, deps, part, coverage):
+    orders = [f for f in deps["takeaway_orders"] if f["day"] == part["businessDate"]]
+    _require(len(orders) <= 1 and coverage.get("takeaway") == (orders[0]["hash"] if orders else None),
+             "外卖订单版本不符")
+    expected = _count(orders[0]["rows"]) if orders else 0
+    refs = {o["reference"] for o in records["takeawayOrder"]}
+    _require(len(refs) == expected == len(records["takeawayOrder"])
+             and all(orders[0]["hash"]+"#"+str(i+1) in refs for i in range(expected)), "外卖单头缺失或重复")
     used = {item[k] for item in records["item"] for k in ("menuRef", "costRef") if item[k] is not None}
     seen = set()
     for source in records["source"]:
@@ -559,6 +573,10 @@ def validate_sources(records, deps, part, coverage):
                  and source["version"] and source["sourceRef"] and type(source["current"]) is bool,
                  "资料来源重复或版本无效")
         seen.add(key)
+        facts = source["facts"]
+        content = {k: v for k, v in facts["row"].items() if k != "原始行号"} if dataset == "store_dish_catalog" else facts
+        _require(source["digest"] == _digest(content) and key == _digest([source[k] for k in (
+            "source", "version", "sourceRef", "observedAt", "digest")]), "资料摘要不一致")
         if source["observedAt"]:
             stamp = _time(source["observedAt"])
             _require(stamp <= _time(coverage["cutoff"]) and stamp.date() == _day(source["day"]),
@@ -586,7 +604,8 @@ def resolve_line_sources(item: dict, sources: dict) -> dict:
         delta = (_day(source["day"]) - _day(item["businessDate"])).days if source["day"] else None
         _require(source["reference"] == ref and source["dataset"] in allowed
                  and all(source[k] == item[k] for k in ("storeName", "businessDate"))
-                 and item[key + "Delta"] == delta and facts["sku"] == item["sku"] and item["sku"],
+                 and item[key + "Delta"] == delta and facts["sku"] == item["sku"] and item["sku"]
+                 and facts["spu"] == item["spu"],
                  "资料引用的类型、店日、日期差或 SKU 不符")
         return source
 
@@ -601,7 +620,8 @@ def resolve_line_sources(item: dict, sources: dict) -> dict:
         return result
     facts = source["facts"]
     ingredients = facts["ingredients"]
-    rows = [_count(i["sourceRow"]) for i in ingredients]
+    rows = [_count(i["sourceRow"]) for i in ingredients if i["sourceRow"] is not None]
+    _require(source["dataset"] == "cost_cards" or len(rows) == len(ingredients), "缺少本店卡原料行")
     _require(len(rows) == len(set(rows)) and all(rows), "原料引用重复或无效")
     card = {k: source[k] for k in metadata}
     card.update(configured=True, portions=facts["portions"], total=facts["totalCostTaxIncluded"],
@@ -617,14 +637,16 @@ def resolve_line_sources(item: dict, sources: dict) -> dict:
     _require(min(total, portions, numerator, denominator) > 0, "非正成本、加工份数或换算")
     with localcontext() as ctx:
         ctx.prec = 20
+        ctx.rounding = ROUND_HALF_UP
         unit = total / portions
         expense = _number(item["quantity"]) * total * numerator / (portions * denominator)
-        _require(unit == _number(card["unitCost"]) == _number(item["unitCost"])
+        _require(item["reason"] is None and unit == _number(card["unitCost"]) == _number(item["unitCost"])
                  and numerator / denominator == _number(item["conversion"])
                  and expense == _number(item["lineCost"]), "单位成本、份量或行成本不一致")
         result.update(effectiveCost=total * numerator / (portions * denominator),
                       unitConversion=dict(factor=item["conversion"], evidence=source["sourceRef"],
-                                          numerator=str(numerator), denominator=str(denominator)))
+                                          numerator=str(numerator), denominator=str(denominator),
+                                          **{"from": item.get("saleUnit"), "to": item.get("menuUnit")}))
     return result
 
 
@@ -637,6 +659,8 @@ def _items(base, part, records, coverage, heads):
     hq = {m["facts"]["sku_id"]: m["facts"] for m in records["dish_catalog"]}
     groups = {m["version"]: m["facts"] for m in records["cost_cards"]}
     sources = {s["reference"]: s for s in records["source"]}
+    takeaway = {h["reference"]: h for h in records["takeawayOrder"]}
+    v3 = coverage["schema"] == 3
     by_number = {g["number"]: len(g["candidates"]) for g in records["order"]}
     card_identities = {}
     order_incomes = defaultdict(Decimal)
@@ -646,38 +670,65 @@ def _items(base, part, records, coverage, heads):
         obj = links.pop(ref, None)
         _require(
             obj
-            and obj["spu"] == row["菜品编码"]
-            and obj["spec"] == row["规格"]
+            and obj["rawSpu" if v3 else "spu"] == row["菜品编码"]
+            and obj["rawSpec" if v3 else "spec"] == row["规格"]
             and row["营业日期"] == part["businessDate"]
             and row["门店名称"] == part.get("sourceStoreName", part["storeName"]),
             "品项来源行或规格、店日不符",
         )
         number = row["订单号"]
-        if row["订单分类"] == "店内销售":
+        if row["订单分类"] == "店内销售" and not (v3 and obj["orderMatch"]["packageHeader"]):
             order_incomes[number] += _number(row["品项收入(元)"])
         matches = by_number.get(number, 0)
-        expected_status = (
-            "outside_scope"
-            if row["订单分类"] != "店内销售"
-            else "unavailable"
-            if coverage["orderScope"] == "unavailable"
-            else "missing"
-            if matches == 0
-            else "ambiguous"
-            if matches > 1
-            else "matched"
-        )
-        _require(expected_status == obj["orderStatus"], "订单匹配状态与独立订单不一致")
-        if obj["orderStatus"] == "matched":
-            head = heads.get(obj["order"])
-            _require(
-                head and head["number"] == number and head["status"] != "ambiguous", "品项订单引用不唯一"
-            )
+        if v3:
+            match = obj["orderMatch"]
+            status = match["status"]
+            _require(status == obj["orderStatus"] and match["reference"] == obj["order"]
+                     and status in ("matched", "unverified", "missing", "conflict")
+                     and bool(obj["order"]) == (status in ("matched", "unverified"))
+                     and match["countable"] == (status == "matched" and not match["packageHeader"]),
+                     "订单核对结论冲突")
+            if row["订单分类"] == "店内销售":
+                _require(match["channel"] == "店内销售" and (matches == 1) == bool(obj["order"])
+                         and (matches > 1) == (status == "conflict")
+                         and (not obj["order"] or heads[obj["order"]]["number"] == number), "店内单头引用不符")
+            elif obj["order"]:
+                head = takeaway[obj["order"]]
+                _require(match["via"] in ("delivery", "cashier") and head[match["via"]] == number
+                         and match["channel"] == head["channel"]
+                         and head["channel"] in {row["订单分类"], row.get("订单来源")}, "外卖单头引用不符")
         else:
-            _require(obj["order"] is None, "未匹配品项含订单引用")
+            expected_status = (
+                "outside_scope"
+                if row["订单分类"] != "店内销售"
+                else "unavailable"
+                if coverage["orderScope"] == "unavailable"
+                else "missing"
+                if matches == 0
+                else "ambiguous"
+                if matches > 1
+                else "matched"
+            )
+            _require(expected_status == obj["orderStatus"], "订单匹配状态与独立订单不一致")
+            if obj["orderStatus"] == "matched":
+                head = heads.get(obj["order"])
+                _require(
+                    head and head["number"] == number and head["status"] != "ambiguous", "品项订单引用不唯一"
+                )
+            else:
+                _require(obj["order"] is None, "未匹配品项含订单引用")
         sku = obj["sku"]
         if coverage["schema"] == 3:
-            _require(_number(obj["quantity"]) == _number(row["销售数量"]), "销售份数不符")
+            quantity = _number(obj["quantity"]) if obj["quantity"] is not None else None
+            if quantity is not None:
+                sold = _number(row["销售数量"]) if row["销售数量"] not in ("", "--") else None
+                if row["销售方式"] == "退菜":
+                    signed = -abs(sold or _number(row["退菜数量"]))
+                elif row["赠送数量"] not in ("", "--") and _number(row["赠送数量"]) > 0:
+                    signed = _number(row["赠送数量"])
+                else:
+                    signed = sold
+                _require(quantity == signed, "销售份数不符")
             obj.update(resolve_line_sources(obj, sources))
             card = obj["storeCard"]
             related = {sku: sources[obj["menuRef"]]["facts"].get("row") or {}} if obj["menuRef"] else {}
@@ -722,10 +773,10 @@ def _items(base, part, records, coverage, heads):
             else:
                 _require(obj["exclusion"], "缺门店卡但未说明原因")
         if "saleUnit" in obj:
-            _require((obj["saleUnit"] or "") == row["单位"], "品项销售单位与原始行不一致")
+            _require((obj["saleUnit"] or "") == ("" if v3 and row["单位"] == "--" else row["单位"]), "品项销售单位与原始行不一致")
         if card is not None and "portions" in card and card["configured"]:
             _require(card["portions"] is not None and _number(str(card["portions"])) > 0, "加工份数无效")
-        if card is not None and "ingredients" in card:
+        if not v3 and card is not None and "ingredients" in card:
             ingredient_refs = [i["sourceRow"] for i in card["ingredients"]]
             _require(all(_count(ref) > 0 for ref in ingredient_refs)
                      and len(ingredient_refs) == len(set(ingredient_refs)), "原料行引用无效或重复")
@@ -744,8 +795,8 @@ def _items(base, part, records, coverage, heads):
             "unit": row["单位"],
             "menuUnit": obj.get("menuUnit") or related.get(sku, {}).get("菜品单位"),
             "preparationTime": obj.get("preparationTime"),
-            "menuName": related.get(sku, {}).get("菜品名称"),
-            "menuSection": related.get(sku, {}).get("基础分类") if "category" not in obj.get("uncertainFields", []) else None,
+            "menuName": related.get(sku, {}).get("菜品名称") or related.get(sku, {}).get("dish_name"),
+            "menuSection": (related.get(sku, {}).get("基础分类") or related.get(sku, {}).get("base_category_name")) if "category" not in obj.get("uncertainFields", []) else None,
             "segment": row.get("下单时间所属餐段"),
             "uncertainFields": obj.get("uncertainFields", []),
             "nativeV2": "storeScope" in part,
@@ -753,6 +804,7 @@ def _items(base, part, records, coverage, heads):
             "kind": row["菜品类型"],
             "event": row["销售方式"],
             "qty": row["销售数量"],
+            "netQuantity": obj.get("quantity"),
             "sales": row["销售金额(元)"],
             "income": row["品项收入(元)"],
             "returnQty": row["退菜数量"] or None,

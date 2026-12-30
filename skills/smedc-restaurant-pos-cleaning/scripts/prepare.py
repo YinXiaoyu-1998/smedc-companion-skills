@@ -330,6 +330,8 @@ def prepare(data, scope, *, snapshot=None, hq=(), rules=None):
         r.update(reason="", model=False, costReason=r.get("costReason") or "")
         if r.get("channel") != "店内销售" and not standard:
             r["reason"] = "范围外渠道"
+        elif r.get("nativeV3") and r["orderMatch"]["packageHeader"]:
+            r["reason"] = "已按子菜核算的套餐头"
         elif not summary_only and (len(heads[key]) != 1 or r.get("orderStatus") != "matched"):
             r["reason"] = "无唯一订单"
         elif not summary_only and heads[key][0]["reason"]:
@@ -513,6 +515,7 @@ def prepare(data, scope, *, snapshot=None, hq=(), rules=None):
         storeScope=data.get("storeScope"),
         **{k: scope[k] for k in ("enterprise", "store", "start", "end")},
         mode=mode,
+        menuAnalysisVersion=data.get("schema"),
         costDate=(snapshot or data).get("cardDate") or data.get("costDate"),
         menuDate=(snapshot or data).get("menuDate"),
         scope="已确认标准资料"

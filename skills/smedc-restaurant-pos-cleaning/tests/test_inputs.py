@@ -673,7 +673,9 @@ def mixed_bundle(base, update=None):
     for key in ("storeCard", "exclusion", "cards", "candidates", "costStatus"):
         del item[key]
     item.update(menuRef=menu, costRef=cost, menuDelta=-2, costDelta=1, quantity="2", conversion="1",
-                unitCost="3", lineCost="6", reason=None, attribution={}, orderMatch={})
+                unitCost="3", lineCost="6", reason=None, attribution={}, rawSpu="01", rawSpec="小",
+                orderMatch=dict(status="matched", channel="店内销售", countable=True, reference=item["order"],
+                                via="store", packageHeader=False))
     records[3] = dict(kind="source", storeName=STORE, businessDate=DAY, reference=menu, source="store",
                       dataset="store_dish_catalog", day="2026-04-11", observedAt="2026-04-11T10:00:00+08:00",
                       current=False, version="c"*64, sourceRef="menu#2",
@@ -687,6 +689,12 @@ def mixed_bundle(base, update=None):
                                           dict(sourceRow=3, name="乙", main=False, unit="克", quantity="10")])))
     if update:
         update(records[3], records[4], item)
+    for record, key in [(records[3], "menuRef"), (records[4], "costRef")]:
+        facts = record["facts"]
+        record["digest"] = sha(dump(facts.get("row", facts)).encode())
+        if item[key] == record["reference"]:
+            item[key] = record["reference"] = sha(dump([record[k] for k in (
+                "source", "version", "sourceRef", "observedAt", "digest")]).encode())
     file.write_text("".join(dump(line)+"\n" for line in records), encoding="utf-8")
     doc["menuAnalysis"].update(rowCount=len(records), byteSize=file.stat().st_size,
                                checksumSha256=sha(file.read_bytes()))
@@ -716,6 +724,11 @@ class MixedInputTests(unittest.TestCase):
             self.assertEqual((record["配方来源"], record["菜单版本"]), ("group", "c"*64))
             self.assertEqual(Decimal(record["行成本原值"]), facts["summary"]["expense"])
             book.close()
+            def hq(menu, card, item):
+                for ingredient in card["facts"]["ingredients"]:
+                    ingredient.update(sourceRow=None, quantity=None, unit=None)
+            group = mixed_bundle(Path(root)/"group", hq)
+            self.assertEqual(group["items"][0]["effectiveCost"], 3)
             for i, patch in enumerate([lambda m,c,r: m.update(storeName="other"),
                                        lambda m,c,r: m.update(version="d"*64),
                                        lambda m,c,r: r.update(costRef="e"*64),

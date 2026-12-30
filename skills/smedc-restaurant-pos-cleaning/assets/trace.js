@@ -111,7 +111,7 @@ function screen(a){
  }
  if(k==='card'){
   const c=cards[i];
-  return title(origin(c.source)+'成本卡',yuan(c.unitCost),data.costDate?'模拟快照 '+data.costDate:c.day||'按营业日选用的配方')+(c.source?line('配方依据',c.sourceRef)+line('单位成本原值',c.unitCost):'')+line('来源版本',c.version)+line('首行',c.sourceRow)+line('批次合计',yuan(c.total))+line('加工份数',c.portions)+line('其他成本',yuan(c.other))+(c.ingredients||[]).map((x,j)=>row('ingredient:'+i+':'+j,x.name,yuan(x.amount),'原行 '+x.sourceRow+' · 净料 '+unit(x.quantity,x.unit))).join('')
+  return title(origin(c.source)+'成本卡',yuan(c.unitCost),data.costDate?'模拟快照 '+data.costDate:c.day||'按营业日选用的配方')+(c.source?line('配方依据',c.sourceRef)+line('配方名称',c.recipe)+line('单位成本原值',c.unitCost):'')+line('来源版本',c.version)+line('首行',c.sourceRow)+line('批次合计',yuan(c.total))+line('加工份数',c.portions)+line('其他成本',yuan(c.other))+(c.ingredients||[]).map((x,j)=>row('ingredient:'+i+':'+j,x.name,yuan(x.amount),x.sourceRow?'原行 '+x.sourceRow+' · 净料 '+unit(x.quantity,x.unit):'配方主料')).join('')
  }
  if(k==='ingredient'){
   const x=cards[i].ingredients[Number(sub)];
