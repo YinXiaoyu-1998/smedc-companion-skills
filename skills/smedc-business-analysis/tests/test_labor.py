@@ -31,7 +31,7 @@ def render(directory, report_type="weekly", inspect=None, transform=None):
            "dueSeconds": None, "locatedSeconds": 18000, "unlocatedSeconds": 3600, "unassignedSeconds": 3600,
            "completePeople": 2, "unassignedSales": None, "salesDifference": 0, "orderDifference": 0,
            "missingTimeOrders": 0, "warnings": ["incomplete_punches"], "externalId": "must-not-leak"}
-    response = {"action": "labor_efficiency", "rows": [row], "warnings": [], "nextCursor": None,
+    response = {"action": "labor_efficiency", "version": 2, "resultRef": "a"*64, "rows": [row], "warnings": [], "nextCursor": None,
                 "totals": {**metrics, "storeDays": 7 if report_type == "weekly" else 31, "availableStoreDays": 1}}
     if transform:
         transform(response)
@@ -104,6 +104,43 @@ class TestLabor(unittest.TestCase):
             self.assertTrue(group["filteredDepartments"])
             self.assertEqual([r["unassigned"] for r in group["rows"]], [False, True])
             self.assertEqual(group["totals"]["sales"], 600)
+        render(None, inspect=inspect)
+
+    def test_dashboard_uses_actual_rate_inputs_for_partial_departments(self):
+        def partial(response):
+            for record in [response["rows"][0], response["totals"]]:
+                record.update(sales=1200, orders=2, people=1, seconds=14400, salesPerHour=100,
+                              ordersPerHour=0.25, salesPerPerson=400, ordersPerPerson=1,
+                              rateBases={k: dict(numerator=v, seconds=14400, people=1, units=1, excludedUnits=1,
+                                                 privateName="must-not-leak") for k,v in [("sales",400), ("orders",1)]})
+        for mode in ["weekly", "monthly"]:
+            with tempfile.TemporaryDirectory() as root:
+                html = render(Path(root), mode, transform=partial)
+                group = json.loads(CONTENT.search(html)[1])["details"]["labor"][0]
+                self.assertEqual(group["version"], 2)
+                self.assertNotIn("must-not-leak", html)
+                for record in [group["rows"][0], group["totals"]]:
+                    self.assertEqual(record["sales"], 1200)
+                    for field in ("sales", "orders"):
+                        base = record["rateBases"][field]
+                        self.assertEqual(record[field+"PerHour"], base["numerator"]*3600/base["seconds"])
+                        self.assertEqual(record[field+"PerPerson"], base["numerator"]/base["people"])
+
+    def test_legacy_must_be_explicit_and_labeled(self):
+        def inspect(plan, report, pages):
+            job, = plan["requests"]
+            self.assertEqual(job["input"]["request"]["version"], 2)
+            pages[0]["response"].pop("version")
+            pages[0]["response"].pop("resultRef")
+            with self.assertRaisesRegex(ValueError, "version"):
+                summaries(plan, report, {job["outputFile"]:pages})
+            uid, name = next(iter(plan["storeNames"].items()))
+            context = dict(enterprises=[dict(enterpriseKey="e", enterpriseName="示例",
+                                             stores=[dict(name=name, storeId=uid)])])
+            old = make_plan(context, report, "示例", legacy=True)
+            pages[0]["request"].pop("version")
+            group, = summaries(old, report, {job["outputFile"]:pages})
+            self.assertEqual(group["version"], 1)
         render(None, inspect=inspect)
 
     def test_pagination_and_authorization(self):

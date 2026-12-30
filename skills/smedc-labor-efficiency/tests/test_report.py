@@ -228,3 +228,98 @@ class ReportTests(unittest.TestCase):
         graph = build_evidence(facts, analyze(facts))
         self.assertEqual(Decimal(graph["nodes"]["sales_per_hour"]["value"]),86)
         self.assertEqual(Decimal(graph["nodes"]["adjusted_per_hour"]["value"]),90)
+
+    def test_comparison_matches_stores_days_buckets_and_sources(self):
+        from test_analysis import OTHER
+        stores = [STORE, OTHER, "00000000-0000-4000-8000-000000000005"]
+        def period(day, sales, missing=False):
+            rows = [row(day, n, 1, 1, storeId=s, departmentId=HOT) for s, n in zip(stores, sales)]
+            if missing:
+                rows[-1].update(coverage="unavailable", seconds=None, people=None,
+                                warnings=["missing_attendance"], salesPerHour=None, ordersPerHour=None)
+            data = v2(rows, {})
+            page = data["pages"][0]
+            page["request"]["storeIds"] = stores
+            page["response"]["totals"].update(storeDays=3, availableStoreDays=3-missing)
+            return data
+
+        for low_or_high in (30, 900):
+            amounts = [300, 300, low_or_high]
+            facts = dict(current=period(DAY, amounts, True), baseline=period("2026-12-15", amounts),
+                         brief=dict(focus=dict(storeId="combined", departmentId=HOT)))
+            graph = build_evidence(facts, analyze(facts))
+            nodes = graph["nodes"]
+            self.assertEqual(recompute(graph, "sales_per_hour"), 300)
+            growth = [nodes[k] for k in graph["highlights"] if k.endswith(".growth")]
+            self.assertEqual(len(growth), 2)
+            for n in growth:
+                self.assertEqual(Decimal(n["value"]), 0)
+                self.assertIn("2 店", n["scope"])
+            self.assertIn("已核实小计", nodes["sales_per_hour"]["scope"])
+            for r in facts["baseline"]["pages"][0]["response"]["rows"]:
+                r.update(source="native")
+            self.assertFalse(any(k.endswith(".growth") for k in build_evidence(facts, analyze(facts))["nodes"]))
+
+    def test_growth_pairs_each_metric_on_same_weekday_and_bucket(self):
+        def period(day, second, missing_orders=False):
+            records = [row(day, 100, 1, 1, departmentId=HOT, bucket="午市"),
+                       row(day, second, 4, 1, departmentId=HOT, bucket="晚市")]
+            if missing_orders:
+                records[-1].update(coverage="partial", ordersPerHour=None, warnings=["unverified_order"])
+            return v2(records, {}, grain="meal")
+        facts = dict(current=period(DAY, 300, True), baseline=period("2026-12-15", 100))
+        nodes = build_evidence(facts, analyze(facts))["nodes"]
+        self.assertEqual(Decimal(nodes["sales_per_hour.growth"]["value"]), 1)
+        self.assertEqual(Decimal(nodes["orders_per_hour.growth"]["value"]), 0)
+        facts["baseline"] = period("2026-12-14", 100)
+        self.assertFalse(any(k.endswith(".growth") for k in build_evidence(facts, analyze(facts))["nodes"]))
+        page = facts["baseline"]["pages"][0]
+        page["request"].pop("version")
+        page["response"].pop("version")
+        with self.assertRaisesRegex(ValueError, "版本"):
+            analyze(facts)
+
+    def test_focus_selects_real_meal_and_rejects_unknown_scope(self):
+        data = v2([row(sales=n, orders=10, hours=2, bucket=b, departmentId=HOT, departmentName="面档")
+                   for n,b in [(200,"午市"), (600,"晚市")]], {}, grain="meal")
+        facts = dict(current=data, brief=lunch()["brief"])
+        for focus, value in [({"bucket":"午市"},100), ({"bucket":"晚市"},300), ({},200)]:
+            facts["brief"]["focus"] = dict(storeId=STORE, departmentId=HOT, **focus)
+            graph = build_evidence(facts, analyze(facts))
+            self.assertEqual(recompute(graph, "sales_per_hour"), value)
+            if focus:
+                self.assertIn(focus["bucket"], graph["nodes"]["sales_per_hour"]["scope"])
+                self.assertTrue(all(focus["bucket"] in r["scope"] for r in graph["rows"]))
+        for bad in ({"bucket":"早餐"}, {"meal":"午市"}, {"bucket":""}):
+            facts["brief"]["focus"] = dict(storeId=STORE, departmentId=HOT, **bad)
+            with self.assertRaises(ValueError):
+                build_evidence(facts, analyze(facts))
+
+    def test_verified_idle_time_and_unavailable_quantities(self):
+        rows = [row(sales=n, orders=int(n>0), hours=1, departmentId=HOT, bucket=b)
+                for n,b in [(100,"10:00–11:00"), (0,"11:00–12:00")]]
+        data = v2(rows, {"group-0":[sale("a",100,"o1",qty="10")], "group-1":[]}, grain="hour")
+        data["offline"] = {"sales":True}
+        facts = dict(current=data)
+        graph = build_evidence(facts, analyze(facts))
+        self.assertEqual(recompute(graph, "sales_per_hour"), 50)
+        self.assertEqual(recompute(graph, "orders_per_hour"), Decimal("0.5"))
+        self.assertEqual(recompute(graph, "output.份_per_hour"), 5)
+        data["contributions"].pop()
+        graph = build_evidence(facts, analyze(facts))
+        self.assertNotIn("output.份_per_hour", graph["nodes"])
+        self.assertEqual(recompute(graph, "sales_per_hour"), 50)
+
+    def test_trial_cannot_reopen_overlapping_window(self):
+        data, decision = example()
+        for record in data["pages"][0]["response"]["rows"]:
+            record.update(coverage="partial", warnings=["overlapping_window"], salesPerHour=None, ordersPerHour=None)
+        data.update(decisions=[decision], offline={"sales":True})
+        facts = dict(current=data)
+        result = analyze(facts)
+        after = result["current"]["local"]["groups"][0]["after"]
+        self.assertEqual(after["sales"], 80)
+        self.assertIsNone(after["salesPerHour"])
+        self.assertIsNone(after["ordersPerHour"])
+        graph = build_evidence(facts, result)
+        self.assertFalse(graph["highlights"])

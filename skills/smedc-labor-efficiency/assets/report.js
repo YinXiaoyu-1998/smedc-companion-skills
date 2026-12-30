@@ -4,7 +4,7 @@ const $ = id => document.getElementById(id);
 const dialog = document.querySelector("dialog"), stack = [];
 const esc = value => String(value).replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;");
 const fmt = value => Number(value).toLocaleString("zh-CN", {maximumFractionDigits: 2});
-const display = node => fmt(node.value)+" "+node.unit;
+const display = node => node.growth ? fmt(Number(node.value)*100)+"%" : fmt(node.value)+" "+node.unit;
 for (const token of document.querySelectorAll(".inline")) token.textContent = display(nodes[token.dataset.key]);
 const metric = (key, extra="") => {
   const n = nodes[key];

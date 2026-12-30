@@ -10,7 +10,7 @@ EXTRA = ("plannedSeconds", "dueSeconds", "locatedSeconds", "unassignedSeconds", 
          "completePeople", "unassignedSales", "salesDifference", "orderDifference", "missingTimeOrders")
 
 
-def make_plan(context, report, enterprise, grain="day", departments=False):
+def make_plan(context, report, enterprise, grain="day", departments=False, *, legacy=False):
     """Resolve only exact store names against the current workforce context."""
     matches = [e for e in context["enterprises"] if e["enterpriseName"] == enterprise]
     if len(matches) != 1 or not report.get("storeNames") or report["type"] not in ("weekly", "monthly"):
@@ -37,6 +37,8 @@ def make_plan(context, report, enterprise, grain="day", departments=False):
                      "startDate": start.isoformat(), "endDate": end.isoformat(),
                      "storeIds": sorted(names)[index:index + 93], "grain": grain,
                      "byDepartment": departments}
+            if not legacy:
+                query["version"] = 2
             requests.append({"tool": "query_workforce", "input": {"request": query},
                              "outputFile": f"labor/current_{len(requests)}.json"})
     return {"storeNames": names, "requests": requests, "localOnly": True}
@@ -55,6 +57,15 @@ def metrics(row, fields):
         if value is not None and type(value) not in (int, Decimal):
             raise ValueError("Invalid labor metric")
         output[key] = value
+    if "rateBases" in row:
+        output["rateBases"] = {}
+        for field in ("sales", "orders"):
+            basis = row["rateBases"][field]
+            counts = ("seconds", "people", "units", "excludedUnits")
+            if (any(type(basis[k]) is not int or basis[k] < 0 for k in counts)
+                    or type(basis["numerator"]) not in (int, Decimal)):
+                raise ValueError("Invalid labor rate inputs")
+            output["rateBases"][field] = {k: basis[k] for k in ("numerator", *counts)}
     return output
 
 
@@ -66,6 +77,8 @@ def summaries(plan, report, responses):
         raise ValueError("Labor scope changed")
     blocks = []
     seen = set()
+    if len({job["input"]["request"].get("version", 1) for job in plan["requests"]}) > 1:
+        raise ValueError("Incompatible labor attribution versions")
     for job in plan["requests"]:
         query = job["input"]["request"]
         store_ids = set(query["storeIds"])
@@ -138,7 +151,7 @@ def summaries(plan, report, responses):
             if totals["storeDays"] != days * len(visible) or totals["availableStoreDays"] > totals["storeDays"]:
                 raise ValueError("Workforce totals exceed the visible scope")
             blocks.append({"startDate": query["startDate"], "endDate": query["endDate"],
-                           "grain": query["grain"], "byDepartment": query["byDepartment"],
+                           "version": query.get("version", 1), "grain": query["grain"], "byDepartment": query["byDepartment"],
                            **({"filteredDepartments": True} if query.get("departmentIds") else {}),
                            "stores": sorted(visible), "rows": rows, "warnings": sorted(warnings),
                            "totals": metrics(totals, METRICS + ("storeDays", "availableStoreDays"))})

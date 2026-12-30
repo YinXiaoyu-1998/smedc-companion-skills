@@ -2,11 +2,13 @@
 from collections import defaultdict
 from decimal import Decimal, ROUND_HALF_UP
 
-from workforce import amount, order_key, payload, read_contributions, read_pages, require
+from workforce import amount, eligible, order_key, payload, read_contributions, read_pages, require
 
 
-def rate(value, row):
-    if not row["seconds"] or row["unknownPeople"] or value is None:
+def rate(value, row, field):
+    # A local assignment changes the numerator only. It cannot certify a
+    # withheld denominator or restore a rate suspended by the service.
+    if value is None or not eligible(row, field):
         return None
     return Decimal(value * 3600 / Decimal(row["seconds"])).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
 
@@ -63,6 +65,7 @@ def apply_decisions(facts, decisions):
         if ref in details and row["orders"] is not None and all(order_key(line) for line in new):
             orders = len({order_key(line) for line in existing + new if order_key(line)})
         before = {k: row[k] for k in ("sales", "orders", "salesPerHour", "ordersPerHour")}
-        after = dict(sales=revenue, orders=orders, salesPerHour=rate(revenue, row), ordersPerHour=rate(orders, row))
+        after = dict(sales=revenue, orders=orders, salesPerHour=rate(revenue, row, "salesPerHour"),
+                     ordersPerHour=rate(orders, row, "ordersPerHour"))
         groups.append(dict(targetRef=ref, decisions=choices, before=before, after=after, deltaSales=delta))
     return dict(groups=groups, pending=sorted(unresolved))

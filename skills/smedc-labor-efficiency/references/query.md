@@ -2,10 +2,10 @@
 
 ## 从整店到档口
 
-调用 `query_workforce`。以下是合成输入。正式查询替换为当前企业、授权店和选定的包含首尾两天的营业日区间。
+调用 `query_workforce`。以下是新版合成输入。仅当官方 launcher 0.41.0 及以上兼容版本、服务与工具发现均支持时使用。仅支持旧汇总的环境省略 version，标明兼容版，不混合两种版本。正式查询替换为当前企业、授权店和选定的包含首尾两天的营业日区间。
 
 ```json
-{"request":{"action":"labor_efficiency","enterpriseKey":"demo","storeIds":["00000000-0000-4000-8000-000000000011"],"startDate":"2026-12-14","endDate":"2026-12-20","grain":"day","byDepartment":false}}
+{"request":{"action":"labor_efficiency","version":2,"enterpriseKey":"demo","storeIds":["00000000-0000-4000-8000-000000000011"],"startDate":"2026-12-14","endDate":"2026-12-20","grain":"day","byDepartment":false}}
 ```
 
 | 问题 | 参数与实际范围 |
@@ -15,7 +15,7 @@
 | 午晚市、夜宵 | `grain:"meal"`，沿用返回的餐段和实际营业窗口，不自定午晚市边界。 |
 | 峰谷和错峰支援 | `grain:"hour"` 或 `"half_hour"`，需要时同时开部门分组。按服务返回顺序和营业日解读凌晨，起止桶可能不足整段。无活动时段可能被省略，不自行补零。 |
 
-部门或分时还需 `item_sales`。店内订单和平台外卖订单用于核实单头、渠道与下单时间。无权或缺失时沿用实际警告。品项按销售金额、下单时刻归集，退菜已处理，套餐不得再加子菜表。新版按已确认的独立商品和出品部门归属读取，旧版沿用菜品库部门，员工按实际工作店和当时的档案部门归属。不要改用 POS 出品部门、乐才路径、员工所属店或用工类型。乐才和原生每店日只认返回的一个来源。
+部门或分时还需 `item_sales`。店内订单和平台外卖订单用于核实单头、渠道与下单时间。无权或缺失时沿用实际警告。品项按销售金额、下单时刻归集，退菜已处理，套餐不得再加子菜表。新版按已确认的独立商品和出品部门归属读取，旧服务可能沿用菜品库部门，员工按实际工作店和当时的档案部门归属。不要改用 POS 出品部门、乐才路径、员工所属店或用工类型。乐才和原生每店日只认返回的一个来源。
 
 一次最多 31 天、93 店日。优先同查可能互相支援的店以保留跨店冲突检查，超限先拆连续日期，再拆门店。每页最多 500 行，按原条件附加服务给的 `cursor` 直到 `nextCursor:null`。超出明细容量时缩小日期。冲突、拒绝、换号或撤权后丢弃旧页，重新核对权限。拆批只分别列出结果，跨批无法去重人日和复核跨店冲突，不合成全域排名。
 
@@ -35,7 +35,7 @@
 
 只有一页就只有一项。可省略 baseline。response 支持直接结果、官方单 text MCP 回包或其 JSON-RPC result 包装。两期实际可见店、企业、粒度和部门筛选须一致。范围不一致就按当前共同授权重查。服务可能缩小可见范围，结果只按实际可见店生成。若仅部分批次成功，明示分析范围，失败批次不补零。
 
-- `serviceDayTotals` 沿用该查询的服务日合计，按营业日和人员去重。未筛选时含待归属，筛选后为选定范围。每页重复，仅取一次。即使查询餐段，合计仍覆盖整日。多天的 people 是人日，同一人同日跨店去重，不能称为在册人数。露出部分覆盖的服务原值时写“已核实小计”，标明 `unknownPeople` 和 `availableStoreDays / storeDays`，可用店日也可能仅部分覆盖。
+- `serviceDayTotals` 沿用该查询的服务日合计，按营业日和人员去重。未筛选时含待归属，筛选后为选定范围。每页重复，仅取一次。即使查询餐段，合计仍覆盖整日。新版有 `rateBases` 时，销售和单量分读 sales、orders 下的 numerator、seconds、people、units 与 excludedUnits，对应纳入量、秒数、人日、已纳入和排除的店日或部门店日数。原始合计供对账，不能代替实际纳入量。多天的 people 是人日，同一人同日跨店去重，不能称为在册人数。露出部分覆盖的服务原值时写“已核实小计”，标明 `unknownPeople` 和 `availableStoreDays / storeDays`，可用店日也可能仅部分覆盖。
 - `groups` 按店、部门 UUID、时段和待归属标识分开。日行取核定工时，分时取卡对交集。按指标检查 metrics 中纳入的 days、原始分子 numerator、分母 denominator 和省略的 omitted。单日沿用服务率，多日合计相同有效店日的分子和秒数或人日再求比率。时间段分组不合计人数。金额为元，`seconds` 为秒，展示值四舍五入。原始金额可能以十进制字符串输出。核对 `versions` 时按同查询的店日逐一比，整店与部门的证据版本可以不同。
 - `excluded` 非空看 `exceptions` 的原值和警告。不得重新计算被服务置空的比率，不进入完整排名。对照 `change` 为空代表缺可比分组、工时来源变化、零单或异常，不代为填值。返回了变化量仍要核对节假日和业务条件。
 - `unassigned:true` 单列，不分摊。区分 `unassignedSales`、`unassignedSeconds`、`unlocatedSeconds` 和未知工时。`salesDifference`、`orderDifference`、`missingTimeOrders` 是店日对账事实，多个桶可能重复，按店日只读一次。
@@ -79,18 +79,20 @@
 
 只在部门查询按需追加同级 decisions 数组。每个对象写本批 resultRef、待归属行的 metricRef 和 reference、同店同日同段目标的 targetRef、同批同店已归属目标部门的销售行引用数组 basis（可跨营业日或餐段佐证，只移动本行，佐证金额和工时不随之移动）、判断理由 reason、反向核查 counterexample 和 match。只有 unresolved 可用。match 取 department，只有同规格、同单位并经业务核实的唯一对应才用 sku。规格不明时不做成本换算。每条销售只选一次，正式例外、冲突、排除和待核单据不得覆盖。
 
-结果 local.groups 给出各目标 before、after、deltaSales 和判断，pending 为未采用的待归属销售引用。核实销售行引用、渠道、数量与外卖单头。部门单量按店、日、渠道、单头去重，无可用单头不补订单比率。原汇总和本期结果分别保留，不叠加。只在本地保存必要的脱敏证据。
+结果 local.groups 给出各目标 before、after、deltaSales 和判断，pending 为未采用的待归属销售引用。核实销售行引用、渠道、数量与外卖单头。部门单量按店、日、渠道、单头去重，无可用单头不补订单比率。原汇总和本期结果分别保留，不叠加。试算只移动可解释的销售，服务暂停的比率继续留空。只在本地保存必要的脱敏证据。
 
 ## 可独立阅读的本地报告
 
 由 Agent 准备同一份输入。使用 `python3 scripts/report.py INPUT.json OUTPUT.html`，输出是单个离线 HTML，正文、图表和明细复用同一计算项。先核验当前身份和权限、取完整分页，再按交付对象裁剪。每个期间与 pages 同级可加 storeNames（仅实际可见的正式 UUID 对应店名）和 offline。默认只显示汇总，确认允许离线交付的类别才显式增加 `{"sales":true,"hours":true,"costs":true}` 的相应键。即使开启 hours，服务未返回明细仍只能看到汇总。需要在线鉴权的明细每次重新调用官方工具，不落地缓存。请勿在文案中包含个人信息、路径、凭据或未经批准的资料。
 
-顶层 brief 由 Agent 按经营证据撰写。下例是合成结构，各引用须实际存在。多店或多部门请在 focus 指定店和部门，整店 departmentId 为 null。若确需同一查询同部门跨店合计，可用 storeId 为 combined 的 focus。各批不拼接。
+顶层 brief 由 Agent 按经营证据撰写。下例是合成结构，各引用须实际存在。多店或多部门请在 focus 指定店和部门，整店 departmentId 为 null。若确需同一查询同部门跨店合计，可用 storeId 为 combined 的 focus。各批不拼接。指定餐段或小时用 `focus.bucket` 精确匹配服务的时段标签，省略表示本次查询全部时段。未返回目标时段时查餐段配置和定位工时，保留能核实的事实，不能用全天替代。
 
 ```json
-{"title":"午市先保留高峰支援","action":"值班经理下次开餐前检查备料交接","check":"高峰按 {{sales_per_hour}} 对照，同时记录出餐时间和积单情况","facts":["sales_per_hour"],"focus":{"storeId":"00000000-0000-4000-8000-000000000011","departmentId":"00000000-0000-4000-8000-000000000021"},"parameters":[{"label":"试调时长","value":"30","unit":"分钟","author":"值班经理","reason":"按现有交接窗口试排","basis":["sales_per_hour"]}],"gaps":["高峰等餐时间待核"]}
+{"title":"午市先保留高峰支援","action":"值班经理下次开餐前检查备料交接","check":"高峰按 {{sales_per_hour}} 对照，同时记录出餐时间和积单情况","facts":["sales_per_hour"],"focus":{"storeId":"00000000-0000-4000-8000-000000000011","departmentId":"00000000-0000-4000-8000-000000000021","bucket":"午市"},"parameters":[{"label":"试调时长","value":"30","unit":"分钟","author":"值班经理","reason":"按现有交接窗口试排","basis":["sales_per_hour"]}],"gaps":["高峰等餐时间待核"]}
 ```
 
-facts 指定首页关键数字。正文中的数字用双大括号引用。可用名称包括 sales_per_hour、orders_per_hour、adjusted_per_hour（采用本期判断）、output.份_per_hour（单位跟随来源）、profit_per_hour 和 plan.0（首个建议参数）。建议参数标明作者、理由和对应依据。资料不足则只列可核实的部分，具体事实缺口可放在唯一的 gaps 数组中，文末默认收起。
+各项增幅分开匹配两期同店、同部门、同星期在期内的出现次序、同一时段和考勤来源，只合并双方都有有效分子与工时的记录。分母为零或没有共同样本时不报增幅。分时单量按店日、渠道和单头去重，已核零单的工时仍计入。人时出品按单位计，只有明细齐全且单位、数量可核实时才将无该单位出品的已核工时计入，缺明细不补零。
+
+facts 指定首页关键数字。正文中的数字用双大括号引用。可用名称包括 sales_per_hour、orders_per_hour、sales_per_hour.growth（共同样本的人时销售额增幅）、adjusted_per_hour（采用本期判断）、output.份_per_hour（单位跟随来源）、profit_per_hour 和 plan.0（首个建议参数）。建议参数标明作者、理由和对应依据。资料不足则只列可核实的部分，具体事实缺口可放在唯一的 gaps 数组中，文末默认收起。
 
 人时配方毛利只用同时有品项收入 income 和成本的销售行，按有符号的品项收入减对应行成本，分母取这些行所在组的实际工时。缺品项收入仍保留已核销售金额 amount 及相应销售人效。另行核实成本读取权限，按同一批正式门店和销售来源使用门店菜品准备程序生成的 v3 交接目录。每个期间可在 pages 同级加 menus 数组，每项写本批 resultRef、本次授权核验所得的 storeScope、正式 storeId、刚核对的 authorizationScope、fingerprint、asOf 和本地 directory。脚本校验授权范围、门店绑定、版本、文件摘要、原行引用和份量，不接受跨期模拟。缺相应授权时省略 menus 和 costs。不可将不完整的可计毛利视为全部经营利润。

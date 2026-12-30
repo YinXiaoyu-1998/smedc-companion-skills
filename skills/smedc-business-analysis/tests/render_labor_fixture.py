@@ -24,7 +24,8 @@ def run(source, folder):
     context = {"enterprises": [{"enterpriseName": "合成企业", "enterpriseKey": "e",
                                 "stores": [{"name": "甲店", "storeId": uid}]}]}
     grain = "day" if data["rows"][0]["bucket"] == "day" else "hour"
-    plan = make_plan(context, report, "合成企业", grain, any(r["departmentId"] for r in data["rows"]))
+    plan = make_plan(context, report, "合成企业", grain, any(r["departmentId"] for r in data["rows"]),
+                     legacy=data.get("version", 1) == 1)
     job = plan["requests"][0]
     response_dir = folder / "responses"
     (response_dir / "labor").mkdir(parents=True)
@@ -42,7 +43,7 @@ def run(source, folder):
     render(folder / "facts", html)
     shown = json.loads(CONTENT.search(html.read_text())[1])["details"]["labor"][0]
     assert shown["totals"] == total
-    assert shown["rows"] == [{**{k: v for k, v in row.items() if k not in ("storeId", "departmentId")},
+    assert shown["rows"] == [{**{k: v for k, v in row.items() if k not in ("storeId", "departmentId", "metricRef")},
                               "store": "甲店"} for row in data["rows"]]
     print(html)
 

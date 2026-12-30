@@ -1094,6 +1094,7 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     parser.add_argument("--local-workforce-context", type=Path, help="Current query_workforce context for a private report.")
     parser.add_argument("--labor-grain", choices=("day", "hour", "half_hour", "meal"), default="day")
     parser.add_argument("--labor-departments", action="store_true")
+    parser.add_argument("--legacy-labor", action="store_true", help="Only for a launcher or service without workforce v2.")
     parser.add_argument("--store-names", nargs="+", help="Exact frozen store names; local aggregation excludes substring-only matches.")
     parser.add_argument(
         "--store-name-contains",
@@ -1155,7 +1156,7 @@ def main(argv: list[str]) -> int:
             from labor import make_plan
             context = load_mcp_json(args.local_workforce_context, "workforce context")
             manifest["labor"] = make_plan(context, manifest["report"], args.enterprise_name,
-                                          args.labor_grain, args.labor_departments)
+                                          args.labor_grain, args.labor_departments, legacy=args.legacy_labor)
             manifest["outputContract"]["tools"].append("query_workforce")
         args.output.parent.mkdir(parents=True, exist_ok=True)
         args.output.write_text(json.dumps(manifest, ensure_ascii=False, indent=2, sort_keys=True) + "\n", encoding="utf-8")

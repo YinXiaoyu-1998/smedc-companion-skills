@@ -59,6 +59,14 @@ EXTRA = ("plannedSeconds", "dueSeconds", "locatedSeconds", "unassignedSeconds", 
 AMOUNTS = ("unassignedSales", "salesDifference", "orderDifference")
 
 
+def eligible(row, rate):
+    numerator = "sales" if rate.startswith("sales") else "orders"
+    denominator = "seconds" if rate.endswith("Hour") else "people"
+    return (not row["unassigned"] and row["bucket"] != "—" and row["coverage"] != "unavailable"
+            and row[rate] is not None and row[numerator] is not None
+            and row[denominator] and not row["unknownPeople"])
+
+
 def metrics(row, total=False):
     require(row["coverage"] in ("complete", "partial", "unavailable"))
     counts = COUNTS + (("storeDays", "availableStoreDays") if total else EXTRA)
@@ -69,7 +77,16 @@ def metrics(row, total=False):
         require(type(n) is int and n >= 0)
     for key in ("sales", *RATES) + (() if total else AMOUNTS):
         require(row[key] is None or type(row[key]) in (int, Decimal))
-    return {key: row[key] for key in (*COUNTS, *RATES, "sales", "coverage")}
+    result = {key: row[key] for key in (*COUNTS, *RATES, "sales", "coverage")}
+    if total and "rateBases" in row:
+        result["rateBases"] = {}
+        for metric in ("sales", "orders"):
+            basis = row["rateBases"][metric]
+            counts = ("seconds", "people", "units", "excludedUnits")
+            require(all(type(basis[k]) is int and basis[k] >= 0 for k in counts)
+                    and type(basis["numerator"]) in (int, Decimal))
+            result["rateBases"][metric] = {key: basis[key] for key in ("numerator", *counts)}
+    return result
 
 
 def digest(value):

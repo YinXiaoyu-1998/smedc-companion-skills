@@ -7,7 +7,7 @@ from decimal import Decimal, ROUND_HALF_UP
 import json
 from pathlib import Path
 
-from workforce import (AMOUNTS, COUNTS, EXTRA, RATES, InputError, decode, digest, duration, metrics,
+from workforce import (AMOUNTS, COUNTS, EXTRA, RATES, InputError, decode, digest, duration, eligible, metrics,
                        payload, read_pages, require)
 
 
@@ -54,8 +54,7 @@ def project(rows, days):
         denominator = "seconds" if rate.endswith("Hour") else "people"
         if denominator == "people" and first["bucket"] != "day" and days > 1:
             continue
-        included = [r for r in rows if r["coverage"] != "unavailable" and r[rate] is not None
-                    and r[numerator] is not None and r[denominator] and not r["unknownPeople"]]
+        included = [r for r in rows if eligible(r, rate)]
         if not included:
             continue
         n, d = (sum(r[k] for r in included) for k in (numerator, denominator))
@@ -168,7 +167,7 @@ def period(block):
     workload(q, groups, block.get("workload"))
     if "finance" in block:
         finance(q, groups, block["finance"])
-    result = {"from": q["startDate"], "to": q["endDate"], "grain": q["grain"],
+    result = {"version": q.get("version", 1), "from": q["startDate"], "to": q["endDate"], "grain": q["grain"],
               "byDepartment": q["byDepartment"], "departmentIds": q.get("departmentIds"),
               "serviceDayTotals": {**metrics(totals, True), "storeDays": totals["storeDays"],
                                    "availableStoreDays": totals["availableStoreDays"]},
@@ -184,13 +183,16 @@ def analyze(bundle):
     result = {"current": current, "inputFingerprint": digest(bundle)}
     if "baseline" in bundle:
         prior, baseline, previous = period(bundle["baseline"])
+        require(current["version"] == baseline["version"], "两期归属版本不一致，请按同一口径重查")
         require(all(q[k] == prior[k] for k in ("enterpriseKey", "byDepartment", "grain"))
                 and set(q.get("departmentIds", [])) == set(prior.get("departmentIds", []))
                 and prior["endDate"] < q["startDate"] and current["versions"].keys() == baseline["versions"].keys(),
                 "对比期重叠或实际授权范围、粒度、部门不一致，请按共同可见范围重查")
         result["baseline"] = baseline
+        matched_days = (duration(q) == duration(prior)
+                        and date.fromisoformat(q["startDate"]).weekday() == date.fromisoformat(prior["startDate"]).weekday())
         for key, group in groups.items():
-            group["change"] = compare(group, previous[key]) if key in previous else None
+            group["change"] = compare(group, previous[key]) if matched_days and key in previous else None
     return result
 
 
