@@ -10,6 +10,7 @@ Each `skills/<name>/` subtree owns its guidance, references, scripts, configurat
 | --- | --- |
 | [smedc-workflows](skills/smedc-workflows/SKILL.md) | [Read visible Lecai stores](skills/smedc-workflows/references/lecai.md) before enabling attendance. Independently select daily ingestion, review operations or the weekly enterprise cockpit; versioned Codex and WeCom adapters, readiness, bounded migration and recovery. Requires compatible released service/launcher; installation does not enable tasks. |
 | [smedc-business-analysis](skills/smedc-business-analysis/SKILL.md) | Operating diagnosis and the weekly or monthly Enterprise Cockpit in offline HTML from authorized SMEDC data; requires the core Skill and an authenticated session. |
+| [smedc-labor-efficiency](skills/smedc-labor-efficiency/SKILL.md) | Compare restaurant productivity by store, department and daypart. Explain sales per labor hour, service workload and optional monthly labor cost ratios using authorized workforce aggregates. Local, read-only analysis. |
 | [smedc-delivery-ledger](skills/smedc-delivery-ledger/SKILL.md) | Original receipt uploads, linked quarantine photos and service-generated daily PDF/ZIP delivery; requires the core Skill and enabled archive delivery. No local ledger generation. |
 | [smedc-inspection](skills/smedc-inspection/SKILL.md) | Read and fill authorized inspection sheets, attach photos, and create active or draft templates. Check the tools required for the requested action and the current store or template permission. |
 | [smedc-profit-statements](skills/smedc-profit-statements/SKILL.md) | Prepare local XLS/XLSX monthly statements, submit approved metrics by store UUID and verify persisted data. Requires compatible core, service and financial grants. |
@@ -99,6 +100,7 @@ Clone the companion repository once, then copy only requested subtrees:
 git clone https://github.com/YinXiaoyu-1998/smedc-companion-skills.git /tmp/smedc-companion-skills
 cp -R /tmp/smedc-companion-skills/skills/smedc-workflows ~/.agents/skills/smedc-workflows
 cp -R /tmp/smedc-companion-skills/skills/smedc-business-analysis ~/.agents/skills/smedc-business-analysis
+cp -R /tmp/smedc-companion-skills/skills/smedc-labor-efficiency ~/.agents/skills/smedc-labor-efficiency
 cp -R /tmp/smedc-companion-skills/skills/smedc-delivery-ledger ~/.agents/skills/smedc-delivery-ledger
 cp -R /tmp/smedc-companion-skills/skills/smedc-inspection ~/.agents/skills/smedc-inspection
 cp -R /tmp/smedc-companion-skills/skills/smedc-profit-statements ~/.agents/skills/smedc-profit-statements
@@ -170,6 +172,7 @@ Focused checks:
 
 ```bash
 python3 -m unittest discover -s skills/smedc-business-analysis/tests -v
+python3 -m unittest discover -s skills/smedc-labor-efficiency/tests -v
 python3 -m unittest discover -s skills/smedc-delivery-ledger/tests -v
 python3 -m unittest discover -s tests -p test_menu_installation.py -v
 ```
