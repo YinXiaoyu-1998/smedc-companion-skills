@@ -7,25 +7,27 @@ import unittest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 from test_analysis import row, block, HOT
 from decisions import apply_decisions
-from workforce import decode, read_contributions
+from workforce import decode, digest, read_contributions
+
+BATCH = digest("synthetic")
 
 
 def v2(rows, details, visible=False, grain="day"):
     data = block(rows, True, grain)
     page = data["pages"][0]
     page["request"]["version"] = 2
-    page["response"].update(version=2, resultRef="batch")
+    page["response"].update(version=2, resultRef=BATCH)
     data["contributions"] = []
     for index, r in enumerate(rows):
-        ref = r["metricRef"] = f"group-{index}"
-        if ref not in details:
+        ref = r["metricRef"] = digest(["synthetic", index])
+        if f"group-{index}" not in details:
             continue
         q = {k: v for k, v in page["request"].items() if k != "version"}
-        q.update(action="labor_contributions", resultRef="batch", metricRef=ref)
+        q.update(action="labor_contributions", resultRef=BATCH, metricRef=ref)
         total = {k: r[k] for k in ("sales", "orders", "seconds")}
-        response = dict(action=q["action"], resultRef="batch", metricRef=ref, hoursVisible=visible,
+        response = dict(action=q["action"], resultRef=BATCH, metricRef=ref, hoursVisible=visible,
                         total=total, subtotal={**total, "seconds": r["seconds"] if visible else None},
-                        rows=details[ref], nextCursor=None)
+                        rows=details[f"group-{index}"], nextCursor=None)
         data["contributions"].append(dict(request=q, response=response))
     return decode(json.dumps(data))
 
@@ -40,7 +42,8 @@ def example(spec="标准"):
     data = v2([row(departmentId=HOT, sales=40, orders=1, hours=2),
                row(unassigned=True, sales=40, orders=1, hours=1)],
               {"group-0": [sale("a", 40, "o1")], "group-1": [sale("b", 40, "o1", None, spec)]})
-    d = dict(resultRef="batch", reference="b", metricRef="group-1", targetRef="group-0",
+    a,b = data["pages"][0]["response"]["rows"]
+    d = dict(resultRef=BATCH, reference="b", metricRef=b["metricRef"], targetRef=a["metricRef"],
              basis=["a"], reason="核对同店菜单及工位", counterexample="检查并售规格", match="sku")
     return data, d
 

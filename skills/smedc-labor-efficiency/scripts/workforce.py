@@ -1,6 +1,7 @@
 """Read complete authorized pages locally. No live lookups or employee profiles."""
 from datetime import date, datetime
-from decimal import Decimal
+from decimal import Decimal, ROUND_HALF_UP
+from hashlib import sha256
 import json
 from uuid import UUID
 
@@ -69,6 +70,11 @@ def metrics(row, total=False):
     for key in ("sales", *RATES) + (() if total else AMOUNTS):
         require(row[key] is None or type(row[key]) in (int, Decimal))
     return {key: row[key] for key in (*COUNTS, *RATES, "sales", "coverage")}
+
+
+def digest(value):
+    raw = json.dumps(value, ensure_ascii=False, separators=(",", ":"), default=str)
+    return sha256(raw.encode()).hexdigest()
 
 
 def read_pages(pages):
@@ -156,13 +162,14 @@ def contribution_totals(lines, visible):
             if item["seconds"] is not None:
                 seconds += item["seconds"]
         elif item["kind"] == "business":
-            money += amount(item["amount"])
-            orders += item["orders"]
+            if item["amount"] is not None:
+                money += amount(item["amount"])
+            orders += item["orders"] or 0
         else:
             money += amount(item["amount"])
             if key := order_key(item):
                 keys.add(key)
-    return dict(sales=money, seconds=seconds if visible else None, orders=orders + len(keys))
+    return dict(sales=money.quantize(Decimal(".01"), rounding=ROUND_HALF_UP), seconds=seconds if visible else None, orders=orders + len(keys))
 
 
 def check_detail(line, row, visible):
@@ -170,7 +177,7 @@ def check_detail(line, row, visible):
     require(isinstance(line["reference"], str) and line["reference"])
     if kind == "business":
         require(row["bucket"] == "day" and not row["departmentId"] and not row["unassigned"]
-                and type(line["orders"]) is int and line["orders"] >= 0)
+                and (line["orders"] is None or type(line["orders"]) is int and line["orders"] >= 0))
     elif kind == "hours":
         require(visible and line["source"] == row["source"] and line["workerRef"]
                 and (line["seconds"] is None or type(line["seconds"]) is int and line["seconds"] >= 0))
@@ -180,7 +187,7 @@ def check_detail(line, row, visible):
     else:
         require(kind == "sale" and type(line["orderCounted"]) is bool
                 and line["status"] in ("assigned", "conflict", "excluded", "pending", "unresolved"))
-        if line.get("quantity") is not None:
+        if line.get("quantity") not in (None, "", "--"):
             amount(line["quantity"])
     if kind != "business" and (row["departmentId"] or row["unassigned"]):
         require(line["departmentId"] == row["departmentId"], "明细部门不一致")
@@ -221,7 +228,7 @@ def read_contributions(block):
             require(key not in refs, "重复贡献记录")
             refs.add(key)
         for name, n in contribution_totals(lines, visible).items():
-            if response["subtotal"][name] is None and (response["total"][name] is None and n == 0):
+            if response["subtotal"][name] is None and response["total"][name] is None:
                 continue
             require(response["subtotal"][name] == n, "明细页小计不符")
         details.setdefault(ref, []).extend(lines)

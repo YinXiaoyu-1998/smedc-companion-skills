@@ -998,17 +998,56 @@
       groups[0].byDepartment ? (r.departmentName ?? '待归属') :
       groups[0].filteredDepartments ? '所选部门小计' : '整店';
     const records = groups.flatMap((g) => g.rows.filter((r) => !store || r.store === store));
+    // Only summary rows enter this local dashboard. Drill to the service
+    // numerator and denominator without including an employee data cache.
+    const evidence = [];
+    const value = (row, field, label, text, scope) => {
+      if (!measured(row[field])) return '—';
+      const key = evidence.push({row, field, label, scope}) - 1;
+      return `<button class="px-labor-value" data-labor="${key}">${esc(text)}</button>`;
+    };
+    function explain(entry) {
+      const {row, field, label, scope} = entry;
+      const dialog = document.createElement('dialog');
+      dialog.className = 'px-dining-dialog';
+      dialog.setAttribute('aria-label', label);
+      const isHours = field === 'seconds' || field.endsWith('Seconds');
+      const byHour = field.endsWith('PerHour');
+      const byPerson = field.endsWith('PerPerson');
+      const n = field.startsWith('sales') ? 'sales' : 'orders';
+      const d = byHour ? 'seconds' : 'people';
+      const formula = byHour || byPerson ?
+        value(row, n, n === 'sales' ? '销售额（元）' : '有效订单', row[n], scope) +
+        (byHour ? ' × 3,600 ÷ ' : ' ÷ ') +
+        value(row, d, byHour ? '工时（秒）' : '人次', row[d], scope) + ' = ' + esc(row[field]) :
+        esc(row[field]) + (isHours ? ' 秒 ÷ 3,600 = ' + hours(row[field]) + ' 工时' : '');
+      dialog.innerHTML = `<div class="px-dining-header"><h2>${esc(label)}</h2><form method="dialog"><button type="submit" autofocus>返回</button></form></div>
+        <p>${esc(scope)}</p><p>${formula}</p><p class="px-small-note">${esc(row.version || '服务按完整查询单独汇总，同日跨店人次和涉及单量按原范围去重')}</p>`;
+      dialog.onclick = (event) => {
+        const button = event.target.closest('[data-labor]');
+        if (button) explain(evidence[Number(button.dataset.labor)]);
+      };
+      dialog.addEventListener('close', () => dialog.remove(), {once:true});
+      document.body.append(dialog);
+      dialog.showModal();
+    }
     const totals = groups.filter((g) => !store || g.stores.length === 1).map((g) => {
       const t = g.totals;
       const range = g.startDate ? g.startDate + ' 至 ' + g.endDate + ' · ' : '';
       const label = range + g.stores.join('、') + ' · ' + coverage[t.coverage] + ' · 可用 ' + t.availableStoreDays + '/' + t.storeDays + ' 店日';
       const note = attendanceLabel(t, g.warnings, '人日');
-      return `<h2>${esc(label)}${note ? ' · ' + note : ''}</h2>` + kpis([
-        ['每工时销售额', num(t.salesPerHour) + ' 元', num(t.sales) + ' 元销售额'],
-        ['每工时订单量', num(t.ordersPerHour) + ' 单', num(t.orders, 0) + ' 单'],
-        ['人均销售额', num(t.salesPerPerson) + ' 元', hours(t.seconds) + ' 工时'],
-        ['人均订单量', num(t.ordersPerPerson) + ' 单', num(t.people, 0) + ' 人日'],
-      ]) + (g.warnings.length ? `<p class="px-small-note">${issues(g.warnings)}</p>` : '');
+      const cards = [
+        ['每工时销售额', 'salesPerHour', '元', 'sales', '元销售额'],
+        ['每工时订单量', 'ordersPerHour', '单', 'orders', '单'],
+        ['人均销售额', 'salesPerPerson', '元', 'seconds', '工时'],
+        ['人均订单量', 'ordersPerPerson', '单', 'people', '人日'],
+      ].map(([title, field, unit, input, hint]) => {
+        const amount = input === 'seconds' ? hours(t.seconds) : num(t[input], input === 'sales' ? 2 : 0);
+        return `<div class="px-kpi"><span class="px-kpi-label">${title}</span>
+          <strong>${value(t,field,title,num(t[field])+' '+unit,label)}</strong>
+          <small>${value(t,input,hint,amount+' '+hint,label)}</small></div>`;
+      });
+      return `<h2>${esc(label)}${note ? ' · ' + note : ''}</h2><div class="px-kpis">${cards.join('')}</div>`;
     }).join('');
     const path = store ? storeCrumbs(Number(index), ['人效']) : crumbs([['人效']]);
     const hint = '整店日按营业额和核定工时统计，分时只计可定位的有效区间。部门和时段销售取品项明细。跨部门同单不可相加。“—”表示缺失或不可算。明细筛选不改变全日合计。';
@@ -1016,7 +1055,13 @@
       ${totals}<p class="px-small-note">${hint}</p><div class="px-tools">
       <input id="labor-filter" aria-label="筛选人效明细" placeholder="门店、日期、部门或时段">
       <button type="button" id="labor-reset">清除筛选</button></div>
-      <div id="labor-cards"></div><div class="px-tools" id="labor-pages"></div>`);
+      <div id="labor-cards"></div><div class="px-tools" id="labor-pages"></div>
+      ${groups.some(g=>g.warnings.length) ? detail('待核事实',issues([...new Set(groups.flatMap(g=>g.warnings))])) : ''}`);
+    const fixedEntries = evidence.length;
+    document.getElementById('labor-cards').parentElement.addEventListener('click', event => {
+      const button = event.target.closest('[data-labor]');
+      if (button) explain(evidence[Number(button.dataset.labor)]);
+    });
     const memory = listStates.get(lastRoute) || { page: 0, query: '' };
     const input = document.getElementById('labor-filter');
     const pages = document.getElementById('labor-pages');
@@ -1026,21 +1071,29 @@
       listStates.set(lastRoute, { page, query: input.value });
       const matching = records.filter((r) => [r.store, r.day, department(r), r.bucket].some(
         (v) => String(v ?? '').includes(input.value.trim())));
-      const cards = matching.slice(page * 12, page * 12 + 12).map((r) => [
+      evidence.length = fixedEntries;
+      const cards = matching.slice(page * 12, page * 12 + 12).map((r) => {
+        const scope = [r.store, r.day, department(r), r.bucket === 'day' ? '全天' : r.bucket].join(' · ');
+        const cell = (field, name, text) => value(r, field, name, text, scope);
+        return [
         [esc(r.store), esc(r.day), esc(department(r)),
          r.bucket === 'day' ? '全天' : esc(r.bucket)].join(' · '),
         [coverage[r.coverage], attendanceLabel(r, r.warnings)].filter(Boolean).join(' · '),
-        r.source === 'native' ? '自有' : '乐才', num(r.salesPerHour), num(r.ordersPerHour),
-        num(r.salesPerPerson), num(r.ordersPerPerson), num(r.sales), num(r.orders, 0),
+        r.source === 'native' ? '自有' : '乐才', cell('salesPerHour','元/工时',num(r.salesPerHour)), cell('ordersPerHour','单/工时',num(r.ordersPerHour)),
+        cell('salesPerPerson','元/人',num(r.salesPerPerson)), cell('ordersPerPerson','单/人',num(r.ordersPerPerson)),
+        cell('sales','销售额（元）',num(r.sales)), cell('orders','有效订单',num(r.orders, 0)),
         ...(r.warnings.includes('missing_attendance') ? Array(8).fill('—') : [
-          hours(r.seconds), num(r.people, 0), hours(r.plannedSeconds), hours(r.dueSeconds), hours(r.locatedSeconds),
-          hours(r.unlocatedSeconds), num(r.completePeople, 0), hours(r.unassignedSeconds)]),
-        num(r.unassignedSales), num(r.salesDifference),
-        num(r.orderDifference, 0), num(r.missingTimeOrders, 0), issues(r.warnings) || '—', esc(r.version)]);
+          cell('seconds','核实工时',hours(r.seconds)), cell('people','人数',num(r.people,0)), cell('plannedSeconds','计划工时',hours(r.plannedSeconds)),
+          cell('dueSeconds','应勤工时',hours(r.dueSeconds)), cell('locatedSeconds','已定位工时',hours(r.locatedSeconds)),
+          cell('unlocatedSeconds','未定位工时',hours(r.unlocatedSeconds)), cell('completePeople','完整卡对人数',num(r.completePeople,0)),
+          cell('unassignedSeconds','待归属工时',hours(r.unassignedSeconds))]),
+        cell('unassignedSales','待归属销售',num(r.unassignedSales)), cell('salesDifference','销售差额',num(r.salesDifference)),
+        cell('orderDifference','订单差额',num(r.orderDifference,0)), cell('missingTimeOrders','缺时刻订单',num(r.missingTimeOrders,0)), esc(r.version)];
+      });
       document.getElementById('labor-cards').innerHTML = !cards.length ? '<p role="status">没有匹配的明细</p>' :
         table(['营业日与范围', '覆盖', '来源', '元/工时', '单/工时', '元/人', '单/人', '销售额（元）', '有效订单',
           '工时', '人数', '计划工时', '应勤工时', '已定位工时', '未定位工时', '完整卡对人数', '待归属工时',
-          '待归属销售（元）', '销售差额（元）', '订单差额', '缺时刻订单', '待核项', '版本'], cards);
+          '待归属销售（元）', '销售差额（元）', '订单差额', '缺时刻订单', '版本'], cards);
       pages.hidden = matching.length <= 12;
       pages.innerHTML = `<button type="button" ${page ? '' : 'disabled'}>上一页</button>
         <span role="status">${page + 1} / ${Math.ceil(matching.length / 12)}</span>

@@ -2204,3 +2204,15 @@ body.px-sidebar-collapsed {
 
 /* Keep the range navigator immediately below the responsive chart. */
 .px-mounted-panel.px-trend-host #trend { min-height: 0; }
+
+.px-labor-value {
+  background: transparent;
+  border: 0;
+  color: inherit;
+  cursor: pointer;
+  font: inherit;
+  padding: 4px 0;
+  text-decoration: underline dotted;
+  text-underline-offset: 4px;
+}
+.px-labor-value:hover { color: var(--brand-action); }

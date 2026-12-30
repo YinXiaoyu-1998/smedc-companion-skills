@@ -1,0 +1,193 @@
+from copy import deepcopy
+from decimal import Decimal
+from pathlib import Path
+import sys
+from tempfile import TemporaryDirectory
+import unittest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+from analyze import analyze
+from evidence import build_evidence
+from report import render_report
+from test_analysis import row, HOT, STORE, DAY
+from test_decisions import v2, sale, example
+
+
+def lunch(personal=True):
+    rows, details = [], {}
+    for i, (sales, workers, count) in enumerate([(440, "ab", 8), (950, "abc", 25)]):
+        bucket = ["10:00–12:00", "12:00–14:00"][i]
+        rows.append(row(sales=sales, orders=2, hours=len(workers)*2, departmentId=HOT,
+                        departmentName="面档", bucket=bucket, people=len(workers)))
+        lines = [sale(f"{i}-A", 200, f"A{i}", qty="10"),
+                 sale(f"{i}-B", count*30, f"B{i}", qty=str(count))]
+        if personal:
+            for person in workers:
+                lines.append(dict(kind="hours", workerRef=person*64, reference=f"p{i}-{person}",
+                                  seconds=7200, departmentId=HOT, source="lecai",
+                                  intervals=[dict(start=f"{DAY}T0{2+i*2}:00:00Z", end=f"{DAY}T0{4+i*2}:00:00Z")]))
+        details[f"group-{i}"] = lines
+    data = v2(rows, details, personal, "hour")
+    data.update(storeNames={STORE:"示例店"}, offline=dict(hours=personal, sales=True))
+    return dict(current=data, brief=dict(title="面档午市先保留高峰支援", action="店长下次开餐前确认备料交接",
+                                         check="对照同星期等餐时长，积单时恢复原岗", facts=["sales_per_hour"]))
+
+
+def recompute(graph, key):
+    node = graph["nodes"][key]
+    values = [recompute(graph, child) for child in node["inputs"]]
+    if node["op"] == "sum":
+        return sum(values)
+    if node["op"] == "divide":
+        return values[0] / values[1]
+    if node["op"] == "multiply":
+        return values[0] * values[1]
+    return Decimal(node["value"])
+
+
+class ReportTests(unittest.TestCase):
+    def render(self, evidence, analysis):
+        with TemporaryDirectory() as root:
+            output = Path(root) / "local.html"
+            render_report(evidence, analysis, output)
+            return output.read_text(encoding="utf-8")
+
+    def test_recursive_139(self):
+        facts = lunch()
+        analysis = analyze(facts)
+        graph = build_evidence(facts, analysis)
+        self.assertEqual(recompute(graph, "sales_per_hour"), 139)
+        money, hours = graph["nodes"]["sales_per_hour"]["inputs"]
+        self.assertEqual(recompute(graph, money), 1390)
+        self.assertEqual(recompute(graph, hours), 10)
+        for key, expected in [(money, [440, 950]), (hours, [4, 6])]:
+            parts = graph["nodes"][key]["inputs"]
+            self.assertEqual([recompute(graph, k) for k in parts], expected)
+        html = self.render(graph, analysis)
+        self.assertIn("7200", html)
+        self.assertIn("面档午市先保留", html)
+        self.assertNotIn("http://", html)
+        for mode in ["missing", "cycle", "tamper"]:
+            bad = deepcopy(graph)
+            if mode == "missing":
+                del bad["nodes"][money]
+            elif mode == "cycle":
+                bad["nodes"][money]["inputs"].append("sales_per_hour")
+            else:
+                bad["nodes"][money]["value"] = "42"
+            with self.assertRaisesRegex(ValueError, f"{money}|sales_per_hour"):
+                self.render(bad, analysis)
+
+    def test_no_hidden_personal_rows(self):
+        data = lunch()
+        data["current"]["offline"]["hours"] = False
+        data["current"]["pages"][0]["response"]["rows"][0]["privateName"] = "PRIVATE"
+        for sample in (data, lunch(False)):
+            analysis = analyze(sample)
+            html = self.render(build_evidence(sample, analysis), analysis)
+            for forbidden in ("PRIVATE", "p0-a", "workerRef", "02:00:00Z", "a"*64):
+                self.assertNotIn(forbidden, html)
+            self.assertIn("139", html)
+
+    def test_one_collapsed_gap_drawer(self):
+        data = lunch()
+        data["brief"]["gaps"] = ["缺少等餐记录", "缺少等餐记录"]
+        analysis = analyze(data)
+        html = self.render(build_evidence(data, analysis), analysis)
+        self.assertEqual(html.count("<details"), 1)
+        self.assertNotIn("<details open", html)
+        self.assertEqual(html.count("缺少等餐记录"), 1)
+
+    def test_local_period_and_parameter(self):
+        block, decision = example()
+        block.update(decisions=[decision], offline=dict(sales=True))
+        data = dict(current=block, brief=dict(title="核对出品", action="值班经理午市核对", check="比较出餐时间",
+                    facts=["sales_per_hour"], parameters=[dict(label="试调", unit="分钟", value="30",
+                    reason="沿用班次分段", author="店长", basis=["sales_per_hour"])]))
+        analysis = analyze(data)
+        graph = build_evidence(data, analysis)
+        html = self.render(graph, analysis)
+        self.assertIn("核对同店菜单及工位", html)
+        self.assertIn("沿用班次分段", html)
+        data["current"]["pages"][0]["response"]["rows"][0]["version"] = "stale"
+        with self.assertRaises(ValueError):
+            build_evidence(data, analysis)
+
+    def test_501_across_pages_deduplicates_orders(self):
+        facts = lunch(False)
+        block = facts["current"]
+        r = block["pages"][0]["response"]["rows"][0]
+        r.update(sales=501, orders=1, salesPerHour=Decimal("125.25"), ordersPerHour=Decimal(".25"))
+        p = block["contributions"][0]
+        p["response"].update(rows=[sale(f"row-{j}", 1, "order") for j in range(500)], nextCursor="next",
+                             total=dict(sales=501,orders=1,seconds=14400), subtotal=dict(sales=500,orders=1,seconds=None))
+        last = deepcopy(p)
+        last["request"]["cursor"] = "next"
+        last["response"].update(nextCursor=None, subtotal=dict(sales=1,orders=1,seconds=None),rows=[sale("last",1,"order")])
+        block["contributions"].append(last)
+        graph = build_evidence(facts, analyze(facts))
+        self.assertEqual(Decimal(graph["nodes"]["orders_per_hour"]["value"]), Decimal("0.3"))
+        last["response"]["rows"][0]["reference"] = "row-0"
+        with self.assertRaises(ValueError):
+            analyze(facts)
+
+    def test_recipe_and_coverage_match_one_sale(self):
+        from hashlib import sha256
+        import json
+        from test_decisions import BATCH
+        facts = lunch(False)
+        current = facts["current"]
+        current["offline"]["costs"] = True
+        with TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            current["menus"] = [dict(storeScope="scope",storeId=STORE,resultRef=BATCH,directory=tmp,
+                                     fingerprint="fingerprint",authorizationScope="auth",asOf=DAY)]
+            card = dict(source="store",day=DAY,version="cost-v1",sourceRef="cost#1",total="6",portions="2",
+                        ingredients=[dict(sourceRow=2,name="原料甲",quantity="35",unit="克")])
+            item = dict(day=DAY, ref="0-A", nativeV3=True, storeCard=card, unit="份", netQuantity="10",
+                        lineCost="30", conversion="1")
+            original = json.dumps(item).encode()
+            (folder/"items.jsonl").write_bytes(original)
+            manifest = dict(storeScope="scope", authorizationScope="auth",
+                            mode="observed",source="smedc",fingerprint="fingerprint",asOf=DAY,
+                            sources=[dict(kind="menuAnalysis",rules="menu-relations.v3")],
+                            files={"items.jsonl":sha256(original).hexdigest()})
+            (folder/"manifest.json").write_text(json.dumps(manifest))
+            graph = build_evidence(facts, analyze(facts))
+            self.assertEqual(Decimal(graph["nodes"]["profit_per_hour"]["value"]),Decimal("42.5"))
+            self.assertIn("原料甲",self.render(graph,analyze(facts)))
+            (folder/"items.jsonl").write_bytes(original+b" ")
+            with self.assertRaises(ValueError):
+                build_evidence(facts,analyze(facts))
+            current["offline"]["costs"] = False
+            self.assertNotIn("原料甲",self.render(build_evidence(facts,analyze(facts)),analyze(facts)))
+
+    def test_same_order_across_departments_and_no_private_columns(self):
+        from test_analysis import COLD
+        rows = [row(departmentId=d,sales=40,orders=1,hours=2) for d in (HOT,COLD)]
+        block = v2(rows, {"group-0":[sale("a",40,"A")], "group-1":[sale("b",40,"A",COLD)]})
+        block.update(offline={"sales":True})
+        facts = dict(current=block)
+        graph = build_evidence(facts,analyze(facts))
+        unique = [node for node in graph["nodes"].values() if node["label"] == "跨部门去重单量"]
+        self.assertEqual([node["value"] for node in unique],["1"])
+
+    def test_comparison_reuses_unrounded_amounts_and_hours(self):
+        from test_analysis import block
+        import json
+        from workforce import decode
+        facts = decode(json.dumps(dict(current=block([row()]), baseline=block([row("2026-12-15",1200,24)]))))
+        graph = build_evidence(facts, analyze(facts))
+        changes = [key for key in graph["highlights"] if key.endswith(".growth")]
+        self.assertEqual(Decimal(graph["nodes"][changes[0]]["value"]), Decimal("-.1"))
+
+    def test_prose_has_no_unverified_numbers(self):
+        data = lunch(False)
+        for title in ("人时销售 888 元", "销售 {{unknown}}"):
+            data["brief"]["title"] = title
+            result = analyze(data)
+            with self.assertRaises(ValueError):
+                self.render(build_evidence(data, result), result)
+        data["brief"]["title"] = "午市 {{sales_per_hour}}，先维持峰时支援"
+        result = analyze(data)
+        self.assertIn('class="inline" data-key="sales_per_hour"', self.render(build_evidence(data, result), result))

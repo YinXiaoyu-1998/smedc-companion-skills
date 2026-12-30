@@ -88,6 +88,8 @@ class TestLabor(unittest.TestCase):
                 self.assertEqual(facts["rows"][0]["unassignedSeconds"], 3600)
                 self.assertEqual(facts["totals"]["ordersPerHour"], 0.5)
                 self.assertEqual(facts["rows"][0]["salesPerHour"], 100)
+                self.assertEqual(facts["warnings"], ["incomplete_punches"])
+                self.assertIn("px-labor-value", html)
 
     def test_filtered_subtotal_does_not_collide_with_unassigned_row(self):
         def inspect(plan, report, pages):

@@ -127,6 +127,7 @@ def summaries(plan, report, responses):
                     projection[field] = row[field]
                 if not all(isinstance(w, str) for w in row["warnings"]):
                     raise ValueError("Invalid workforce warnings")
+                warnings.update(row["warnings"])
                 rows.append({**projection, "store": names[row["storeId"]], "warnings": row["warnings"]})
         if cursor is not None:
             raise ValueError("Missing final labor page")

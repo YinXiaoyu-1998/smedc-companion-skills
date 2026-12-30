@@ -1,0 +1,372 @@
+"""Build a closed calculation graph from a single authorized, versioned result."""
+from collections import Counter, defaultdict
+from datetime import datetime, timedelta, timezone
+from decimal import Decimal, ROUND_HALF_UP
+from hashlib import sha256
+from pathlib import Path
+
+from analyze import analyze
+from workforce import decode, digest, order_key, payload, read_contributions, read_pages, require
+
+
+def calculate(op, args, inputs):
+    if op == "sum":
+        return sum(args, Decimal(0))
+    if op == "distinct":
+        return Decimal(len({x["key"] for x in inputs}))
+    if op == "hour_sum":
+        return sum(Decimal(c["seconds"]) for c in inputs) / 3600
+    if op == "hours":
+        return args[0] / 3600
+    if op == "divide":
+        return args[0] / args[1]
+    if op == "multiply":
+        return args[0] * args[1]
+    if op == "subtract":
+        return args[0] - args[1]
+    if op == "round":
+        return args[0].quantize(Decimal(".01"), rounding=ROUND_HALF_UP)
+    raise ValueError("未知运算")
+
+
+def validate(graph):
+    nodes = graph["nodes"]
+    visiting, done = set(), {}
+
+    def visit(key):
+        require(key in nodes and key not in visiting, f"引用缺失或循环 {key}")
+        if key in done:
+            return done[key]
+        visiting.add(key)
+        node = nodes[key]
+        inputs = node["inputs"]
+        require(len(set(inputs)) == len(inputs), f"重复贡献 {key}")
+        values = [visit(k) for k in inputs]
+        value = Decimal(node["value"])
+        if node["op"] in ("record", "parameter"):
+            require(node["source"] and (not inputs or node["op"] == "parameter"), f"缺少原始依据 {key}")
+        else:
+            require(inputs and value == calculate(node["op"], values, [nodes[k] for k in inputs]),
+                    f"复算不符 {key}")
+        if node["op"] == "hours":
+            require(values[0] == Decimal(node["seconds"]), f"秒数不符 {key}")
+        require(value.is_finite(), f"数值无效 {key}")
+        visiting.remove(key)
+        done[key] = value
+        return value
+
+    for key in nodes:
+        visit(key)
+    for key in graph["highlights"] + [key for row in graph["rows"] for key in row["metrics"]]:
+        visit(key)
+
+
+class Graph:
+    def __init__(self):
+        self.nodes, self.rows, self.aliases = {}, [], {}
+        self.scope = self.version = ""
+
+    def node(self, key, label, unit, op, inputs=(), *, value=None, source="", **fields):
+        children = [self.nodes[k] for k in inputs]
+        if value is None:
+            value = calculate(op, [Decimal(c["value"]) for c in children], children)
+        node = dict(label=label, unit=unit, value=str(value), scope=self.scope, version=self.version,
+                    op=op, inputs=list(inputs), source=source, **fields)
+        require(node == self.nodes.setdefault(key, node), f"计算项版本冲突 {key}")
+        return key
+
+    def number(self, key):
+        return Decimal(self.nodes[key]["value"])
+
+    def total(self, key, label, unit, group, value, source):
+        if not group:
+            return self.node(key, label, unit, "record", value=value, source=source)
+        raw = self.node(key + ".raw", label, unit, "sum", group)
+        if self.number(raw) != value:
+            result = self.node(key, label, unit, "round", [raw])
+            require(self.number(result) == value, f"服务合计不符 {key}")
+        else:
+            self.nodes[key] = self.nodes.pop(raw)
+        return key
+
+
+def read_costs(block, q, rows):
+    """Join the verified preparation receipt on store binding and original line hash."""
+    costs = {}
+    if not block.get("menus") or block.get("offline", {}).get("costs") is not True:
+        return costs
+    require(block["offline"].get("sales") is True and q.get("version") == 2)
+    version = payload(block["pages"][0]["response"])["resultRef"]
+    visible = {r["storeId"] for r in rows}
+    for entry in block["menus"]:
+        store = entry["storeId"]
+        require(store in visible and entry["resultRef"] == version)
+        base = Path(entry["directory"])
+        receipt = base / "manifest.json"
+        require(not receipt.is_symlink())
+        manifest = decode(receipt.read_text(encoding="utf-8"))
+        scope = entry["storeScope"]
+        require(scope and entry["authorizationScope"] and manifest["storeScope"] == scope
+                and manifest["authorizationScope"] == entry["authorizationScope"]
+                and manifest["fingerprint"] == entry["fingerprint"] and manifest["mode"] == "observed"
+                and manifest["source"] == "smedc" and manifest["asOf"] == entry["asOf"]
+                and {s["rules"] for s in manifest["sources"] if s["kind"] == "menuAnalysis"} == {"menu-relations.v3"},
+                "菜单门店、授权或版本变更")
+        path = base / "items.jsonl"
+        require(not path.is_symlink())
+        checksum = sha256()
+        with path.open("rb") as stream:
+            for line in stream:
+                checksum.update(line)
+                item = decode(line)
+                if not item.get("nativeV3") or item.get("lineCost") is None:
+                    continue
+                key = (store, item["day"], item["ref"])
+                require(key not in costs, "菜单资料重复")
+                costs[key] = item
+        require(checksum.hexdigest() == manifest["files"]["items.jsonl"], "菜单明细摘要变化")
+    return costs
+
+
+def recipe(g, key, row, item):
+    card = item["storeCard"]
+    caption = " · ".join(str(v) for v in (card["source"], card.get("day") or "当前", card["version"], card["sourceRef"]))
+    ingredients = [" · ".join(filter(None, (i["name"], f'{i["quantity"]} {i["unit"]}' if i["quantity"] else "",
+                    f'原行 {i["sourceRow"]}' if i["sourceRow"] else ""))) for i in card["ingredients"]]
+    def leaf(field, name, unit, value):
+        return g.node(key + field, name, unit, "record", source=caption, value=value)
+    total = g.node(key + ".tax", "原卡含税合计", "元", "record", value=card["total"], source=caption,
+                   records=ingredients)
+    portions = leaf(".batch", "加工份数", "份", card["portions"])
+    unit = g.node(key + ".unit", "每份配方成本", "元", "divide", [total, portions])
+    qty = leaf(".qty", "实售数量", row["unit"] or "", row["quantity"])
+    factor = leaf(".factor", "销售换算", "倍", item["conversion"])
+    actual = g.node(key + ".actual", "配方份数", "份", "multiply", [qty, factor])
+    expense = g.node(key + ".expense", "行成本", "元", "multiply", [unit, actual], source=row["reference"])
+    require(abs(g.number(expense) - Decimal(item["lineCost"])) <= Decimal("1e-18") *
+            max(1, abs(g.number(expense))), "配方与本行数量换算不符")
+    return expense
+
+
+def period_graph(g, block, analysis, prefix):
+    q, rows, _, _ = read_pages(block["pages"])
+    details = read_contributions(block)
+    costs = read_costs(block, q, rows)
+    batch = payload(block["pages"][0]["response"]).get("resultRef")
+    grants = block.get("offline", {})
+    stores = block.get("storeNames", {})
+    current = {entry["targetRef"]: entry for entry in analysis.get("local", {}).get("groups", [])}
+    sales = {s["reference"]: s for lines in details.values() for s in lines if s["kind"] == "sale"}
+    groups = defaultdict(list)
+    versions = {}
+    order_tokens = {}
+    order_sources = defaultdict(list)
+    summaries = {}
+    for r in rows:
+        store, dept, day, bucket = (r[k] for k in ("storeId", "departmentId", "day", "bucket"))
+        department = "待归属" if r["unassigned"] else r["departmentName"] or ("部门小计" if q["byDepartment"] else "整店")
+        name = stores.get(store, store) + " · " + department
+        g.scope = f'{name} · {day} · {"全天" if bucket == "day" else bucket}'
+        ref = r.get("metricRef") or digest([store, day, dept, bucket, r["unassigned"], r["version"]])
+        key = prefix + ref
+        g.version = r["source"] + " · " + r["version"]
+        versions[key] = g.version
+        source = "服务汇总 · " + ref
+        lines = details.get(ref, [])
+        money, time, orders, covered, expenses = [], [], [], [], []
+        quantities = defaultdict(list)
+        if grants.get("hours") is True:
+            for line in lines:
+                if line["kind"] != "hours" or line["seconds"] is None:
+                    continue
+                worker = g.aliases.setdefault((batch, line["workerRef"]), len(g.aliases) + 1)
+                def local(slot, field):
+                    dt = datetime.fromisoformat(slot[field].replace("Z", "+00:00"))
+                    return dt.astimezone(timezone(timedelta(hours=8))).strftime("%m-%d %H:%M:%S")
+                intervals = [f'{local(t,"start")} 至 {local(t,"end")}' for t in line["intervals"]]
+                label = "日结" if bucket == "day" else "时段交集"
+                time.append(g.node(key + ".worker." + line["reference"], f"员工 {worker} · {label}", "秒",
+                                   "record", value=line["seconds"], source=line["reference"], records=intervals))
+        if grants.get("sales") is True:
+            for line in lines:
+                if line["kind"] == "hours":
+                    continue
+                reference = line["reference"]
+                sale_id = key + ".sale." + reference
+                if line["kind"] == "business":
+                    if line["amount"] is not None:
+                        money.append(g.node(sale_id, "营业分组原行", "元", "record", value=line["amount"], source=reference))
+                    if line["orders"] is not None:
+                        orders.append(g.node(sale_id+".orders", "有效订单", "单", "record", value=line["orders"], source=reference))
+                    continue
+                label = " · ".join(v for v in (line["item"], line["spec"], line["channel"]) if v)
+                states = {"assigned":"已归属", "unresolved":"待归属", "pending":"待核单", "excluded":"单列",
+                          "conflict":"归属冲突"}
+                note = [states[line["status"]], line["orderRef"] or "未核单"]
+                sale = g.node(sale_id, label or "品项", "元", "record", value=line["amount"], source=reference, records=note)
+                money.append(sale)
+                if order_key(line):
+                    token = digest([store, day, *order_key(line)])
+                    order_tokens[sale] = token
+                    orders.append(sale)
+                    if not r["unassigned"]:
+                        order_sources[store, day].append(sale)
+                if line["unit"] and line["quantity"] not in (None, "--", ""):
+                    qty = g.node(sale_id+".quantity", label, line["unit"], "record", value=line["quantity"], source=reference)
+                    quantities[line["unit"]].append(qty)
+                    units = Decimal(line["quantity"])
+                    note.append(f'{units} {line["unit"]}')
+                    if units:
+                        mean = Decimal(line["amount"]) / units
+                        note.append(f'本行平均单价 · {units} × {mean} 元')
+                    item = costs.get((store, day, reference))
+                    if item:
+                        require(item["unit"] == line["unit"] and Decimal(item["netQuantity"]) == Decimal(line["quantity"]),
+                                "菜单与销售的计量不符")
+                        expenses.append(recipe(g, sale_id, line, item))
+                        covered.append(sale)
+        fields = {}
+        if r["sales"] is not None:
+            fields["sales"] = g.total(key+".sales", "营业额" if not q["byDepartment"] and bucket=="day" else "品项销售额",
+                                      "元", money, r["sales"], source)
+        if r["seconds"] is not None:
+            seconds = g.total(key+".seconds", "核实秒数", "秒", time, r["seconds"], source)
+            fields["hours"] = g.node(key+".hours", "实际投入", "工时", "hours", [seconds], seconds=r["seconds"])
+        if r["orders"] is not None:
+            if orders and orders[0] in order_tokens:
+                for sale in orders:
+                    g.nodes[sale]["key"] = order_tokens[sale]
+                fields["orders"] = g.node(key+".orders", "涉及订单", "单", "distinct", orders)
+                require(g.number(fields["orders"]) == r["orders"])
+            else:
+                fields["orders"] = g.total(key+".orders", "有效订单", "单", orders, r["orders"], source)
+        if covered:
+            revenue = g.node(key+".covered", "可计成本的销售", "元", "sum", covered)
+            expense = g.node(key+".cost", "配方成本", "元", "sum", expenses)
+            fields["profit"] = g.node(key+".profit", "可计配方毛利", "元", "subtract", [revenue, expense])
+        for unit, items in quantities.items():
+            fields["output."+unit] = g.node(key+".qty."+unit, "净出品", unit, "sum", items)
+        if ref in current and grants.get("sales") is True:
+            changes = []
+            for decision in current[ref]["decisions"]:
+                line = sales[decision["reference"]]
+                changes.append(g.node(key+".decision."+line["reference"], line["item"]+" · 本期判断", "元", "record",
+                                      value=line["amount"], source=line["reference"],
+                                      records=[decision["reason"], decision["counterexample"], *decision["basis"]]))
+            fields["adjusted"] = g.node(key+".adjusted", "本期判断后销售", "元", "sum", [fields["sales"], *changes])
+            require(g.number(fields["adjusted"]) == current[ref]["after"]["sales"])
+        valid = bool(r["seconds"] and not r["unknownPeople"] and not r["unassigned"] and bucket != "—")
+        metrics = list(fields.values())
+        for field, node in fields.items():
+            if field == "hours" or not valid:
+                continue
+            value = r.get(field+"PerHour")
+            if field in ("sales", "orders") and value is None:
+                continue
+            label = {"sales":"人时销售额", "orders":"人时单量", "profit":"人时配方毛利",
+                     "adjusted":"判断后人时销售额"}.get(field, "人时出品")
+            if field == "sales" and not q["byDepartment"] and bucket == "day":
+                label = "人时营业额"
+            unit = g.nodes[node]["unit"]+"/工时"
+            rate = g.node(node+".rate", label, unit, "divide", [node, fields["hours"]])
+            if value is not None:
+                require(g.number(rate).quantize(Decimal(".01"), rounding=ROUND_HALF_UP) == value,
+                        "服务比率与原始数值不符，复核版本或精度")
+            metrics.append(rate)
+            groups[store, dept, field].append((rate, fields["hours"], node, name, r))
+        g.rows.append(dict(period=prefix, day=day, scope=g.scope, metrics=metrics, partial=r["coverage"] != "complete"))
+    if q["byDepartment"] and grants.get("sales") is True:
+        for (store, day), sales_ids in order_sources.items():
+            if len({order_tokens[sale] for sale in sales_ids}) == len(sales_ids):
+                continue
+            g.scope = f'{stores.get(store, store)} · {day} · 已核部门'
+            g.version = batch
+            unique = g.node(prefix+digest([store, day, "orders"]), "跨部门去重单量", "单", "distinct", sales_ids)
+            g.rows.append(dict(period=prefix, day=day, scope=g.scope, metrics=[unique], partial=True))
+    batch_version = batch or digest(versions)
+    counts = Counter((row["storeId"], row["departmentId"]) for row in rows)
+    for (store, dept, field), entries in groups.items():
+        rate, _, _, name, _ = entries[0]
+        dates = q["startDate"] if q["startDate"] == q["endDate"] else q["startDate"]+" 至 "+q["endDate"]
+        g.scope = f'{name} · {dates}'
+        if (any(r["coverage"] != "complete" for _, _, _, _, r in entries)
+                or field == "profit" or len(entries) < counts[store, dept]):
+            g.scope += " · 已核实小计"
+        g.version = batch_version
+        base = prefix + digest([store, dept, field])
+        numerator = [item[2] for item in entries]
+        hours = [item[1] for item in entries]
+        if field == "orders" and q["grain"] != "day":
+            # Count distinct store/day/channel/head across time buckets only with all keys.
+            if not all(g.nodes[n]["op"] == "distinct" for n in numerator):
+                continue
+            numerator = [sale for n in numerator for sale in g.nodes[n]["inputs"]]
+            total = g.node(base+".sum", "去重订单", "单", "distinct", numerator)
+        else:
+            sample = g.nodes[numerator[0]]
+            total = g.node(base+".sum", sample["label"], sample["unit"], "sum", numerator)
+        duration = g.node(base+".hours", "实际投入", "工时", "hour_sum", hours)
+        result = g.node(base+".rate", g.nodes[rate]["label"], g.nodes[rate]["unit"], "divide", [total, duration])
+        summaries[store, dept, field] = result
+    by_department = defaultdict(list)
+    for key in summaries:
+        by_department[key[1:]].append(key)
+    for (department, field), included in by_department.items():
+        if len(included) < 2:
+            continue
+        direct = [g.nodes[summaries[k]]["inputs"] for k in included]
+        total_nodes, hours_nodes = zip(*direct)
+        base = prefix + digest(["combined", department, field])
+        g.scope = "同批授权门店 · " + ("整店" if department is None else next(
+            (r["departmentName"] or department for r in rows if r["departmentId"] == department), department))
+        g.version = batch_version
+        sample = g.nodes[total_nodes[0]]
+        total = g.node(base+".sum", sample["label"], sample["unit"], "sum", total_nodes)
+        hours = g.node(base+".hours", "实际投入", "工时", "sum", hours_nodes)
+        rate = g.nodes[summaries[included[0]]]
+        summaries["combined", department, field] = g.node(base+".rate", rate["label"], rate["unit"], "divide",
+                                                           [total, hours])
+    return summaries
+
+
+def build_evidence(facts: dict, analysis: dict) -> dict:
+    require(analyze(facts) == analysis, "资料或判断变化，请重新分析")
+    g = Graph()
+    summaries = period_graph(g, facts["current"], analysis["current"], "current.")
+    if "baseline" in facts:
+        prior = period_graph(g, facts["baseline"], analysis["baseline"], "baseline.")
+        for key in summaries.keys() & prior.keys():
+            new, old = summaries[key], prior[key]
+            g.scope = g.nodes[new]["scope"]
+            g.version = digest([g.nodes[new]["version"], g.nodes[old]["version"]])
+            if g.number(old) and "已核实小计" not in g.scope and "已核实小计" not in g.nodes[old]["scope"]:
+                diff = g.node(new+".difference", "较对照期变化", g.nodes[new]["unit"], "subtract", [new, old])
+                g.node(new+".growth", "增幅", "倍", "divide", [diff, old])
+    brief = facts.get("brief", {})
+    focus = brief.get("focus", {})
+    highlights = []
+    scopes = {k[:2] for k in summaries}
+    for (store, dept, field), result in summaries.items():
+        if focus and (store != focus["storeId"] or dept != focus.get("departmentId")):
+            continue
+        if not focus and len(scopes) > 1:
+            continue
+        alias = field + "_per_hour"
+        g.nodes[alias] = g.nodes[result]
+        highlights.append(alias)
+        if result+".growth" in g.nodes:
+            highlights.append(result+".growth")
+    if focus:
+        require(highlights, "选择的门店或部门没有可用人效")
+    for i, plan in enumerate(brief.get("parameters", [])):
+        require(plan["basis"] and plan["reason"] and plan["author"] and all(ref in g.nodes for ref in plan["basis"]))
+        g.scope = g.nodes[plan["basis"][0]]["scope"]
+        g.version = digest(plan)
+        highlights.append(g.node("plan."+str(i), "建议 · "+plan["label"], plan["unit"], "parameter",
+                                 plan["basis"], value=plan["value"], source=plan["author"], records=[plan["reason"]]))
+    for ref in brief.get("facts", []):
+        require(ref in g.nodes, f"判断缺少计算项 {ref}")
+    graph = dict(version=1, analysis=digest(analysis), nodes=g.nodes, rows=g.rows, highlights=highlights,
+                 brief={k: brief[k] for k in ("title", "action", "check", "facts", "gaps") if k in brief})
+    validate(graph)
+    return graph

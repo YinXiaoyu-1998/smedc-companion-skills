@@ -7,7 +7,7 @@ from decimal import Decimal, ROUND_HALF_UP
 import json
 from pathlib import Path
 
-from workforce import (AMOUNTS, COUNTS, EXTRA, RATES, InputError, decode, duration, metrics,
+from workforce import (AMOUNTS, COUNTS, EXTRA, RATES, InputError, decode, digest, duration, metrics,
                        payload, read_pages, require)
 
 
@@ -181,7 +181,7 @@ def period(block):
 
 def analyze(bundle):
     q, current, groups = period(bundle["current"])
-    result = {"current": current}
+    result = {"current": current, "inputFingerprint": digest(bundle)}
     if "baseline" in bundle:
         prior, baseline, previous = period(bundle["baseline"])
         require(all(q[k] == prior[k] for k in ("enterpriseKey", "byDepartment", "grain"))

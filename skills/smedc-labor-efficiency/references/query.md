@@ -80,3 +80,17 @@
 只在部门查询按需追加同级 decisions 数组。每个对象写本批 resultRef、待归属行的 metricRef 和 reference、同店同日同段目标的 targetRef、目标中已归属销售行引用数组 basis、判断理由 reason、反向核查 counterexample 和 match。只有 unresolved 可用。match 取 department，只有同规格、同单位并经业务核实的唯一对应才用 sku。规格不明时不做成本换算。每条销售只选一次，正式例外、冲突、排除和待核单据不得覆盖。
 
 结果 local.groups 给出各目标 before、after、deltaSales 和判断，pending 为未采用的待归属销售引用。核实销售行引用、渠道、数量与外卖单头。部门单量按店、日、渠道、单头去重，无可用单头不补订单比率。原汇总和本期结果分别保留，不叠加。只在本地保存必要的脱敏证据。
+
+## 可独立阅读的本地报告
+
+由 Agent 准备同一份输入。使用 `python3 scripts/report.py INPUT.json OUTPUT.html`，输出是单个离线 HTML，正文、图表和明细复用同一计算项。先核验当前身份和权限、取完整分页，再按交付对象裁剪。每个期间与 pages 同级可加 storeNames（仅实际可见的正式 UUID 对应店名）和 offline。默认只显示汇总，确认允许离线交付的类别才显式增加 `{"sales":true,"hours":true,"costs":true}` 的相应键。即使开启 hours，服务未返回明细仍只能看到汇总。需要在线鉴权的明细每次重新调用官方工具，不落地缓存。请勿在文案中包含个人信息、路径、凭据或未经批准的资料。
+
+顶层 brief 由 Agent 按经营证据撰写。下例是合成结构，各引用须实际存在。多店或多部门请在 focus 指定店和部门，整店 departmentId 为 null。若确需同一查询同部门跨店合计，可用 storeId 为 combined 的 focus。各批不拼接。
+
+```json
+{"title":"午市先保留高峰支援","action":"值班经理下次开餐前检查备料交接","check":"高峰按 {{sales_per_hour}} 对照，同时记录出餐时间和积单情况","facts":["sales_per_hour"],"focus":{"storeId":"00000000-0000-4000-8000-000000000011","departmentId":"00000000-0000-4000-8000-000000000021"},"parameters":[{"label":"试调时长","value":"30","unit":"分钟","author":"值班经理","reason":"按现有交接窗口试排","basis":["sales_per_hour"]}],"gaps":["高峰等餐时间待核"]}
+```
+
+facts 指定首页关键数字。正文中的数字用双大括号引用。可用名称包括 sales_per_hour、orders_per_hour、adjusted_per_hour（采用本期判断）、output.份_per_hour（单位跟随来源）、profit_per_hour 和 plan.0（首个建议参数）。建议参数标明作者、理由和对应依据。资料不足则只列可核实的部分，具体事实缺口可放在唯一的 gaps 数组中，文末默认收起。
+
+人时配方毛利只用有成本的销售行，分母取这些行所在组的实际工时。另行核实成本读取权限，按同一批正式门店和销售来源使用门店菜品准备程序生成的 v3 交接目录。每个期间可在 pages 同级加 menus 数组，每项写本批 resultRef、本次授权核验所得的 storeScope、正式 storeId、刚核对的 authorizationScope、fingerprint、asOf 和本地 directory。脚本校验授权范围、门店绑定、版本、文件摘要、原行引用和份量，不接受跨期模拟。缺相应授权时省略 menus 和 costs。不可将不完整的可计毛利视为全部经营利润。
