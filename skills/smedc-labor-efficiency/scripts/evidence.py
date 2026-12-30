@@ -67,6 +67,7 @@ class Graph:
     def __init__(self):
         self.nodes, self.rows, self.aliases = {}, [], {}
         self.scope = self.version = ""
+        self.gaps = set()
 
     def node(self, key, label, unit, op, inputs=(), *, value=None, source="", **fields):
         children = [self.nodes[k] for k in inputs]
@@ -92,7 +93,7 @@ class Graph:
         return key
 
 
-def read_costs(block, q, rows):
+def read_costs(block, q, rows, gaps):
     """Join the verified preparation receipt on store binding and original line hash."""
     costs = {}
     if not block.get("menus") or block.get("offline", {}).get("costs") is not True:
@@ -114,6 +115,9 @@ def read_costs(block, q, rows):
                 and manifest["source"] == "smedc" and manifest["asOf"] == entry["asOf"]
                 and {s["rules"] for s in manifest["sources"] if s["kind"] == "menuAnalysis"} == {"menu-relations.v3"},
                 "菜单门店、授权或版本变更")
+        if manifest.get("rulesVersion") != "menu-facts.v3":
+            gaps.add("配方交接清单需要按当前规则重新清洗，已保留销售和工时。")
+            continue
         partitions = set()
         for source in manifest["sources"]:
             if source["kind"] == "item_sales":
@@ -127,6 +131,9 @@ def read_costs(block, q, rows):
             for line in stream:
                 checksum.update(line)
                 item = decode(line)
+                if item.get("orderReconciliationGap"):
+                    gaps.add("部分订单尚未对平，相关毛利待核。")
+                    continue
                 if not item.get("nativeV3") or item.get("lineCost") is None:
                     continue
                 checksum_ref, _, row = item["ref"].partition("#")
@@ -183,7 +190,7 @@ def recipe(g, key, row, item):
 def period_graph(g, block, analysis, prefix, focus):
     q, rows, _, _ = read_pages(block["pages"])
     details = read_contributions(block)
-    costs = read_costs(block, q, rows)
+    costs = read_costs(block, q, rows, g.gaps)
     batch = payload(block["pages"][0]["response"]).get("resultRef")
     grants = block.get("offline", {})
     stores = block.get("storeNames", {})
@@ -539,6 +546,8 @@ def build_evidence(facts: dict, analysis: dict) -> dict:
         highlights.append(g.node("plan."+str(i), "建议 · "+plan["label"], plan["unit"], "parameter",
                                  plan["basis"], value=plan["value"], source=plan["author"], records=[plan["reason"]]))
     copy = {k: brief[k] for k in ("title", "action", "check", "facts", "gaps") if k in brief}
+    if g.gaps:
+        copy["gaps"] = [*copy.get("gaps", []), *sorted(g.gaps)]
     # A withheld comparison is a local writing gap. Keep all other evidence
     # available for review and tell the author which sentence needs replacing.
     def withheld(ref):

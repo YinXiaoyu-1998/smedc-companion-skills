@@ -190,18 +190,28 @@ def add_net_sales(data, results):
     summary["feeIncome"] = total([r for r in ledger if r["netCategory"] == "fee"], "income")
     summary["classifiedIncome"] = total([r for r in ledger if r["netCategory"] == "other"], "income")
     summary["otherIncome"] = summary["feeIncome"] + summary["classifiedIncome"]
-    receipt = summary["orderIncome"]
+    net_heads = [o for o in data["orders"] if o.get("netHead")]
+    receipt = (sum((number(o["dishIncome"]) for o in net_heads), D(0))
+               if net_heads and all(number(o.get("dishIncome")) is not None for o in net_heads) else None)
+    summary["orderIncome"] = receipt
     summary["reconciliationDifference"] = (receipt - summary["netIncome"] - summary["otherIncome"]
                                             if receipt is not None else None)
     results["unreconciledOrders"] = []
-    for o in data["orders"]:
-        if o["model"]:
-            income = number(o.get("dishIncome"))
-            delta = income - by_order[order_key(o)] if income is not None else None
-            if delta != 0:
-                results["unreconciledOrders"].append(dict(day=o["day"],ref=o.get("ref"),difference=delta))
-    if results["unreconciledOrders"]:
-        summary["netProfit"] = summary["retainedProfit"] = None
+    for o in net_heads:
+        income = number(o.get("dishIncome"))
+        delta = income - by_order[order_key(o)] if income is not None else None
+        if delta != 0:
+            results["unreconciledOrders"].append(dict(day=o["day"],ref=o.get("ref"),difference=delta))
+    bad_refs = {item["ref"] for item in results["unreconciledOrders"]}
+    for r in ledger:
+        if r.get("orderRef") in bad_refs:
+            r["orderReconciliationGap"] = True
+    if not ledger:
+        for key in ("netIncome","netRevenue","netExpense","retainedExpense","incomeAdjustment"):
+            summary[key] = None
+    if results["unreconciledOrders"] or not ledger:
+        for product in [summary,*results["products"],*results["netOnlyProducts"]]:
+            product["netProfit"] = product["retainedProfit"] = None
 
 
 def aggregate(data, days):

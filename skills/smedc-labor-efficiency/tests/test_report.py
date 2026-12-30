@@ -157,7 +157,7 @@ class ReportTests(unittest.TestCase):
                         attribution=dict(departmentId=HOT, status="assigned", basis="standard",version="v"*64))
             original = json.dumps(item).encode()
             (folder/"items.jsonl").write_bytes(original)
-            manifest = dict(storeScope="scope", authorizationScope="auth",
+            manifest = dict(rulesVersion="menu-facts.v3",storeScope="scope", authorizationScope="auth",
                             mode="observed",source="smedc",fingerprint="fingerprint",asOf=DAY,
                             sources=[dict(kind="menuAnalysis",rules="menu-relations.v3"),
                                      dict(kind="item_sales",directoryStoreId=STORE,storeScope="scope",enterpriseKey="demo",
@@ -175,6 +175,12 @@ class ReportTests(unittest.TestCase):
                 (folder/"manifest.json").write_text(json.dumps(invalid))
                 with self.assertRaises(ValueError):
                     build_evidence(facts, analyze(facts))
+            (folder/"manifest.json").write_text(json.dumps(manifest))
+            (folder/"manifest.json").write_text(json.dumps(dict(manifest,rulesVersion="menu-facts.v2")))
+            legacy = build_evidence(facts,analyze(facts))
+            self.assertNotIn("profit_per_hour",legacy["nodes"])
+            self.assertEqual(Decimal(legacy["nodes"]["sales_per_hour"]["value"]),100)
+            self.assertIn("重新清洗",legacy["brief"]["gaps"][0])
             (folder/"manifest.json").write_text(json.dumps(manifest))
             line = current["contributions"][0]["response"]["rows"][0]
             for update in (dict(orderRef="old"),dict(sku="02"),dict(spu="002"),

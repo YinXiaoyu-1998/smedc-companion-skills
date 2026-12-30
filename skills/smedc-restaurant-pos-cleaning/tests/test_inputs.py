@@ -878,6 +878,36 @@ class MixedInputTests(unittest.TestCase):
                 self.assertEqual(list(book["净销售调节"].values)[-1][10],-20)
                 book.close()
 
+    def test_order_difference_never_disappears_from_reconciliation(self):
+        with TemporaryDirectory() as root:
+            data = mixed_bundle(Path(root)/"diff")
+            data["orders"][0].update(status="difference", dishIncome="20")
+            facts = prepare(data, dict(POS,source="smedc"))
+            self.assertEqual(facts["summary"]["rows"], 0)
+            self.assertEqual(facts["summary"]["netIncome"], 19)
+            self.assertEqual(facts["summary"]["reconciliationDifference"], 1)
+            self.assertEqual(facts["unreconciledOrders"][0]["difference"], 1)
+            self.assertIsNone(facts["summary"]["netProfit"])
+
+    def test_unverified_rename_does_not_unlock_conversion_or_simulated_ingredients(self):
+        from prepare import simulation_index
+        with TemporaryDirectory() as tmp:
+            def swap(menu, card, item):
+                menu["facts"]["row"]["菜品名称"]="羊肉"
+                card["facts"]["dishName"]="羊肉"
+            data=mixed_bundle(Path(tmp)/"swap",swap)
+            facts=prepare(data,dict(POS,source="smedc"))
+            self.assertIsNone(data["items"][0]["ingredient"])
+            self.assertEqual(facts["summary"]["unassignedSaleIncome"],19)
+        snap=dict(sources=[dict(kind="store_cost_cards",hash="card")],
+            menus=[{"来源工作表":"菜品","菜品编码（SPUID）":"01","菜品编码（SKUID）":"S","规格名称":"小","菜品名称":"黄瓜"}],
+            cards=[{"菜品SPU编码":"01","菜品SKU编码":"S","菜品名称":"羊肉","菜品规格":"大","是否配置成本卡":"是",
+                    "菜品是否删除":"否","合计成本(含税)":"12","加工份数":"1","原始行号":"4","物品名称":"羊肉","是否主料":"是"}])
+        sale=dict(spu="01",spec="小",name="黄瓜",ingredient="旧主料")
+        simulation_index(snap,[])(sale)
+        self.assertIsNone(sale["ingredient"])
+        self.assertFalse(sale.get("simulationCard"))
+
     def test_rejected_recipe_supplies_no_ingredient(self):
         import trace_graph
         def change(menu, card, item):

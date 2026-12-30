@@ -599,11 +599,11 @@ def validate_sources(records, deps, part, coverage):
     _require(used == seen, "销售与资料引用不符")
 
 
-def same_recipe(name, spec, card_name, card_spec):
+def same_recipe(name, spec, card_name, card_spec, alias=None):
     def norm(value):
         return unicodedata.normalize("NFKC", value or "").strip()
     standard = {"", "--", "标准", "标准规格"}
-    return (not name or norm(name) == norm(card_name)) and (
+    return (not name or norm(name) == norm(card_name) or (alias and norm(alias) == norm(card_name))) and (
         {spec or "", card_spec or ""} <= standard or norm(spec) == norm(card_spec)
     )
 
@@ -661,7 +661,7 @@ def resolve_line_sources(item: dict, sources: dict) -> dict:
         dish_name = row.get("菜品名称") or row.get("dish_name")
         _require(item.get("menuUnit") == dish.get("menuUnit") and item["spec"] == dish.get("spec"),
                  "菜单规格或销售换算目标不符")
-        if not same_recipe(dish_name, dish.get("spec"), card["dishName"], card["spec"]):
+        if not same_recipe(dish_name, dish.get("spec"), card["dishName"], card["spec"], row.get("dish_alias")):
             # Older v3 producers could match recycled codes. Keep the sale and
             # rejected source, never the incompatible cost or conversion.
             return rejected()
@@ -775,8 +775,18 @@ def _items(base, part, records, coverage, heads):
                     signed = sold
                 _require(quantity == signed, "销售份数不符")
             obj.update(resolve_line_sources(obj, sources))
+            if obj["menuRef"] and row["订单分类"] == "店内销售":
+                dish = sources[obj["menuRef"]]["facts"]
+                raw = dish["row"]
+                name = dish.get("name") or raw.get("菜品名称") or raw.get("dish_name")
+                if not same_recipe(name, dish.get("spec"), row["品项名称"], row["规格"], raw.get("dish_alias")):
+                    # Recheck archived v3 artifacts generated before the server identity guard.
+                    obj.update(status="ambiguous", sku=None, storeCard=None, effectiveCost=None,
+                               unitConversion=None, lineCost=None, costStatus="identity_conflict",
+                               identityEvidence=dict(menu=dict(name=name,spec=dish.get("spec")),reason="identity_conflict"))
+                    sku = None
             card = obj["storeCard"]
-            related = {sku: sources[obj["menuRef"]]["facts"].get("row") or {}} if obj["menuRef"] else {}
+            related = {sku: sources[obj["menuRef"]]["facts"].get("row") or {}} if obj["menuRef"] and sku else {}
         else:
             _require((sku is not None) == (obj["status"] in {"matched", "period_uncertain"}), "SKU 关联状态冲突")
             if sku is not None:
@@ -879,7 +889,7 @@ def _items(base, part, records, coverage, heads):
                     "conversion", "unitConversion", "attribution", "orderMatch",
                     "orderStatus",
                     "status",
-                    "storeCard", "rejectedCard",
+                    "storeCard", "rejectedCard", "identityEvidence",
                     "estimate",
                     "cards",
                     "costStatus",

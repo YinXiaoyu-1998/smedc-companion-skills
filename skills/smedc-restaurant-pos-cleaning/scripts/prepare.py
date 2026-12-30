@@ -51,6 +51,7 @@ def simulation_index(snapshot, hq):
     version = next(v["hash"] for v in snapshot["sources"] if v["kind"] == "store_cost_cards")
 
     def apply(r):
+        r.update(ingredient=None, simulationCard=None)
         spu, spec = r["spu"], r["spec"]
         choices = []
         if not spu or spu == "--":
@@ -87,6 +88,10 @@ def simulation_index(snapshot, hq):
         materials = cards.get((spu, sku))
         if materials:
             row = materials[0]
+            if any(not read_smedc.same_recipe(menu.get("菜品名称") or r.get("name"), spec,
+                                               m.get("菜品名称"), m.get("菜品规格")) for m in materials):
+                r["costStatus"] = "recipe_identity_conflict"
+                return ""
             ingredients = [
                 dict(name=material["物品名称"], main=material.get("是否主料") == "是",
                      sourceRow=material["原始行号"], unit=material.get("成本单位"),
@@ -339,6 +344,10 @@ def prepare(data, scope, *, snapshot=None, hq=(), rules=None):
             segments = {r.get("segment") for r in parts[key] if r.get("segment")}
             o.setdefault("segment", next(iter(segments)) if len(segments) == 1 else None)
             o.update(reason=reason, model=not reason)
+            if data.get("schema")==3 and mode=="observed":
+                # The head is unique even if its reported amount disagrees.
+                eligible = len(batch)==1 and o.get("status") in ("difference","missing_items")
+                o["netHead"] = not reason or (eligible and not reject_head(dict(o,status="balanced"),parts[key],rules))
             unknown += int(not reason and o.get("package") is None)
     if unknown:
         alerts.append(f"{unknown} 桌的团购属性未完全确认。只按已证实的套餐排除。")
@@ -361,7 +370,9 @@ def prepare(data, scope, *, snapshot=None, hq=(), rules=None):
             r["reason"] = "无唯一订单"
         elif not summary_only and heads[key][0]["reason"]:
             r["reason"] = heads[key][0]["reason"]
-        if not r["reason"]:
+        head_gap = (len(heads[key])==1 and heads[key][0].get("netHead") and not heads[key][0]["model"]
+                    and r["reason"] == heads[key][0]["reason"] and r["orderStatus"] == "matched")
+        if not r["reason"] or head_gap:
             identity_reason = r.get("snapshotIdentityReason", "") if apply else (
                 "菜品身份或历史规格待核" if not r.get("sku") or r.get("status") != "matched" else ""
             )
@@ -384,6 +395,10 @@ def prepare(data, scope, *, snapshot=None, hq=(), rules=None):
                         r["netCategory"] = "pending" if identity_reason else "sku"
                     if r["reason"] and r["netCategory"] == "sku":
                         r["cost"], r["costReason"] = select_cost(r, mode, pos, conversions)
+            if head_gap:
+                r["reason"] = heads[key][0]["reason"]
+                if r.get("netCategory")=="sku":
+                    r["cost"], r["costReason"] = select_cost(r, mode, pos, conversions)
             r["reason"] = r["reason"] or identity_reason
         if not r["reason"] and not standard and (r["price"] is None or r["price"] <= 0 or r["qty"] <= 0):
             r["reason"] = "无有效单价或销量"

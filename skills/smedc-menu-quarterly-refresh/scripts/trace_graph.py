@@ -36,6 +36,8 @@ def compact(data, facts):
         return keys[k]
 
     products = {p["id"]:i for i,p in enumerate(facts["products"])}
+    for i,p in enumerate(facts.get("netOnlyProducts", []), len(products)):
+        products[p["id"]] = i
     def provenance(r):
         conversion = r.get("unitConversion") or {}
         return dict(conversion=conversion.get("factor"), evidence=conversion.get("evidence"),
@@ -58,7 +60,7 @@ def compact(data, facts):
             if r.get("netEvent"):
                 excluded[-1].append(dict(
                     product=products.get(r.get("netProduct")), category=r["netCategory"],
-                    order=heads.get((r["day"],r["number"])), event=r["netEvent"],
+                    order=heads.get((r["day"],r["number"])), orderRef=r.get("orderRef"), event=r["netEvent"],
                     quantity=r["netQuantity"], sales=r.get("netRevenue"), cost=r.get("netExpense"),
                     card=card(r), **provenance(r),
                 ))
@@ -86,7 +88,7 @@ def compact(data, facts):
     if facts["summary"]["orders"] is not None and len(orders)!=facts["summary"]["orders"]:
         raise ValueError("有效桌数不一致")
     return dict(version=VERSION,fingerprint=facts["fingerprint"],hashes=hashes,orders=orders,
-                lines=lines,excluded=excluded,cards=cards,ids=list(products))
+                lines=lines,excluded=excluded,cards=cards,ids=[p["id"] for p in facts["products"]])
 
 
 def read_index(path, facts, receipt):
@@ -123,7 +125,7 @@ def assets(facts):
         return "", "", ""
     folder=ROOT/"assets"
     projection = {k:facts.get(k) for k in ("store","start","end","costDate","mode","summary","products","abc",
-                                          "sectionSamples","bands","sections","_trace","_decision","_targets","unreconciledOrders")}
+                                          "sectionSamples","bands","sections","_trace","_decision","_targets","unreconciledOrders","netOnlyProducts")}
     projection["products"]=[{k:v for k,v in p.items() if k not in ("roleEvidence","unitConversion")} for p in facts["products"]]
     payload=json.dumps(projection,ensure_ascii=False,separators=(",",":"),allow_nan=False,
                        default=lambda v:float(v) if isinstance(v,Decimal) else str(v))
@@ -132,12 +134,14 @@ def assets(facts):
     panel="""<div class="drill-tools"><button type="button" data-trace="index">查看计算与原始记录 ↗</button></div>
 <dialog id="trace-panel" aria-label="数字溯源"><div class="trace-bar"><button type="button" id="trace-back">‹ 返回</button><b>数字溯源</b><button type="button" id="trace-close">关闭 ×</button></div><div id="trace-view"></div></dialog>"""
     s = facts["summary"]
-    if "netIncome" in s:
+    if "netIncome" in s and facts.get("rulesVersion")=="menu-facts.v3":
         from html import escape
         values = [("净销量", "netQty", s.get("netUnit") or ""), ("净收入","netIncome","元"),
                   ("退菜冲减成本时贡献","netProfit","元"), ("退菜不退料时贡献","retainedProfit","元")]
         text = "　".join(f"{label} {s[k]:,.2f} {u}" for label,k,u in values
                         if s.get(k) is not None and (k != "retainedProfit" or s[k] != s.get("netProfit")))
+        if s.get("netIncome") is None:
+            text = "没有已核菜品净收入"
         panel = (f'<p>菜单结构按正价堂食单点分析，退赠另计。</p>'
                  f'<button type="button" data-trace="net">{escape(text)}　查看调节明细 ↗</button>') + panel
     return (folder/"trace.css").read_text(),js,panel
