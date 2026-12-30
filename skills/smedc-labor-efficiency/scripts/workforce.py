@@ -86,6 +86,10 @@ def metrics(row, total=False):
             require(all(type(basis[k]) is int and basis[k] >= 0 for k in counts)
                     and type(basis["numerator"]) in (int, Decimal))
             result["rateBases"][metric] = {key: basis[key] for key in ("numerator", *counts)}
+            reasons = basis.get("excludedReasons", [])
+            require(isinstance(reasons, list) and all(isinstance(reason, str) for reason in reasons))
+            if reasons:
+                result["rateBases"][metric]["excludedReasons"] = reasons
     return result
 
 

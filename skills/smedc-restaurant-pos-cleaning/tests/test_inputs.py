@@ -837,8 +837,8 @@ class MixedInputTests(unittest.TestCase):
             self.assertEqual(facts["summary"]["otherIncome"],2)
 
     def test_v3_signed_return_once_and_legacy_income(self):
-        for version, exported, expected in [(3, "20", 80), (3, "-20", 80), (2, "20", 120)]:
-            with self.subTest(version=version, exported=exported), TemporaryDirectory() as folder:
+        for version, exported, expected, event in [(3, "20", 80, "退菜"), (3, "-20", 80, "退菜"), (2, "20", 120, "退菜"), (3, "20", 80, "退款")]:
+            with self.subTest(version=version, exported=exported, event=event), TemporaryDirectory() as folder:
                 base = Path(folder)/"input"
                 if version == 3:
                     mixed_bundle(base)
@@ -851,7 +851,7 @@ class MixedInputTests(unittest.TestCase):
                 with path.open(encoding="utf-8-sig") as stream:
                     sale = next(csv.DictReader(stream))
                 sale.update({"销售金额(元)":"100", "品项收入(元)":"100"})
-                refund = {**sale, "原始行号":"5", "销售方式":"退菜", "销售数量":"1", "退菜数量":"1",
+                refund = {**sale, "原始行号":"5", "销售方式":event, "销售数量":"1", "退菜数量":"1",
                           "销售金额(元)":exported, "品项收入(元)":exported}
                 csv_file(path, [list(sale), list(sale.values()), list(refund.values())])
                 digest = sha(path.read_bytes())
@@ -863,7 +863,7 @@ class MixedInputTests(unittest.TestCase):
                 source = next(f for f in records[0]["files"] if f["dataset"] == "item_sales")
                 source.update(hash=digest, rows=2, bytes=part["byteSize"])
                 groups["item"]["reference"] = digest+"#4"
-                records.append(dict(groups["item"], reference=digest+"#5", quantity="-1", lineCost="-3"))
+                records.append(dict(groups["item"], reference=digest+"#5", quantity="0" if event=="退款" else "-1", lineCost="0" if event=="退款" else "-3"))
                 order = groups["order"]
                 order["itemIncome"] = order["candidates"][0]["dishIncome"] = str(expected)
                 groups["quality"].update(itemRows=2, sourceHash=sha(dump([digest,"a"*64]).encode()))
@@ -876,7 +876,10 @@ class MixedInputTests(unittest.TestCase):
                     self.assertEqual(sum(Decimal(r[field]) for r in data["items"]), expected)
                 facts = prepare(data, dict(POS, source="smedc"))
                 self.assertEqual(facts["summary"]["orderIncome"], expected)
-                if version == 3:
+                if event == "退款":
+                    for row in (facts["summary"],facts["products"][0]):
+                        self.assertEqual((row["netQty"],row["netIncome"],row["netExpense"],row["netProfit"]),(2,80,6,74))
+                elif version == 3:
                     for row in (facts["summary"],facts["products"][0]):
                         self.assertEqual((row["netQty"],row["netIncome"],row["netExpense"]),(1,80,3))
                         self.assertEqual((row["netProfit"],row["retainedProfit"]),(77,74))

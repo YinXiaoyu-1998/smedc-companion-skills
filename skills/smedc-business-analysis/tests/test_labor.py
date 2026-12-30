@@ -111,7 +111,7 @@ class TestLabor(unittest.TestCase):
             for record in [response["rows"][0], response["totals"]]:
                 record.update(sales=1200, orders=2, people=1, seconds=14400, salesPerHour=100,
                               ordersPerHour=0.25, salesPerPerson=400, ordersPerPerson=1,
-                              rateBases={k: dict(numerator=v, seconds=14400, people=1, units=1, excludedUnits=1,
+                              rateBases={k: dict(numerator=v, seconds=14400, people=1, units=1, excludedUnits=1, excludedReasons=["zero_hours"],
                                                  privateName="must-not-leak") for k,v in [("sales",400), ("orders",1)]})
         for mode in ["weekly", "monthly"]:
             with tempfile.TemporaryDirectory() as root:
@@ -123,6 +123,7 @@ class TestLabor(unittest.TestCase):
                     self.assertEqual(record["sales"], 1200)
                     for field in ("sales", "orders"):
                         base = record["rateBases"][field]
+                        self.assertEqual(base["excludedReasons"], ["zero_hours"])
                         self.assertEqual(record[field+"PerHour"], base["numerator"]*3600/base["seconds"])
                         self.assertEqual(record[field+"PerPerson"], base["numerator"]/base["people"])
 

@@ -1029,7 +1029,8 @@
       const basis = row.rateBases?.[n];
       const rate = byHour || byPerson;
       const inputs = rate && rateInputs(row, n, field);
-      const cohort = rate && basis ? ' · 纳入 ' + basis.units + ' 项，排除 ' + basis.excludedUnits + ' 项' : '';
+      const cohort = rate && basis ? ' · 纳入 ' + basis.units + ' 项，排除 ' + basis.excludedUnits + ' 项' +
+        (basis.excludedReasons?.length ? '（' + basis.excludedReasons.map(k=>warnings[k] || k).join('、') + '）' : '') : '';
       const formula = rate && !inputs ? '服务未提供可复算的纳入范围' : rate ?
         value(inputs, n, n === 'sales' ? '纳入销售额（元）' : '纳入订单', inputs[n], scope+cohort) +
         (byHour ? ' × 3,600 ÷ ' : ' ÷ ') +

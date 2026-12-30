@@ -66,6 +66,11 @@ def metrics(row, fields):
                     or type(basis["numerator"]) not in (int, Decimal)):
                 raise ValueError("Invalid labor rate inputs")
             output["rateBases"][field] = {k: basis[k] for k in ("numerator", *counts)}
+            reasons = basis.get("excludedReasons", [])
+            if not isinstance(reasons, list) or not all(isinstance(reason, str) for reason in reasons):
+                raise ValueError("Invalid labor exclusion")
+            if reasons:
+                output["rateBases"][field]["excludedReasons"] = reasons
     return output
 
 

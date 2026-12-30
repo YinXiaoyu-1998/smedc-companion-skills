@@ -713,7 +713,7 @@ def _items(base, part, records, coverage, heads):
         sales, income = row["销售金额(元)"], row["品项收入(元)"]
         # V3 uses the same signed amounts for order reconciliation and the
         # local sales ledger. Some exports already carry the refund sign.
-        if v3 and row["销售方式"] == "退菜":
+        if v3 and row["销售方式"] in ("退菜", "退款"):
             sales, income = (str(-abs(_number(value))) for value in (sales, income))
         if row["订单分类"] == "店内销售" and not (v3 and obj["orderMatch"]["packageHeader"]):
             order_incomes[number] += _number(income)
@@ -760,7 +760,9 @@ def _items(base, part, records, coverage, heads):
             quantity = _number(obj["quantity"]) if obj["quantity"] is not None else None
             if quantity is not None:
                 sold = _number(row["销售数量"]) if row["销售数量"] not in ("", "--") else None
-                if row["销售方式"] == "退菜":
+                if row["销售方式"] == "退款":
+                    signed = Decimal(0)
+                elif row["销售方式"] == "退菜":
                     signed = -abs(sold or _number(row["退菜数量"]))
                 elif row["赠送数量"] not in ("", "--") and _number(row["赠送数量"]) > 0:
                     signed = _number(row["赠送数量"])
