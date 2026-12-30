@@ -198,6 +198,7 @@ def period_graph(g, block, analysis, prefix, focus):
     order_tokens = {}
     order_sources = defaultdict(list)
     output_units = defaultdict(set)
+    blocked_profit, returns = set(), set()
     if grants.get("sales") is True:
         for r in rows:
             for line in details.get(r.get("metricRef"), []):
@@ -215,6 +216,7 @@ def period_graph(g, block, analysis, prefix, focus):
         source = "服务汇总 · " + ref
         lines = details.get(ref, [])
         money, time, orders, covered, expenses = [], [], [], [], []
+        chargebacks, return_costs = [], []
         quantities = defaultdict(list)
         if grants.get("hours") is True:
             for line in lines:
@@ -255,6 +257,16 @@ def period_graph(g, block, analysis, prefix, focus):
                     orders.append(sale)
                     if not r["unassigned"]:
                         order_sources[store, day].append(sale)
+                item = costs.get((store, day, reference))
+                counted = bool(item and line["unit"] and line.get("quantity") not in (None, "--", "")
+                               and line.get("income") not in (None, "", "--") and matches_recipe(line, item))
+                negative = (Decimal(line.get("income") or "0") < 0 or Decimal(line["amount"]) < 0
+                            or (line["quantity"] not in (None, "", "--") and Decimal(line["quantity"]) < 0))
+                if negative and not counted and block.get("menus") and grants.get("costs") is True:
+                    chargebacks.append(g.node(sale_id+".unmatched", label+" · 冲销待核", "元", "record",
+                        value=line["income"] if line.get("income") is not None else line["amount"],
+                        source=reference, records=["品项收入" if line.get("income") is not None else "销售额", *note]))
+                    blocked_profit.update(((store, dept), ("combined", dept)))
                 if line["unit"] and line["quantity"] not in (None, "--", ""):
                     qty = g.node(sale_id+".quantity", label, line["unit"], "record", value=line["quantity"], source=reference)
                     quantities[line["unit"]].append(qty)
@@ -263,11 +275,13 @@ def period_graph(g, block, analysis, prefix, focus):
                     if units:
                         mean = Decimal(line["amount"]) / units
                         note.append(f'本行平均单价 · {units} × {mean} 元')
-                    item = costs.get((store, day, reference))
-                    if item and not matches_recipe(line, item):
+                    if item and not counted:
                         note.append("单头、归属、配方或换算未核齐，仅保留销售")
-                    elif item and line.get("income") not in (None, "", "--"):
+                    elif counted:
                         expenses.append(recipe(g, sale_id, line, item))
+                        if units < 0:
+                            returns.update(((store, dept), ("combined", dept)))
+                            return_costs.append(expenses[-1])
                         # Income is the signed item receipt. Sales amount stays
                         # on the independent productivity chain above.
                         covered.append(g.node(sale_id+".income", label+" · 品项收入", "元", "record",
@@ -288,10 +302,15 @@ def period_graph(g, block, analysis, prefix, focus):
                 require(g.number(fields["orders"]) == r["orders"])
             else:
                 fields["orders"] = g.total(key+".orders", "有效订单", "单", orders, r["orders"], source)
-        if covered:
+        if covered and not chargebacks:
             revenue = g.node(key+".covered", "有配方成本的品项收入", "元", "sum", covered)
             expense = g.node(key+".cost", "配方成本", "元", "sum", expenses)
-            fields["profit"] = g.node(key+".profit", "可计配方毛利", "元", "subtract", [revenue, expense])
+            fields["profit"] = g.node(key+".profit", "配方毛利（退菜冲减成本）" if return_costs else "可计配方毛利",
+                                      "元", "subtract", [revenue, expense])
+            if return_costs:
+                credit = g.node(key+".credit", "退菜对应的负成本", "元", "sum", return_costs)
+                kept = g.node(key+".kept", "已耗料成本", "元", "subtract", [expense, credit])
+                fields["retained"] = g.node(key+".retained", "配方毛利（已耗料）", "元", "subtract", [revenue, kept])
         # An empty, fully retrieved contribution page is evidence of zero.
         # Missing detail or an unknown unit/quantity is not.
         known_output = ref in details and all(
@@ -312,7 +331,7 @@ def period_graph(g, block, analysis, prefix, focus):
                                       records=[decision["reason"], decision["counterexample"], *support]))
             fields["adjusted"] = g.node(key+".adjusted", "本期判断后销售", "元", "sum", [fields["sales"], *changes])
             require(g.number(fields["adjusted"]) == current[ref]["after"]["sales"])
-        metrics = list(fields.values())
+        metrics = list(fields.values()) + chargebacks
         bar = None
         for field, label, unit in (("sales","销售额","元"),("orders","单量","单")):
             status = r.get("metricCoverage", {}).get(field)
@@ -335,6 +354,10 @@ def period_graph(g, block, analysis, prefix, focus):
                     continue
             label = {"sales":"人时销售额", "orders":"人时单量", "profit":"人时配方毛利",
                      "adjusted":"判断后人时销售额"}.get(field, "人时出品")
+            if field == "profit" and return_costs:
+                label = "人时配方毛利（退菜冲减成本）"
+            if field == "retained":
+                label = "人时配方毛利（已耗料）"
             if field == "sales" and not q["byDepartment"] and bucket == "day":
                 label = "人时营业额"
             unit = g.nodes[node]["unit"]+"/工时"
@@ -375,6 +398,12 @@ def period_graph(g, block, analysis, prefix, focus):
     if len(stores_in_result) > 1:
         for (store, dept, field), entries in list(groups.items()):
             groups["combined", dept, field].extend(entries)
+    for store, dept in returns:
+        # Non-return cells contribute identically to both scenarios.
+        retained = {cell_ref(e[4]):e for e in groups.get((store,dept,"retained"), [])}
+        pooled = [retained.get(cell_ref(e[4]),e) for e in groups.get((store,dept,"profit"), [])]
+        if pooled:
+            groups[store,dept,"retained"] = pooled
     periods = {}
     batch_version = batch or digest(versions)
     dates = q["startDate"] if q["startDate"] == q["endDate"] else q["startDate"]+" 至 "+q["endDate"]
@@ -383,6 +412,8 @@ def period_graph(g, block, analysis, prefix, focus):
         window = "全天"
     for key, entries in groups.items():
         store, dept, field = key
+        if field in ("profit","retained") and (store,dept) in blocked_profit:
+            continue
         if field.startswith("output.") and len(entries) != len(groups[store, dept, "sales"]):
             continue
         name = entries[0][3]
@@ -396,9 +427,9 @@ def period_graph(g, block, analysis, prefix, focus):
         visible_scope = stores_in_result if store == "combined" else {store}
         observed = {(r["storeId"], r["day"]) for r in scope_rows[store, dept]}
         missing_days = any((s, day) not in observed for s in visible_scope for day in analysis["versions"][s])
-        partial = (missing_days or field == "profit" or len(cells) < len(scope_rows[store, dept])
+        partial = (missing_days or field in ("profit","retained") or len(cells) < len(scope_rows[store, dept])
                    or any(e[4]["coverage"] != "complete" for e in entries))
-        periods[key] = dict(cells=cells, scope=scope, partial=partial, version=batch_version,
+        periods[key] = dict(has_returns=(store,dept) in returns, cells=cells, scope=scope, partial=partial, version=batch_version,
                             stores={s: stores.get(s, s) for s in sorted(visible_scope)},
                             base=prefix + digest([*key, window]))
     return periods
@@ -444,6 +475,8 @@ def summarize(g, period, field, common=None):
                 "人效比较的纳入金额、单量或秒数与分析不一致")
     rate = g.nodes[entries[0][0]]
     label = "判断后人时销售额" if field == "adjusted" else rate["label"]
+    if period["has_returns"] and field in ("profit","retained"):
+        label = "人时配方毛利（退菜冲减成本）" if field == "profit" else "人时配方毛利（已耗料）"
     return g.node(base+".rate", label, rate["unit"], "divide", [total, hours], records=records)
 
 
@@ -509,7 +542,7 @@ def build_evidence(facts: dict, analysis: dict) -> dict:
     # A withheld comparison is a local writing gap. Keep all other evidence
     # available for review and tell the author which sentence needs replacing.
     def withheld(ref):
-        return ref not in g.nodes and re.fullmatch(r"(sales|orders|profit|adjusted)_per_hour(\.growth)?", ref)
+        return ref not in g.nodes and re.fullmatch(r"(sales|orders|profit|retained|adjusted)_per_hour(\.growth)?", ref)
     if "facts" in copy:
         copy["facts"] = [ref for ref in copy["facts"] if not withheld(ref)]
         require(all(ref in g.nodes for ref in copy["facts"]), "判断缺少计算项")

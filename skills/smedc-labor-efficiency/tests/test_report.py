@@ -193,6 +193,17 @@ class ReportTests(unittest.TestCase):
                 self.assertEqual(Decimal(checked["nodes"]["sales_per_hour"]["value"]),100)
             (folder/"manifest.json").write_text(json.dumps(manifest))
             (folder/"items.jsonl").write_bytes(original)
+            for unit in ("份", None):
+                negative = deepcopy(facts)
+                batch = negative["current"]
+                cr = batch["contributions"][0]["response"]
+                cr["rows"].append(dict(sale("b"*64+"#5",-20,"A",qty="-2"), income="-20",unit=unit))
+                cr["subtotal"]["sales"] = cr["total"]["sales"] = 80
+                batch["pages"][0]["response"]["rows"][0].update(sales=80,salesPerHour=80)
+                graph=build_evidence(negative,analyze(negative))
+                self.assertEqual(Decimal(graph["nodes"]["sales_per_hour"]["value"]),80)
+                self.assertNotIn("profit_per_hour",graph["nodes"])
+                self.assertTrue(any(n["value"]=="-20" and "冲销待核" in n["label"] for n in graph["nodes"].values()))
             line["income"] = None
             graph = build_evidence(facts, analyze(facts))
             self.assertNotIn("profit_per_hour", graph["nodes"])
