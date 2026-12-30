@@ -89,3 +89,39 @@ class DecisionTests(unittest.TestCase):
                 read_contributions(bad)
         with self.assertRaises(ValueError):
             apply_decisions(dict(pages=data["pages"]), [d])
+
+    def test_other_day_same_store_is_evidence_only(self):
+        from test_analysis import DAY, OTHER, STORE
+        rows = [row(day="2026-12-21", departmentId=HOT, sales=800, orders=1, hours=8),
+                row(day=DAY, departmentId=HOT, sales=0, orders=0, hours=2),
+                row(day=DAY, unassigned=True, sales=40, orders=1, hours=1)]
+        data = v2(rows, {"group-0":[sale("prior",800,"old")],"group-1":[],
+                         "group-2":[sale("today",40,"new",None)]})
+        prior, target, source = data["pages"][0]["response"]["rows"]
+        choice = dict(resultRef=BATCH, metricRef=source["metricRef"], reference="today",
+                      targetRef=target["metricRef"], basis=["prior"], reason="同店档口未变",
+                      counterexample="核对两个营业日的营业品类", match="department")
+        result = apply_decisions(data, [choice])
+        self.assertEqual(result["groups"][0]["after"], dict(sales=40, orders=1, salesPerHour=20, ordersPerHour=0.5))
+        self.assertEqual(result["groups"][0]["decisions"][0]["evidence"][0]["day"], "2026-12-21")
+        with self.assertRaises(ValueError):
+            apply_decisions(data, [{**choice, "targetRef": prior["metricRef"]}])
+        prior["storeId"] = OTHER
+        for page in [*data["pages"], *data["contributions"]]:
+            page["request"]["storeIds"] = [STORE, OTHER]
+        data["pages"][0]["response"]["rows"].extend([
+            dict(prior,storeId=STORE,metricRef="store-prior"), dict(target,storeId=OTHER,metricRef="other-today")])
+        data["pages"][0]["response"]["totals"].update(storeDays=4)
+        with self.assertRaisesRegex(ValueError, "同店"):
+            apply_decisions(data, [choice])
+
+    def test_refund_sign_is_not_applied_twice(self):
+        data, d = example()
+        data["pages"][0]["response"]["rows"][1].update(sales=-10,orders=0)
+        response = data["contributions"][1]["response"]
+        response["rows"][0].update(amount="-10", quantity="-1", orderCounted=False)
+        response["total"].update(sales=-10, orders=0)
+        response["subtotal"].update(sales=-10, orders=0)
+        trial = apply_decisions(data, [d])["groups"][0]
+        self.assertEqual(trial["deltaSales"], -10)
+        self.assertEqual(trial["after"]["salesPerHour"], 15)

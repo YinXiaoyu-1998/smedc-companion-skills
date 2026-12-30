@@ -77,7 +77,7 @@
 
 官方 launcher 达到 0.41.0 且服务和工具发现均支持时，汇总 request 加 `"version":2`。旧版只取汇总。按需要选择 `rows[].metricRef`，原 request 去掉 version、cursor，改 `action:"labor_contributions"`，加当前 `resultRef` 和所选 `metricRef`，逐页追加新游标。将各页的 request 和 response 依次写入与 pages 同级的 contributions 数组。每项取全，验合计和去重。员工明细只在授权成立时可用。无权限时停在可读汇总，禁止从名单或历史文件补人。身份、权限或资料变化后丢弃整批重查。
 
-只在部门查询按需追加同级 decisions 数组。每个对象写本批 resultRef、待归属行的 metricRef 和 reference、同店同日同段目标的 targetRef、目标中已归属销售行引用数组 basis、判断理由 reason、反向核查 counterexample 和 match。只有 unresolved 可用。match 取 department，只有同规格、同单位并经业务核实的唯一对应才用 sku。规格不明时不做成本换算。每条销售只选一次，正式例外、冲突、排除和待核单据不得覆盖。
+只在部门查询按需追加同级 decisions 数组。每个对象写本批 resultRef、待归属行的 metricRef 和 reference、同店同日同段目标的 targetRef、同批同店已归属目标部门的销售行引用数组 basis（可跨营业日或餐段佐证，只移动本行，佐证金额和工时不随之移动）、判断理由 reason、反向核查 counterexample 和 match。只有 unresolved 可用。match 取 department，只有同规格、同单位并经业务核实的唯一对应才用 sku。规格不明时不做成本换算。每条销售只选一次，正式例外、冲突、排除和待核单据不得覆盖。
 
 结果 local.groups 给出各目标 before、after、deltaSales 和判断，pending 为未采用的待归属销售引用。核实销售行引用、渠道、数量与外卖单头。部门单量按店、日、渠道、单头去重，无可用单头不补订单比率。原汇总和本期结果分别保留，不叠加。只在本地保存必要的脱敏证据。
 

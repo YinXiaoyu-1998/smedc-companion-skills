@@ -250,9 +250,11 @@ def period_graph(g, block, analysis, prefix):
             changes = []
             for decision in current[ref]["decisions"]:
                 line = sales[decision["reference"]]
+                support = [f'{e["day"]} · {e["bucket"]} · {e["reference"]} · {e["version"]}'
+                           for e in decision["evidence"]]
                 changes.append(g.node(key+".decision."+line["reference"], line["item"]+" · 本期判断", "元", "record",
                                       value=line["amount"], source=line["reference"],
-                                      records=[decision["reason"], decision["counterexample"], *decision["basis"]]))
+                                      records=[decision["reason"], decision["counterexample"], *support]))
             fields["adjusted"] = g.node(key+".adjusted", "本期判断后销售", "元", "sum", [fields["sales"], *changes])
             require(g.number(fields["adjusted"]) == current[ref]["after"]["sales"])
         valid = bool(r["seconds"] and not r["unknownPeople"] and not r["unassigned"] and bucket != "—")

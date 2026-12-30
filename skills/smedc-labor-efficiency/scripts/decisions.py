@@ -34,15 +34,23 @@ def apply_decisions(facts, decisions):
         require(all(isinstance(decision[k], str) and decision[k].strip() for k in ("reason", "counterexample"))
                 and decision["match"] in ("department", "sku")
                 and isinstance(decision["basis"], list) and decision["basis"], "请记录证据与反向核查")
+        evidence = []
+        # Confirmation may come from another daypart in this same query.
+        # Only the pending sale moves, never the confirming line or its hours.
         for basis in decision["basis"]:
-            require(basis in sales and sales[basis][0] == dest and sales[basis][1]["status"] == "assigned",
-                    "只可引用同店同段已归属目标的销售证据")
-            candidate = sales[basis][1]
+            require(basis in sales, "未取得指定销售证据")
+            basis_ref, candidate = sales[basis]
+            related = by_ref[basis_ref]
+            require(candidate["status"] == "assigned" and related["storeId"] == target["storeId"]
+                    and related["departmentId"] == candidate["departmentId"] == target["departmentId"],
+                    "只可引用同批同店已归属目标部门的销售证据")
+            evidence.append(dict(reference=basis, metricRef=basis_ref, day=related["day"],
+                                 bucket=related["bucket"], version=related["version"]))
             if decision["match"] == "sku":
                 require(all(line.get(k) and line[k] == candidate.get(k) for k in ("unit", "spec"))
                         and candidate.get("code"), "规格、单位或商品身份待核，可只判部门")
-        targets[dest].append({k: decision[k] for k in
-                              ("reference", "reason", "counterexample", "basis", "match")})
+        choice = {k: decision[k] for k in ("reference", "reason", "counterexample", "basis", "match")}
+        targets[dest].append(dict(choice, evidence=evidence))
         unresolved.remove(key)
     groups = []
     for ref, choices in targets.items():
@@ -50,9 +58,9 @@ def apply_decisions(facts, decisions):
         new = [sales[d["reference"]][1] for d in choices]
         delta = sum(amount(line["amount"]) for line in new)
         revenue = row["sales"] + delta
-        existing = [line for line in details[ref] if line["kind"] == "sale"]
+        existing = [line for line in details.get(ref, []) if line["kind"] == "sale"]
         orders = None
-        if row["orders"] is not None and all(order_key(line) for line in new):
+        if ref in details and row["orders"] is not None and all(order_key(line) for line in new):
             orders = len({order_key(line) for line in existing + new if order_key(line)})
         before = {k: row[k] for k in ("sales", "orders", "salesPerHour", "ordersPerHour")}
         after = dict(sales=revenue, orders=orders, salesPerHour=rate(revenue, row), ordersPerHour=rate(orders, row))
