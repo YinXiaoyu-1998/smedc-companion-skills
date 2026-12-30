@@ -112,6 +112,12 @@ def read_costs(block, q, rows):
                 and manifest["source"] == "smedc" and manifest["asOf"] == entry["asOf"]
                 and {s["rules"] for s in manifest["sources"] if s["kind"] == "menuAnalysis"} == {"menu-relations.v3"},
                 "菜单门店、授权或版本变更")
+        partitions = set()
+        for source in manifest["sources"]:
+            if source["kind"] == "item_sales":
+                require((source["enterpriseKey"], source["directoryStoreId"], source["storeScope"])
+                        == (q["enterpriseKey"], store, scope), "配方所属企业或正式门店不符")
+                partitions.add((source["day"], source["hash"]))
         path = base / "items.jsonl"
         require(not path.is_symlink())
         checksum = sha256()
@@ -121,6 +127,8 @@ def read_costs(block, q, rows):
                 item = decode(line)
                 if not item.get("nativeV3") or item.get("lineCost") is None:
                     continue
+                checksum_ref, _, row = item["ref"].partition("#")
+                require((item["day"], checksum_ref) in partitions and row.isdecimal(), "销售记录不属于本次来源")
                 key = (store, item["day"], item["ref"])
                 require(key not in costs, "菜单资料重复")
                 costs[key] = item

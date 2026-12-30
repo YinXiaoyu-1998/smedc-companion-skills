@@ -11,6 +11,7 @@ from collections import defaultdict
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP, localcontext
 from pathlib import Path
+from uuid import UUID
 
 SHANGHAI = timezone(timedelta(hours=8))
 SNAPSHOTS = {"store_cost_cards", "store_dish_catalog"}
@@ -988,7 +989,13 @@ def _load(directories, enterprise, store, start, end, context, allow_legacy):
                     _require(versions[key] == file, "跨批依赖版本有变化，请重新领取")
                 else:
                     versions[key] = file
-                    out["sources"].append({"kind": kind, "date": file["day"], **file})
+                    source = {"kind": kind, "date": file["day"], **file}
+                    if kind == "item_sales" and spec["schemaVersion"] == 3:
+                        store_id = str(UUID(parts[file["day"]]["directoryStoreId"]))
+                        _require(out.setdefault("directoryStoreId", store_id) == store_id,
+                                 "同一作用域内正式门店身份变化")
+                        source.update(directoryStoreId=store_id, enterpriseKey=_enterprise(enterprise))
+                    out["sources"].append(source)
                 if kind in EVENTS:
                     event_files.add((file["hash"], file["day"]))
         heads, event_days = {}, {}

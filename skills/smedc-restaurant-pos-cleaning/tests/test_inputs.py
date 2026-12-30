@@ -663,6 +663,7 @@ def mixed_bundle(base, update=None, *, menu_name=STORE, menu_scope=None):
     doc = json.loads((base / "manifest.json").read_text())
     records = [json.loads(line) for line in file.read_text().splitlines()]
     records[0].update(schemaVersion=3, rules="menu-relations.v3")
+    doc["files"][0]["directoryStoreId"] = "00000000-0000-4000-8000-000000000001"
     doc["menuAnalysis"].update(schemaVersion=3, rules="menu-relations.v3")
     metadata = next(f for f in records[0]["files"] if f["dataset"] == "store_dish_catalog")
     metadata.update(sourceStoreName=menu_name, mapping="recorded" if menu_name != STORE else "formal",
@@ -708,6 +709,9 @@ class MixedInputTests(unittest.TestCase):
         with TemporaryDirectory() as root:
             data = mixed_bundle(Path(root)/"ok")
             data["orders"][0]["package"] = False
+            source = next(s for s in data["sources"] if s["kind"] == "item_sales")
+            self.assertEqual(source["enterpriseKey"], ENTERPRISE.lower())
+            self.assertEqual(source["directoryStoreId"], "00000000-0000-4000-8000-000000000001")
             facts = prepare(data, dict(POS, source="smedc"))
             self.assertEqual(facts["summary"]["expense"], Decimal("6"))
             self.assertEqual(facts["summary"]["profit"], Decimal("14"))

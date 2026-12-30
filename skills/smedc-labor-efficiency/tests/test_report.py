@@ -135,7 +135,8 @@ class ReportTests(unittest.TestCase):
         from hashlib import sha256
         import json
         from test_decisions import BATCH
-        sale_row = dict(sale("0-A",100,"A",qty="10"), income="80")
+        reference = "b"*64+"#4"
+        sale_row = dict(sale(reference,100,"A",qty="10"), income="80")
         current = v2([row(departmentId=HOT,sales=100,orders=1,hours=1)], {"group-0":[sale_row]})
         current["offline"] = dict(sales=True, costs=True)
         facts = dict(current=current, brief=lunch()["brief"])
@@ -145,19 +146,29 @@ class ReportTests(unittest.TestCase):
                                      fingerprint="fingerprint",authorizationScope="auth",asOf=DAY)]
             card = dict(source="store",day=DAY,version="cost-v1",sourceRef="cost#1",total="6",portions="2",
                         ingredients=[dict(sourceRow=2,name="原料甲",quantity="35",unit="克")])
-            item = dict(day=DAY, ref="0-A", nativeV3=True, storeCard=card, unit="份", netQuantity="10",
+            item = dict(day=DAY, ref=reference, nativeV3=True, storeCard=card, unit="份", netQuantity="10",
                         lineCost="30", conversion="1")
             original = json.dumps(item).encode()
             (folder/"items.jsonl").write_bytes(original)
             manifest = dict(storeScope="scope", authorizationScope="auth",
                             mode="observed",source="smedc",fingerprint="fingerprint",asOf=DAY,
-                            sources=[dict(kind="menuAnalysis",rules="menu-relations.v3")],
+                            sources=[dict(kind="menuAnalysis",rules="menu-relations.v3"),
+                                     dict(kind="item_sales",directoryStoreId=STORE,storeScope="scope",enterpriseKey="demo",
+                                          day=DAY,hash="b"*64)],
                             files={"items.jsonl":sha256(original).hexdigest()})
             (folder/"manifest.json").write_text(json.dumps(manifest))
             graph = build_evidence(facts, analyze(facts))
             self.assertEqual(Decimal(graph["nodes"]["profit_per_hour"]["value"]),Decimal("50"))
             self.assertEqual(Decimal(graph["nodes"]["sales_per_hour"]["value"]),Decimal("100"))
             self.assertIn("原料甲",self.render(graph,analyze(facts)))
+            for field, value in (("directoryStoreId", "other-store"), ("enterpriseKey", "other-enterprise"),
+                                 ("hash", "c"*64)):
+                invalid = deepcopy(manifest)
+                invalid["sources"][1][field] = value
+                (folder/"manifest.json").write_text(json.dumps(invalid))
+                with self.assertRaises(ValueError):
+                    build_evidence(facts, analyze(facts))
+            (folder/"manifest.json").write_text(json.dumps(manifest))
             line = current["contributions"][0]["response"]["rows"][0]
             line["income"] = None
             graph = build_evidence(facts, analyze(facts))
