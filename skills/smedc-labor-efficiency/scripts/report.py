@@ -16,6 +16,39 @@ from workforce import InputError, decode, require
 ASSETS = Path(__file__).resolve().parents[1] / "assets"
 
 
+INDEX = """
+<div class="links"><a href="#coverage">归属覆盖</a><a href="#analysis">投入与产出</a><a href="#review">归属复核明细</a></div>
+<section id="coverage"><h2>销售能归到哪个部门</h2>
+<p>分母为全部品项净销售。正式归属保留服务原值，本期判断只用于这次分析。</p>
+<div id="funnel"></div><div id="stores"></div>
+<p class="check">核单后再查同店、同日、同部门、同时段的正工时。配到工时的销售仍需通过各项指标检查。</p>
+<div id="scenario"></div></section>
+"""
+CONTROLS = """
+<div id="views" class="tools">
+<button data-view="trial" aria-pressed="true">含本期判断</button>
+<button data-view="service" aria-pressed="false">正式归属</button></div>
+<div class="tools filters">
+<select id="store" aria-label="按门店筛选"></select><select id="day" aria-label="按营业日筛选"></select>
+<select id="dept" aria-label="按部门筛选"></select><select id="bucket" aria-label="按时段筛选"></select>
+<button id="reset">重置筛选</button></div><div id="periods"></div>
+"""
+REVIEW = """
+<section id="review"><h2>归属复核明细</h2>
+<p>按单行影响金额从大到小排列。选中金额可查看商品、反证、核单情况和来源。</p>
+<div class="tools">
+<select id="lineStore" aria-label="复核门店"></select><select id="channel" aria-label="平台或渠道"></select>
+<select id="status" aria-label="处理情况">
+<option value="">全部情况</option><option value="formal">正式归属</option><option value="accepted">本期采纳</option>
+<option value="pending">待核单（含未解）</option><option value="unpaired">未配正工时</option>
+<option value="excluded">费用或排除</option><option value="conflict">冲突或阻断</option>
+<option value="unresolved">未解</option></select>
+<input type="search" id="item" aria-label="复核品项" placeholder="查名称、SKU、档口、部门、日期或原行">
+</div>
+<div id="matches"></div><div id="linePages"></div></section>
+"""
+
+
 def render_report(evidence: dict, analysis: dict, output: Path) -> None:
     require(evidence["version"] == 1 and evidence["analysis"] == digest(analysis), "分析版本不符")
     validate(evidence)
@@ -31,6 +64,9 @@ def render_report(evidence: dict, analysis: dict, output: Path) -> None:
     if gaps:
         drawer = "<details><summary>待核事实</summary><ul>"+"".join(f"<li>{escape(g)}</li>" for g in gaps)+"</ul></details>"
     data = {k: evidence[k] for k in ("nodes", "rows", "highlights")}
+    review = evidence.get("review")
+    if review:
+        data["review"] = review
     data["facts"] = brief.get("facts", [])
     require(all(k in data["nodes"] for k in data["facts"]))
     def prose(value):
@@ -47,7 +83,7 @@ def render_report(evidence: dict, analysis: dict, output: Path) -> None:
         return "".join(output)
     body = json.dumps(data, ensure_ascii=False, separators=(",", ":"), allow_nan=False)
     body = body.replace("<", r"\u003c").replace(">", r"\u003e").replace("&", r"\u0026")
-    script = "const graph="+body+";\n"+(ASSETS / "report.js").read_text(encoding="utf-8")
+    script = (ASSETS / "report.js").read_text(encoding="utf-8")
     style = (ASSETS / "report.css").read_text(encoding="utf-8")
     checksum = base64.b64encode(sha256(script.encode()).digest()).decode()
     mark = base64.b64encode((ASSETS / "smedc-seahorse.png").read_bytes()).decode()
@@ -61,12 +97,13 @@ def render_report(evidence: dict, analysis: dict, output: Path) -> None:
 <main><article><small>{current["from"]} 至 {current["to"]}</small>
 <h1>{prose(brief["title"])}</h1><p>{prose(brief["action"])}</p>
 <div class="metrics" id="summary"></div><p class="check">{prose(brief["check"])}</p></article>
-<section><h2>投入与产出</h2>
-<div class="tools"><input type="search" id="filter" aria-label="筛选门店、部门、日期或时段" placeholder="查找门店、部门、日期或时段">
+{INDEX if review else ""}
+<section id="analysis"><h2>投入与产出</h2>{CONTROLS if review else ""}
+<div class="tools" id="listTools"><input type="search" id="filter" aria-label="筛选门店、部门、日期或时段" placeholder="查找门店、部门、日期或时段">
 <select aria-label="排序方式" id="sort"><option value="">按营业日</option><option value="scope">按门店与部门</option></select></div>
-<div id="rows"></div><div id="pages"></div></section>{drawer}</main>
+<div id="rows"></div><div id="pages"></div></section>{REVIEW if review else ""}{drawer}</main>
 <dialog aria-labelledby="heading"><nav><button id="back">‹ 上一级</button><button id="close">回到报告 ×</button></nav>
-<div id="detail"></div></dialog><script>{script}</script></body></html>"""
+<div id="detail"></div></dialog><script type="application/json" id="data">{body}</script><script>{script}</script></body></html>"""
     output.write_text(page, encoding="utf-8")
 
 

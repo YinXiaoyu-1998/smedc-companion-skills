@@ -75,21 +75,86 @@
 
 ## 本期业务判断
 
-官方 launcher 达到 0.41.0 且服务和工具发现均支持时，汇总 request 加 `"version":2`。旧版只取汇总。按需要选择 `rows[].metricRef`，原 request 去掉 version、cursor，改 `action:"labor_contributions"`，加当前 `resultRef` 和所选 `metricRef`，逐页追加新游标。将各页的 request 和 response 依次写入与 pages 同级的 contributions 数组。每项取全，验合计和去重。员工明细只在授权成立时可用。无权限时停在可读汇总，禁止从名单或历史文件补人。身份、权限或资料变化后丢弃整批重查。
+### 先取同批证据
 
-只在部门查询按需追加同级 decisions 数组。每个对象写本批 resultRef、待归属行的 metricRef 和 reference、同店同日同段目标的 targetRef、同批同店已归属目标部门的销售行引用数组 basis（可跨营业日或餐段佐证，只移动本行，佐证金额和工时不随之移动）、判断理由 reason、反向核查 counterexample 和 match。只有 unresolved 可用。match 取 department，只有同规格、同单位并经业务核实的唯一对应才用 sku。规格不明时不做成本换算。每条销售只选一次，正式例外、冲突、排除和待核单据不得覆盖。
+官方 launcher 达到 0.41.0 且服务和工具发现支持时，汇总 request 加 `"version":2`。归属调查用 `byDepartment:true`，要看完整门店请勿限定部门。按返回的每个 `metricRef` 分别取贡献，包含待归属、零销售和零工时行。原 request 去掉 version、cursor，改 `action:"labor_contributions"`，加本批 `resultRef` 和目标 `metricRef`。在 0.42.0 或更新兼容 launcher 且工具与服务均已支持时，只在部门贡献请求中加 `"includeAttributionEvidence":true`，所有页一致。每组首请求不带游标，随后用该组自己的新游标。各页的 request 与 response 按原顺序放在与 pages 同级的 contributions 数组。
 
-结果 local.groups 给出各目标 before、after、deltaSales 和判断，pending 为未采用的待归属销售引用。核实销售行引用、渠道、数量与外卖单头。部门单量按店、日、渠道、单头去重，无可用单头不补订单比率。原汇总和本期结果分别保留，不叠加。试算只移动可解释的销售，服务暂停的比率继续留空。只在本地保存必要的脱敏证据。
+销售贡献上的 `attributionEvidence` 分开给出关系、核单、身份、原商品、版本和同店菜单等依据。不要自行生成引用或填充缺字段。单次菜单关联或正式维护按 31 店日拆分。无成本权限可以单独查部门。没有个人明细权限时工时停在可读汇总，禁止从名单或历史文件补人。身份、权限或版本变化后丢弃整批重查。仅有旧版汇总或缺少可核查的证据时，保留实际可验证的结果和版本说明，不制造试算。
+
+### 主动调查和记录
+
+在仓外私有目录保存各文件，以下命令从本技能根目录执行。先将 `input.json` 的 current.pages 和 current.contributions 填成真实授权回包，附上 current.storeNames。运行调查，结果供 Agent 本地阅读。
+
+```sh
+python3 -B scripts/attribution.py "$PRIVATE/input.json" > "$PRIVATE/investigation.json"
+```
+
+检查 `complete`，缺页或金额未知不能报全店覆盖。逐项核对 `groups`，按金额、频次和决策影响调查 [反例](methods.md#调查顺序与反例)。`options` 的 method 是搜索方式，direct 为本品菜单、目录或关系，exact 为同名，similar 为相近商品，kitchen 为同日单向档口。它们均需独立判断。查 `blockers`、`relationState`、`orderState` 与原行，不按第一个选项或最高覆盖机械选择。一个组若存在不同情况，回到逐行证据，不能整组照搬。
+
+在输入的 current 内增加 decisions 数组，以下仅示范结构。复制本批 resultRef、选定组的 groupId、选项的 departmentId 和成对的 kind、ref。引用同组每条可验证的支撑，不填金额、等级或资格。脚本会按各营业日还原引用，独立核查每行。同一部门的重复判断不重计，异向冲突留待核。
+
+```json
+[
+  {
+    "resultRef": "<本批引用>",
+    "groupId": "<调查组引用>",
+    "departmentId": "<该选项所指部门>",
+    "match": "department",
+    "reason": "同店菜单和目录规格一致，销售名增加了做法描述",
+    "counterexample": "核对了并售品项和计量单位，没有发现同码换品",
+    "evidence": [{"kind":"store_menu","ref":"<选项引用>"}]
+  },
+  {
+    "resultRef": "<本批引用>",
+    "groupId": "<费用组引用>",
+    "match": "exclude",
+    "reason": "该组仅含一次性用品",
+    "counterexample": "已检查同编码餐品与套餐子项"
+  }
+]
+```
+
+仅做单行判断时，用来源 metricRef 和销售 reference 替代 groupId，以同批原始 evidence 引用核对。旧版 unresolved 的兼容输入可沿用同日同店同段目标 targetRef 及已归属销售引用 basis。新调查优先采用上述有类型的证据。只判部门，未决无需占位。禁止将本期推断作为另一项的正式依据。
+
+### 复算与复核
+
+```sh
+python3 -B scripts/analyze.py "$PRIVATE/input.json" > "$PRIVATE/analysis.json"
+```
+
+检查 `current.local`。用 `lines` 核对原行及未采纳原因，按 `balances` 复核原待归属和转移后余额。以 `trialGroups` 的 before、after、deltaSales 及逐指标 reasons、comparable 为准，保留正式原值。不把试算叠加到正式值，不混合试算和正式值做两期增幅。
+
+- `coverage.total` 是全部品项有符号净销售，不能换成营业额。零金额计行数，退菜仅冲销一次。正向和负向分别核。分母非正不报金额比例。
+- `formal` 是正式归属原值，含后来在分析中另列的费用。`candidate` 是含本期判断的部门候选，扣 `pending` 得核单后的 `verified`，再扣 `unpaired` 得同店日部门时段配正工时的 `paired`。候选加未解 unresolved 和单列 excluded 等于全部品项。待核单金额是受影响品项销售，不是退款金额。无部门线索的待核行保留在未解，不重复扣。
+- 正工时配对只表示有工时。销售与单量仍分别看资格。只因待归属停算且证据完整解决的指标才可能在试算恢复，不能手填比率。单量按店日、渠道和单头去重。没有目标行仍可有候选，不建工时、不借别日补齐。缺失或不可比的指标不排名。
 
 ## 可独立阅读的本地报告
 
 由 Agent 准备同一份输入。使用 `python3 scripts/report.py INPUT.json OUTPUT.html`，输出是单个离线 HTML，正文、图表和明细复用同一计算项。先核验当前身份和权限、取完整分页，再按交付对象裁剪。每个期间与 pages 同级可加 storeNames（仅实际可见的正式 UUID 对应店名）和 offline。默认只显示汇总，确认允许离线交付的类别才显式增加 `{"sales":true,"hours":true,"costs":true}` 的相应键。即使开启 hours，服务未返回明细仍只能看到汇总。需要在线鉴权的明细每次重新调用官方工具，不落地缓存。请勿在文案中包含个人信息、路径、凭据或未经批准的资料。
 
-顶层 brief 由 Agent 按经营证据撰写。下例是合成结构，各引用须实际存在。多店或多部门请在 focus 指定店和部门，整店 departmentId 为 null。若确需同一查询同部门跨店合计，可用 storeId 为 combined 的 focus。各批不拼接。指定餐段或小时用 `focus.bucket` 精确匹配服务的时段标签，省略表示本次查询全部时段。未返回目标时段时查餐段配置和定位工时，保留能核实的事实，不能用全天替代。
+顶层 brief 由 Agent 按经营证据撰写。下例是合成结构，各引用须实际存在。需要人时指标别名时，多店或多部门请在 focus 指定店和部门，整店 departmentId 为 null。若确需同一查询同部门跨店合计，可用 storeId 为 combined 的 focus。各批不拼接。指定餐段或小时用 `focus.bucket` 精确匹配服务的时段标签，省略表示本次查询全部时段。未返回目标时段时查餐段配置和定位工时，保留能核实的事实，不能用全天替代。
 
 ```json
 {"title":"午市先保留高峰支援","action":"值班经理下次开餐前检查备料交接","check":"高峰按 {{sales_per_hour}} 对照，同时记录出餐时间和积单情况","facts":["sales_per_hour"],"focus":{"storeId":"00000000-0000-4000-8000-000000000011","departmentId":"00000000-0000-4000-8000-000000000021","bucket":"午市"},"parameters":[{"label":"试调时长","value":"30","unit":"分钟","author":"值班经理","reason":"按现有交接窗口试排","basis":["sales_per_hour"]}],"gaps":["高峰等餐时间待核"]}
 ```
+
+完整部门归属报告无需指定 focus。仅在允许离线销售明细时设置 `current.offline={"sales":true}`，不含人员、成本。将以下合成示例按证据改写，放入输入顶层的 brief。标题、行动和复核句的业务数字均用计算项。可用 coverage 下上述字段，附加 .rows 引用行数，对非 total 项附加 .percent 引用金额占比（仅正分母）。另可用 `coverage.balance` 引用本期待归属余额，`coverage.hours` 引用已核工时，`scenario.effect` 和 `scenario.without` 引用最大判断撤回金额和撤回后的部门销售。先核实实际存在相应节点。门店、部门、日期与时段筛选、归属复核明细和最大判断撤回情景由报告生成。
+
+```json
+{
+  "title": "先核对有出品却没有工时的岗位",
+  "action": "值班经理下次排班前，逐单核对 {{coverage.unpaired}} 对应的档口和支援日结。",
+  "check": "核实后按相同营业日重查，确认每笔销售与当班岗位相符，再决定是否调班。",
+  "facts": ["coverage.total", "coverage.candidate.percent", "coverage.unpaired"],
+  "gaps": ["堂食服务岗缺少同班桌次记录"]
+}
+```
+
+```sh
+python3 -B scripts/report.py "$PRIVATE/input.json" "$PRIVATE/部门人效分析.html"
+```
+
+打开原始 HTML，核对每店的投入产出、未解项和行动。检查正文、图表及点击后的原始组成，按平台或品项查证据和反例。抽查去掉高影响判断后的建议，区分未获授权、资料不全和可复现的技术问题。发现错误回到输入或程序修正后重新生成，勿直接编辑 HTML。
 
 各项增幅分开匹配两期同店、同部门、同星期在期内的出现次序、同一时段和考勤来源，只合并双方都有有效分子与工时的记录。分母为零或没有共同样本时不报增幅。分时单量按店日、渠道和单头去重，已核零单的工时仍计入。人时出品按单位计，只有明细齐全且单位、数量可核实时才将无该单位出品的已核工时计入，缺明细不补零。
 

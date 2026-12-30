@@ -261,7 +261,7 @@ class ReportTests(unittest.TestCase):
                           "group-2":[sale("today",40,"A",None)]})
         _, target, source = block["pages"][0]["response"]["rows"]
         block["decisions"] = [dict(resultRef=BATCH, metricRef=source["metricRef"], reference="today",
-                              targetRef=target["metricRef"], basis=["prior"], reason="同店档口未变",
+                              targetRef=target["metricRef"], basis=["current"], reason="同店档口未变",
                               counterexample="核对营业品类", match="department")]
         block["offline"] = {"sales":True}
         facts = dict(current=block)
@@ -430,3 +430,101 @@ class ReportTests(unittest.TestCase):
                 entry, = nodes[key]["inputs"]
                 self.assertIn("午市", nodes[entry]["scope"])
         self.assertIn('class="inline" data-key="orders_per_hour.growth"', self.render(graph, result))
+
+    def test_trial_uses_original_sales_even_when_one_order_spans_two_rows(self):
+        block, decision = example()
+        block.update(decisions=[decision], offline=dict(sales=True), storeNames={STORE: "河畔店"})
+        block["pages"][0]["response"]["rows"][0]["departmentName"] = "煮档"
+        for page in block["contributions"]:
+            page["response"]["rows"][0].update(orderRef="RAW_ORDER", hidden="PRIVATE")
+        facts = dict(current=block, brief=dict(title="先核对煮档", action="店长开市前查出品", check="复核同岗用时"))
+        analysis = analyze(facts)
+        graph = build_evidence(facts, analysis)
+        n = graph["nodes"]
+        self.assertTrue("coverage.candidate" in n)
+        for key, amount in [("total",80), ("formal",40), ("candidate",80), ("verified",80),
+                            ("paired",80), ("pending",0), ("formal.percent",50), ("candidate.rows",2)]:
+            self.assertEqual(Decimal(n["coverage."+key]["value"]), amount)
+        self.assertEqual({n[k]["source"] for k in n["coverage.candidate"]["inputs"]}, {"a","b"})
+        transfer, = n[graph["review"]["departments"][0]["added"]]["inputs"]
+        self.assertEqual([n[k]["source"] for k in n[transfer]["related"]], ["a"])
+        trial = graph["review"]["departments"][0]
+        self.assertEqual(recompute(graph,trial["after"]),80)
+        self.assertEqual(recompute(graph,trial["added"]),40)
+        self.assertEqual(recompute(graph,trial["rate"]),40)
+        self.assertEqual(recompute(graph,trial["orders"]),1)
+        self.assertEqual(recompute(graph,graph["review"]["scenario"]["without"]),40)
+        page = self.render(graph,analysis)
+        for token in ("RAW_ORDER", "PRIVATE"):
+            self.assertNotIn(token,page)
+        block["offline"]["sales"] = False
+        graph = build_evidence(facts, analyze(facts))
+        self.assertNotIn("coverage.total",graph["nodes"])
+        self.assertNotIn("核对同店菜单及工位", self.render(graph,analyze(facts)))
+
+    def test_unpaired_groups_keep_signed_amounts_but_do_not_display_a_rate(self):
+        block, decision = example()
+        block.update(decisions=[decision], offline=dict(sales=True))
+        block["pages"][0]["response"]["rows"][0].update(seconds=0, salesPerHour=None, ordersPerHour=None)
+        block["contributions"][0]["response"]["total"]["seconds"] = 0
+        block["pages"][0]["response"]["rows"][1].update(sales=-40, orders=0)
+        response = block["contributions"][1]["response"]
+        response["rows"][0].update(amount="-40", quantity="-1", orderCounted=False)
+        response["total"].update(sales=-40,orders=0)
+        response["subtotal"].update(sales=-40,orders=0)
+        facts = dict(current=block)
+        graph = build_evidence(facts, analyze(facts))
+        self.assertTrue("coverage.total" in graph["nodes"])
+        self.assertNotIn("coverage.candidate.percent", graph["nodes"])
+        for field,expected in [("total",0), ("unpaired.rows",2), ("paired.rows",0),
+                               ("total.positive",40), ("total.negative",-40)]:
+            self.assertEqual(Decimal(graph["nodes"]["coverage."+field]["value"]), expected)
+        self.assertFalse(graph["review"]["departments"][0].get("rate"))
+
+    def test_review_retains_pending_balance_and_distinguishes_unassigned_from_refund(self):
+        from test_coverage import batch, supported, choice
+        data = batch([supported(status="pending", orderRef=None, orderCounted=False),
+                      supported("transfer"), supported("blocked", role="conflict")])
+        data.update(offline=dict(sales=True), decisions=[choice(data),choice(data,reference="transfer")])
+        facts = dict(current=data)
+        graph = build_evidence(facts,analyze(facts))
+        n = graph["nodes"]
+        for field, expected in [("total",54), ("candidate",36), ("pending",18), ("verified",18),
+                                ("paired",18), ("unresolved",18), ("balance",36)]:
+            self.assertTrue("coverage."+field in n,field)
+            self.assertEqual(Decimal(n["coverage."+field]["value"]), expected)
+        self.assertEqual({n[k]["source"] for k in n["coverage.balance"]["inputs"]}, {"source","blocked"})
+        self.assertIn("退款标记", str(n[n["coverage.pending"]["inputs"][0]]["records"]))
+        self.assertIn("身份冲突", str(n[n["coverage.unresolved"]["inputs"][0]]["records"]))
+
+    def test_no_trial_target_still_has_coverage_and_an_explanation(self):
+        from test_coverage import batch, supported
+        block = batch([supported(role="conflict")], target=False)
+        block["offline"] = {"sales": True}
+        facts = dict(current=block)
+        graph = build_evidence(facts,analyze(facts))
+        self.assertTrue("coverage.unresolved" in graph["nodes"])
+        self.assertEqual(recompute(graph,"coverage.unresolved"),18)
+        self.assertFalse(graph["review"]["departments"])
+
+    def test_formal_fee_and_transfer_remain_separate_in_period_and_evidence(self):
+        from test_coverage import batch, supported, choice, BATCH
+        fee = supported("fee", "assigned", departmentId=HOT, status="assigned", item="餐具", code="Box", proofs=[], amount="8")
+        data = batch([supported()], assigned=[fee])
+        remove = dict(resultRef=BATCH,metricRef=data["pages"][0]["response"]["rows"][1]["metricRef"],
+                      reference="fee", match="exclude",reason="餐具单列",counterexample="未含饮品")
+        data.update(offline=dict(sales=True), decisions=[remove,choice(data)])
+        facts = dict(current=data)
+        graph = build_evidence(facts,analyze(facts))
+        for row in graph["review"]["departments"]+graph["review"]["periods"]:
+            self.assertEqual([recompute(graph,row[k]) for k in ("before","added","removed","after")], [8,18,8,18])
+            self.assertTrue(row["removed"] in graph["nodes"][row["after"]]["related"])
+        self.assertEqual(recompute(graph,"coverage.hours"),4)
+        self.assertEqual(recompute(graph,"scenario.without"),0)
+
+    def test_missing_or_partial_sales_do_not_support_full_coverage(self):
+        data = lunch(False)
+        data["current"]["contributions"].pop()
+        graph = build_evidence(data,analyze(data))
+        self.assertNotIn("review", graph)
+        self.assertNotIn("coverage.total", graph["nodes"])
