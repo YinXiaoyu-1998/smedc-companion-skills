@@ -1,5 +1,5 @@
-"""Read one complete, already authorized query. No network or employee records."""
-from datetime import date
+"""Read complete authorized pages locally. No live lookups or employee profiles."""
+from datetime import date, datetime
 from decimal import Decimal
 import json
 from uuid import UUID
@@ -83,6 +83,8 @@ def read_pages(pages):
     days = duration(q)
     require(1 <= days <= 31 and days * len(q["storeIds"]) <= 93)
     rows, keys, versions, cursors = [], set(), {}, set()
+    result_ref, refs = None, set()
+    require(type(q.get("version", 1)) is int and q.get("version", 1) in (1, 2))
     totals = warnings = cursor = None
     for page in pages:
         expected = {**q, **({"cursor": cursor} if cursor else {})}
@@ -90,6 +92,11 @@ def read_pages(pages):
         cursors.add(cursor)
         data = payload(page["response"])
         require(data["action"] == q["action"] and 0 < len(data["rows"]) <= 500)
+        require(data.get("version", 1) == q.get("version", 1), "汇总版本不一致")
+        if q.get("version") == 2:
+            require(isinstance(data["resultRef"], str) and data["resultRef"]
+                    and (not result_ref or result_ref == data["resultRef"]), "汇总来源已变化")
+            result_ref = data["resultRef"]
         if totals is None:
             totals, warnings = data["totals"], data["warnings"]
             metrics(totals, total=True)
@@ -99,6 +106,9 @@ def read_pages(pages):
         require(cursor is None or (isinstance(cursor, str) and cursor))
         for r in data["rows"]:
             metrics(r)
+            if result_ref:
+                require(isinstance(r["metricRef"], str) and r["metricRef"] and r["metricRef"] not in refs)
+                refs.add(r["metricRef"])
             store, day, dept, bucket = (r[k] for k in ("storeId", "day", "departmentId", "bucket"))
             require(store in q["storeIds"] and q["startDate"] <= day <= q["endDate"]
                     and date.fromisoformat(day).isoformat() == day, "店日超出查询范围")
@@ -124,3 +134,102 @@ def read_pages(pages):
     require(totals["availableStoreDays"] <= totals["storeDays"] == len(versions) == len(visible) * days,
             "返回范围与店日覆盖不一致")
     return q, rows, totals, warnings
+
+
+def order_key(sale):
+    # Already scoped to one store-day.
+    if sale["orderCounted"] and sale["orderRef"]:
+        return sale["channel"], sale["orderRef"]
+
+
+def amount(value):
+    require(isinstance(value, str))
+    result = Decimal(value)
+    require(result.is_finite())
+    return result
+
+
+def contribution_totals(lines, visible):
+    money, seconds, orders, keys = Decimal(0), 0, 0, set()
+    for item in lines:
+        if item["kind"] == "hours":
+            if item["seconds"] is not None:
+                seconds += item["seconds"]
+        elif item["kind"] == "business":
+            money += amount(item["amount"])
+            orders += item["orders"]
+        else:
+            money += amount(item["amount"])
+            if key := order_key(item):
+                keys.add(key)
+    return dict(sales=money, seconds=seconds if visible else None, orders=orders + len(keys))
+
+
+def check_detail(line, row, visible):
+    kind = line["kind"]
+    require(isinstance(line["reference"], str) and line["reference"])
+    if kind == "business":
+        require(row["bucket"] == "day" and not row["departmentId"] and not row["unassigned"]
+                and type(line["orders"]) is int and line["orders"] >= 0)
+    elif kind == "hours":
+        require(visible and line["source"] == row["source"] and line["workerRef"]
+                and (line["seconds"] is None or type(line["seconds"]) is int and line["seconds"] >= 0))
+        for slot in line["intervals"]:
+            start, end = (datetime.fromisoformat(slot[k].replace("Z", "+00:00")) for k in ("start", "end"))
+            require(start < end)
+    else:
+        require(kind == "sale" and type(line["orderCounted"]) is bool
+                and line["status"] in ("assigned", "conflict", "excluded", "pending", "unresolved"))
+        if line.get("quantity") is not None:
+            amount(line["quantity"])
+    if kind != "business" and (row["departmentId"] or row["unassigned"]):
+        require(line["departmentId"] == row["departmentId"], "明细部门不一致")
+
+
+def read_contributions(block):
+    q, rows, _, _ = read_pages(block["pages"])
+    pages = block.get("contributions", [])
+    if not pages:
+        return {}
+    require(q.get("version") == 2, "明细需要新版汇总")
+    result_ref = payload(block["pages"][0]["response"])["resultRef"]
+    scope = {k: v for k, v in q.items() if k != "version"}
+    scope.update(action="labor_contributions", resultRef=result_ref)
+    summary = {row["metricRef"]: row for row in rows}
+    details, cursors, visibility, seen, refs = {}, {}, {}, set(), set()
+    for page in pages:
+        request = page["request"]
+        ref = request["metricRef"]
+        cursor = cursors.get(ref)
+        require(ref in summary and (ref, cursor) not in seen and (ref not in cursors or cursor)
+                and request == {**scope, "metricRef": ref, **({"cursor": cursor} if cursor else {})},
+                "明细请求重复、断页或范围已变")
+        seen.add((ref, cursor))
+        response = payload(page["response"])
+        visible = response["hoursVisible"]
+        row = summary[ref]
+        require(response["action"] == scope["action"] and response["metricRef"] == ref
+                and response["resultRef"] == result_ref and type(visible) is bool
+                and visible == visibility.setdefault(ref, visible)
+                and response["total"] == {k: row[k] for k in ("sales", "orders", "seconds")},
+                "授权、来源或合计已变化，请重新查询")
+        lines = response["rows"]
+        require(isinstance(lines, list) and len(lines) <= 500)
+        for line in lines:
+            check_detail(line, row, visible)
+            key = (line["kind"], ref if line["kind"] == "hours" else None, line["reference"])
+            require(key not in refs, "重复贡献记录")
+            refs.add(key)
+        for name, n in contribution_totals(lines, visible).items():
+            if response["subtotal"][name] is None and (response["total"][name] is None and n == 0):
+                continue
+            require(response["subtotal"][name] == n, "明细页小计不符")
+        details.setdefault(ref, []).extend(lines)
+        cursors[ref] = response["nextCursor"]
+        require(cursors[ref] is None or isinstance(cursors[ref], str) and cursors[ref] and lines)
+    for ref, lines in details.items():
+        require(cursors[ref] is None, "明细未取完")
+        for name, n in contribution_totals(lines, visibility[ref]).items():
+            if n is not None and summary[ref][name] is not None:
+                require(summary[ref][name] == n, "去重后明细与汇总不符")
+    return details

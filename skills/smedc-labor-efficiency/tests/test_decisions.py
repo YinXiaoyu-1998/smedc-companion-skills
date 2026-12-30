@@ -1,0 +1,88 @@
+from copy import deepcopy
+from pathlib import Path
+import sys
+import json
+import unittest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+from test_analysis import row, block, HOT
+from decisions import apply_decisions
+from workforce import decode, read_contributions
+
+
+def v2(rows, details, visible=False, grain="day"):
+    data = block(rows, True, grain)
+    page = data["pages"][0]
+    page["request"]["version"] = 2
+    page["response"].update(version=2, resultRef="batch")
+    data["contributions"] = []
+    for index, r in enumerate(rows):
+        ref = r["metricRef"] = f"group-{index}"
+        if ref not in details:
+            continue
+        q = {k: v for k, v in page["request"].items() if k != "version"}
+        q.update(action="labor_contributions", resultRef="batch", metricRef=ref)
+        total = {k: r[k] for k in ("sales", "orders", "seconds")}
+        response = dict(action=q["action"], resultRef="batch", metricRef=ref, hoursVisible=visible,
+                        total=total, subtotal={**total, "seconds": r["seconds"] if visible else None},
+                        rows=details[ref], nextCursor=None)
+        data["contributions"].append(dict(request=q, response=response))
+    return decode(json.dumps(data))
+
+
+def sale(ref, amount, order, dept=HOT, spec="标准", qty="1"):
+    return dict(reference=ref, kind="sale", amount=str(amount), code="001", item="餐品", unit="份",
+                channel="dine", spec=spec, orderCounted=True, orderRef=order, quantity=qty,
+                departmentId=dept, status="assigned" if dept else "unresolved")
+
+
+def example(spec="标准"):
+    data = v2([row(departmentId=HOT, sales=40, orders=1, hours=2),
+               row(unassigned=True, sales=40, orders=1, hours=1)],
+              {"group-0": [sale("a", 40, "o1")], "group-1": [sale("b", 40, "o1", None, spec)]})
+    d = dict(resultRef="batch", reference="b", metricRef="group-1", targetRef="group-0",
+             basis=["a"], reason="核对同店菜单及工位", counterexample="检查并售规格", match="sku")
+    return data, d
+
+
+class DecisionTests(unittest.TestCase):
+    def test_duplicate_decision_rejected(self):
+        data, d = example()
+        with self.assertRaises(ValueError):
+            apply_decisions(data, [d, d])
+        result = apply_decisions(data, [d])
+        self.assertEqual(result, apply_decisions(data, [d]))
+        self.assertEqual(result["groups"][0]["after"], dict(sales=80, orders=1, salesPerHour=40, ordersPerHour=0.5))
+        self.assertEqual(result["groups"][0]["deltaSales"], 40)
+        self.assertEqual(result["pending"], [])
+
+    def test_same_alias_different_size(self):
+        data, d = example("大份")
+        with self.assertRaises(ValueError):
+            apply_decisions(data, [d])
+        d["match"] = "department"
+        result = apply_decisions(data, [d])
+        self.assertEqual(result["groups"][0]["decisions"][0]["match"], "department")
+        self.assertNotIn("cost", str(result))
+
+    def test_stale_unverified_or_excluded(self):
+        data, d = example()
+        for patch in [dict(resultRef="stale"), dict(basis=["unknown"]), dict(targetRef="other"),
+                      dict(reference="a"), dict(reason=""), dict(metricRef="group-0")]:
+            with self.assertRaises(ValueError):
+                apply_decisions(data, [{**d, **patch}])
+        for status in ("conflict", "excluded", "pending", "assigned"):
+            data["contributions"][1]["response"]["rows"][0]["status"] = status
+            with self.assertRaises(ValueError):
+                apply_decisions(data, [d])
+
+    def test_reject_changed_page_or_scope(self):
+        data, d = example()
+        for patch in [dict(resultRef="stale"), dict(nextCursor="missing"), dict(hoursVisible=True),
+                      dict(subtotal=dict(sales=0, seconds=None, orders=1)), dict(isError=True)]:
+            bad = deepcopy(data)
+            bad["contributions"][0]["response"].update(patch)
+            with self.assertRaises(ValueError):
+                read_contributions(bad)
+        with self.assertRaises(ValueError):
+            apply_decisions(dict(pages=data["pages"]), [d])

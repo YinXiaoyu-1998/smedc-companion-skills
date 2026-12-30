@@ -171,3 +171,17 @@ class LaborTests(unittest.TestCase):
         self.assertNotIn("cost", self.run_cli(current)["groups"][0])
         item["period"] = "2026-03"
         self.run_cli(current, error=True)
+
+    def test_partial_does_not_hide_all_rates(self):
+        from decimal import Decimal
+        rows = [row(sales=440, hours=4, coverage="partial", ordersPerHour=None,
+                    warnings=["unverified_order"], missingTimeOrders=1),
+                row("2026-12-23", sales=950, hours=6),
+                row("2026-12-24", sales=170, seconds=0, salesPerHour=None, ordersPerHour=None,
+                    warnings=["zero_hours"])]
+        result = self.run_cli(block(rows))["groups"][0]
+        self.assertEqual(Decimal(str(result["salesPerHour"])), Decimal("139"))
+        self.assertEqual(result["metrics"]["salesPerHour"]["numerator"], 1390)
+        self.assertEqual(result["metrics"]["salesPerHour"]["denominator"], 36000)
+        self.assertEqual(result["metrics"]["ordersPerHour"]["days"], ["2026-12-23"])
+        self.assertEqual(result["exceptions"][-1]["sales"], 170)

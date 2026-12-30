@@ -131,3 +131,15 @@ class TestLabor(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class LaborBatchTests(unittest.TestCase):
+    def test_split_dates_before_stores(self):
+        from uuid import UUID
+        stores = [dict(storeId=str(UUID(int=i+1)), name=f"店{i}") for i in range(14)]
+        context = dict(enterprises=[dict(enterpriseKey="demo", enterpriseName="示例", stores=stores)])
+        report = dict(type="weekly", storeNames=[s["name"] for s in stores],
+                      windows=dict(current=dict(start="2026-12-14", end="2026-12-20")))
+        jobs = make_plan(context, report, "示例")["requests"]
+        self.assertEqual([len(j["input"]["request"]["storeIds"]) for j in jobs], [14, 14])
+        self.assertEqual(jobs[-1]["input"]["request"]["startDate"], "2026-12-20")

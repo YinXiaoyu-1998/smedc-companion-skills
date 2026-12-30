@@ -1000,7 +1000,8 @@
     const records = groups.flatMap((g) => g.rows.filter((r) => !store || r.store === store));
     const totals = groups.filter((g) => !store || g.stores.length === 1).map((g) => {
       const t = g.totals;
-      const label = g.stores.join('、') + ' · ' + coverage[t.coverage] + ' · 可用 ' + t.availableStoreDays + '/' + t.storeDays + ' 店日';
+      const range = g.startDate ? g.startDate + ' 至 ' + g.endDate + ' · ' : '';
+      const label = range + g.stores.join('、') + ' · ' + coverage[t.coverage] + ' · 可用 ' + t.availableStoreDays + '/' + t.storeDays + ' 店日';
       const note = attendanceLabel(t, g.warnings, '人日');
       return `<h2>${esc(label)}${note ? ' · ' + note : ''}</h2>` + kpis([
         ['每工时销售额', num(t.salesPerHour) + ' 元', num(t.sales) + ' 元销售额'],

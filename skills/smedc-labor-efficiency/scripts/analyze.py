@@ -39,32 +39,45 @@ def project(rows, days):
     info = {k: first[k] for k in ("storeId", "departmentId", "departmentName", "bucket", "unassigned")}
     info.update(daysObserved=len(rows), sources=sources, excluded=reasons)
     if reasons:
-        # Partial server rates stay on the original rows, never in a synthesized KPI.
         info["exceptions"] = [
             {k: r[k] for k in ("day", "version", "source", "coverage", "warnings", "sales",
                                *COUNTS, *RATES, *EXTRA, *AMOUNTS)} for r in rows
         ]
+    if first["unassigned"] or first["bucket"] == "—":
         return info
-    sales, orders, seconds, plan = (sum(r[k] for r in rows)
-                                    for k in ("sales", "orders", "seconds", "plannedSeconds"))
-    rates = {k: first[k] for k in RATES} if days == 1 else {
-        "salesPerHour": rounded(per(sales, seconds, 3600)),
-        "ordersPerHour": rounded(per(orders, seconds, 3600))
-    }
+
+    # Eligibility is local to one rate. Never replace a withheld server rate
+    # with a ratio from nearby rows or attach a zero-hour sale to another day.
+    info["metrics"] = {}
+    for rate in RATES:
+        numerator = "sales" if rate.startswith("sales") else "orders"
+        denominator = "seconds" if rate.endswith("Hour") else "people"
+        if denominator == "people" and first["bucket"] != "day" and days > 1:
+            continue
+        included = [r for r in rows if r["coverage"] != "unavailable" and r[rate] is not None
+                    and r[numerator] is not None and r[denominator] and not r["unknownPeople"]]
+        if not included:
+            continue
+        n, d = (sum(r[k] for r in included) for k in (numerator, denominator))
+        info[rate] = included[0][rate] if len(included) == 1 else rounded(per(n, d, 3600 if denominator == "seconds" else 1))
+        info["metrics"][rate] = dict(numerator=n, denominator=d, denominatorField=denominator,
+                                     days=[r["day"] for r in included],
+                                     omitted=[dict(day=r["day"], reasons=r["warnings"] or ["withheld"])
+                                              for r in rows if r not in included])
+    known = [r for r in rows if r["seconds"] and not r["unknownPeople"] and r["coverage"] != "unavailable"]
+    if len(known) != days:
+        return info
+    seconds = sum(r["seconds"] for r in known)
+    info.update(seconds=seconds, hours=rounded(per(seconds, 3600)))
     if first["bucket"] == "day" and all(r["people"] is not None for r in rows):
-        person_days = sum(r["people"] for r in rows)
-        info["personDays"] = person_days
-        if days > 1 and all(r["salesPerPerson"] is not None and r["ordersPerPerson"] is not None
-                            for r in rows):
-            rates.update(salesPerPerson=rounded(per(sales, person_days)),
-                         ordersPerPerson=rounded(per(orders, person_days)))
-    # Zero can also mean a missing roster. Do not extrapolate a plan from a few days.
-    has_plan = all(r["plannedSeconds"] > 0 for r in rows)
-    info.update(sales=sales, orders=orders, seconds=seconds, hours=rounded(per(seconds, 3600)),
-                plannedHours=rounded(per(plan, 3600)) if has_plan else None,
-                actualMinusPlanHours=rounded(per(seconds - plan, 3600)) if has_plan else None,
-                salesPerOrder=rounded(per(sales, orders)),
-                laborMinutesPerOrder=rounded(per(seconds, 60 * orders)), **rates)
+        info["personDays"] = sum(r["people"] for r in rows)
+    plan = sum(r["plannedSeconds"] for r in rows) if all(r["plannedSeconds"] for r in rows) else None
+    info["plannedHours"] = rounded(per(plan, 3600))
+    info["actualMinusPlanHours"] = rounded(per(seconds - plan, 3600)) if plan else None
+    if all(r["sales"] is not None and r["orders"] is not None for r in rows):
+        sales, orders = (sum(r[k] for r in rows) for k in ("sales", "orders"))
+        info.update(sales=sales, orders=orders, salesPerOrder=rounded(per(sales, orders)),
+                    laborMinutesPerOrder=rounded(per(seconds, 60 * orders)))
     return info
 
 
@@ -90,13 +103,6 @@ def workload(q, groups, entries):
         unit = values[0]["unit"]
         require(all(v["unit"] == unit for v in values), "作业量单位不一致")
         seconds = group.get("seconds")
-        # Missing dish mappings cannot invalidate independently verified table service.
-        if set(group["excluded"]) == {"unassigned_sales", "incomplete_or_withheld"}:
-            facts = group["exceptions"]
-            if all(r["seconds"] and r["coverage"] == "partial" and not r["unknownPeople"]
-                   and not r["unassignedSeconds"] and r["warnings"] == ["unassigned_sales"]
-                   for r in facts):
-                seconds = sum(r["seconds"] for r in facts)
         if not seconds or len(values) != duration(q):
             group["workloadGap"] = True
             continue
@@ -167,6 +173,9 @@ def period(block):
               "serviceDayTotals": {**metrics(totals, True), "storeDays": totals["storeDays"],
                                    "availableStoreDays": totals["availableStoreDays"]},
               "warnings": warnings, "versions": versions, "groups": list(groups.values())}
+    if block.get("contributions") or block.get("decisions"):
+        from decisions import apply_decisions
+        result["local"] = apply_decisions(block, block.get("decisions", []))
     return q, result, groups
 
 
