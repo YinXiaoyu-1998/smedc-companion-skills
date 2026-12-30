@@ -8,6 +8,7 @@ const row=(k,t,v,h='')=>'<button type="button" class="step" data-go="'+e(k)+'"><
 const line=(t,v)=>'<div class="datum"><span>'+e(t)+'</span><b>'+e(v)+'</b></div>';
 const note=t=>'<p>'+e(t)+'</p>';
 const title=(t,v='',h='')=>'<h2 tabindex="-1">'+e(t)+'</h2><div class="result">'+e(v)+'</div>'+(h?note(h):'');
+const origin=v=>({store:'门店',headquarters:'总部',group_store:'集团指定门店',group:'集团通用'}[v]||'门店');
 const {orders,lines,excluded,cards,hashes}=data._trace;
 const s=data.summary,ps=data.products,byId=new Map(ps.map((p,i)=>[p.id,i])),decision=data._decision||{};
 const prod=ps.map(()=>[]),ticket=orders.map(()=>[]);
@@ -97,9 +98,12 @@ function screen(a){
   return title(p.label,k==='qty'?unit(p.qty,p.unit):yuan(k==='eligible'?p.coveredRevenue:p.revenue))+related+salesList(a,k==='eligible'?valid:ids);
  }
  if(k==='sale'){
-  const [j,o,d,r,q,v,c,income,card,reason,name,spec,cost,kind,menuRow]=lines[i];
-  return title(name+' · '+(spec||'标准'),yuan(v),d+' · '+(kind||'品项'))+line('原始记录',ref(r))+line('数量',unit(q,ps[j].unit))+line('品项收入',yuan(income))+line('成本',yuan(c))+line('门店菜单原行',menuRow)+row('product:'+j,'对应规格',ps[j].label)+
-  (o!=null?row('order:'+o,'所在头单',source(orders[o][1])):'')+(card!=null?row('card:'+card,'本店卡 · 单位成本',yuan(cost)):line('来源单位成本',yuan(cost)))+(reason?note(reason):'')
+  const [j,o,d,r,q,v,c,income,card,reason,name,spec,cost,kind,menuRow,info]=lines[i];
+  const menu=info?.menu;
+  const provenance=info?(menu?line('菜单来源',origin(menu.source)+' · '+(menu.day||'当前'))+line('菜单版本',menu.version)+line('菜单原行',menu.sourceRef)+line('距营业日（天）',info.menuDelta):'')+
+    (info.lineCost!=null?line('销量 × 换算 × 单位成本',q+' × '+info.conversion+' × '+cards[card].unitCost)+line('行成本原值',info.lineCost):''):line('门店菜单原行',menuRow);
+  return title(name+' · '+(spec||'标准'),yuan(v),d+' · '+(kind||'品项'))+line('原始记录',ref(r))+line('数量',unit(q,ps[j].unit))+line('品项收入',yuan(income))+line('成本',yuan(c))+provenance+row('product:'+j,'对应规格',ps[j].label)+
+  (o!=null?row('order:'+o,'所在头单',source(orders[o][1])):'')+(card!=null?row('card:'+card,origin(cards[card].source)+'卡 · 每销售单位',yuan(cost),info?.costDelta!=null?'距营业日 '+info.costDelta+' 天':''):line('来源单位成本',yuan(cost)))+(reason?note(reason):'')
  }
  if(k==='order'){
   const [d,r,seg,n,c,why,raw]=orders[i];
@@ -107,7 +111,7 @@ function screen(a){
  }
  if(k==='card'){
   const c=cards[i];
-  return title('门店成本卡',yuan(c.unitCost),data.costDate?'模拟快照 '+data.costDate:'按营业日选用的门店记录')+line('来源版本',c.version)+line('首行',c.sourceRow)+line('批次合计',yuan(c.total))+line('加工份数',c.portions)+line('其他成本',yuan(c.other))+(c.ingredients||[]).map((x,j)=>row('ingredient:'+i+':'+j,x.name,yuan(x.amount),'原行 '+x.sourceRow+' · 净料 '+unit(x.quantity,x.unit))).join('')
+  return title(origin(c.source)+'成本卡',yuan(c.unitCost),data.costDate?'模拟快照 '+data.costDate:c.day||'按营业日选用的配方')+(c.source?line('配方依据',c.sourceRef)+line('单位成本原值',c.unitCost):'')+line('来源版本',c.version)+line('首行',c.sourceRow)+line('批次合计',yuan(c.total))+line('加工份数',c.portions)+line('其他成本',yuan(c.other))+(c.ingredients||[]).map((x,j)=>row('ingredient:'+i+':'+j,x.name,yuan(x.amount),'原行 '+x.sourceRow+' · 净料 '+unit(x.quantity,x.unit))).join('')
  }
  if(k==='ingredient'){
   const x=cards[i].ingredients[Number(sub)];

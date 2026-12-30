@@ -126,6 +126,12 @@ def select_cost(row, mode, pos, conversions):
     if pos:
         value = dec(row.get("cost"))
         return (value, "") if value and value > 0 else (None, row.get("costReason") or "来源成本缺失或非正")
+    if row.get("nativeV3") and mode == "observed":
+        card = row.get("storeCard") or {}
+        row["outputUnit"] = card.get("outputUnit")
+        if row.get("effectiveCost") and row.get("lineCost") is not None:
+            return row["effectiveCost"], ""
+        return None, row.get("costStatus") or "无适用配方或单位待核"
     c = row.get("simulationCard" if mode == "simulation" else "storeCard")
     if not c:
         return None, "缺当期门店卡" if row.get(
@@ -374,6 +380,8 @@ def prepare(data, scope, *, snapshot=None, hq=(), rules=None):
             r["cost"], r["costReason"] = None, "标准表无正售价或销量"
 
         r["expense"] = r["cost"] * r["qty"] if r["cost"] is not None else None
+        if r.get("nativeV3") and mode == "observed" and r["cost"] is not None:
+            r["expense"] = dec(r["lineCost"])
         r["model"] = True
         spec = r.get("spec")
         suffix = f" · {spec}" if spec not in (None, "--", "", "标准") else ""

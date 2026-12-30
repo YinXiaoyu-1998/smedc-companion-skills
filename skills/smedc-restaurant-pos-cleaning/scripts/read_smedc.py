@@ -9,7 +9,7 @@ import re
 import unicodedata
 from collections import defaultdict
 from datetime import date, datetime, timedelta, timezone
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal, InvalidOperation, localcontext
 from pathlib import Path
 
 SHANGHAI = timezone(timedelta(hours=8))
@@ -293,11 +293,11 @@ def _header(doc, first, requested_store, context, allow_legacy):
         "不兼容的关联范围",
     )
     schema = first.get("schemaVersion")
-    _require(type(schema) is int and schema in {1, 2} and all(
+    _require(type(schema) is int and schema in {1, 2, 3} and all(
         value.get("schemaVersion") == schema and value.get("rules") == f"menu-relations.v{schema}"
         for value in (spec, first)
     ), "关联规则或版本不兼容")
-    if schema == 2:
+    if schema >= 2:
         _require(context and _hash(first["authorizationScope"]) == context["authorizationScope"]
                  and spec.get("authorizationScope", first["authorizationScope"]) == context["authorizationScope"],
                  "关联授权范围与当前核验不符")
@@ -315,12 +315,12 @@ def _header(doc, first, requested_store, context, allow_legacy):
         "关联企业或区间不符",
     )
     parts = {(f["storeName"], f["businessDate"]): f for f in doc["files"]}
-    zero = first.get("zeroCoverage", []) if schema == 2 else []
+    zero = first.get("zeroCoverage", []) if schema >= 2 else []
     names = {k[0] for k in parts} | {v["store"] for v in zero if v["dataset"] == "item_sales"}
     _require(names == set(first["stores"]) and len(first["stores"]) == len(names)
-             and 0 <= len(parts) <= 31 and names and (schema == 2 or bool(parts))
+             and 0 <= len(parts) <= 31 and names and (schema >= 2 or bool(parts))
              and (_day(first["endDate"]) - _day(first["startDate"])).days < 31, "关联门店或批次范围不符")
-    if schema == 2:
+    if schema >= 2:
         match = {f["storeName"] for f in parts.values() if f.get("storeScope") == context["storeScope"]}
         match |= {v["store"] for v in zero if v["dataset"] == "item_sales"
                   and v.get("storeScope") == context["storeScope"]}
@@ -363,7 +363,7 @@ def _header(doc, first, requested_store, context, allow_legacy):
             )
             raw[key] = f
         if f["store"] == store:
-            if schema == 2:
+            if schema >= 2:
                 _check_identity(f, store, context, outer=False)
                 if f["dataset"] == "item_sales":
                     _require(all(f[k] == p[k] for k in ("sourceStoreName", "storeScope", "mapping")),
@@ -463,8 +463,9 @@ def _check_snapshot(deps, coverage, dataset, version_key, time_key, day):
     return latest
 
 
-def _check_day(day, records, deps, part, zero_events):
+def _check_day(day, records, deps, part, zero_events, schema, cutoff):
     coverage = _single(records, "coverage")
+    coverage.update(schema=schema, cutoff=cutoff)
     quality = _single(records, "quality")
     event_days = _single(records, "eventCoverage")["days"]
     tomorrow = (_day(day) + timedelta(days=1)).isoformat()
@@ -484,9 +485,13 @@ def _check_day(day, records, deps, part, zero_events):
                 ), "核销窗口无对应分区"
             )
     coverage["eventCoverage"] = event_days
-    menu = _check_snapshot(deps, coverage, "store_dish_catalog", "menu", "menuObservedAt", day)
-    _check_snapshot(deps, coverage, "store_cost_cards", "storeCostSnapshot", "storeCostObservedAt", day)
-    _require(len(records["menu"]) == (_count(menu["rows"]) if menu else 0), "菜单行数不符")
+    if coverage['schema'] < 3:
+        menu = _check_snapshot(deps, coverage, "store_dish_catalog", "menu", "menuObservedAt", day)
+        _check_snapshot(deps, coverage, "store_cost_cards", "storeCostSnapshot", "storeCostObservedAt", day)
+        _require(len(records["menu"]) == (_count(menu["rows"]) if menu else 0), "菜单行数不符")
+    else:
+        _require(not any(records[k] for k in ("menu", "dish_catalog", "cost_cards")), "新版清单混入旧记录")
+        validate_sources(records, deps, part, coverage)
     files = [f for f in deps["in_store_orders"] if f["day"] == day]
     _require(
         len(files) <= 1 and bool(files) == (coverage["orderScope"] != "unavailable"), "订单声明与分区冲突"
@@ -541,6 +546,88 @@ def _heads(records, file):
     return heads
 
 
+SOURCE_TYPES = {"store_dish_catalog": {"store"}, "dish_catalog": {"headquarters"},
+                "store_cost_cards": {"store"}, "cost_cards": {"group", "group_store"}}
+
+
+def validate_sources(records, deps, part, coverage):
+    used = {item[k] for item in records["item"] for k in ("menuRef", "costRef") if item[k] is not None}
+    seen = set()
+    for source in records["source"]:
+        key, dataset = _hash(source["reference"]), source["dataset"]
+        _require(key not in seen and source["source"] in SOURCE_TYPES[dataset]
+                 and source["version"] and source["sourceRef"] and type(source["current"]) is bool,
+                 "资料来源重复或版本无效")
+        seen.add(key)
+        if source["observedAt"]:
+            stamp = _time(source["observedAt"])
+            _require(stamp <= _time(coverage["cutoff"]) and stamp.date() == _day(source["day"]),
+                     "来源日期或截止时间不符")
+        if dataset in SNAPSHOTS:
+            _require(any(file["hash"] == source["version"] and file["day"] == source["day"]
+                         and _time(file["observedAt"]) == _time(source["observedAt"])
+                         for file in deps[dataset]), "来源版本不在本店清单")
+            if dataset == "store_dish_catalog":
+                row = source["facts"]["row"]
+                _require(row.get("门店名称", part["sourceStoreName"]) == part["sourceStoreName"],
+                         "菜单行与门店不符")
+    _require(used == seen, "销售与资料引用不符")
+
+
+def resolve_line_sources(item: dict, sources: dict) -> dict:
+    """Bind only the two source records selected for this exact sale."""
+    def select(key, allowed):
+        ref = item[key + "Ref"]
+        if ref is None:
+            _require(item[key + "Delta"] is None, "缺来源却有日期")
+            return None
+        source = sources[ref]
+        facts = source["facts"]
+        delta = (_day(source["day"]) - _day(item["businessDate"])).days if source["day"] else None
+        _require(source["reference"] == ref and source["dataset"] in allowed
+                 and all(source[k] == item[k] for k in ("storeName", "businessDate"))
+                 and item[key + "Delta"] == delta and facts["sku"] == item["sku"] and item["sku"],
+                 "资料引用的类型、店日、日期差或 SKU 不符")
+        return source
+
+    menu = select("menu", {"store_dish_catalog", "dish_catalog"})
+    source = select("cost", {"store_cost_cards", "cost_cards"})
+    metadata = ("source", "dataset", "version", "day", "current", "sourceRef", "reference", "observedAt")
+    result = dict(nativeV3=True, menuSource={k: menu[k] for k in metadata} if menu else None,
+                  menuDelta=item["menuDelta"], costDelta=item["costDelta"], conversion=item["conversion"],
+                  lineCost=item["lineCost"], costStatus=item["reason"], storeCard=None)
+    if not source:
+        _require(item["lineCost"] is None and item["unitCost"] is None, "缺卡却有成本")
+        return result
+    facts = source["facts"]
+    ingredients = facts["ingredients"]
+    rows = [_count(i["sourceRow"]) for i in ingredients]
+    _require(len(rows) == len(set(rows)) and all(rows), "原料引用重复或无效")
+    card = {k: source[k] for k in metadata}
+    card.update(configured=True, portions=facts["portions"], total=facts["totalCostTaxIncluded"],
+                unitCost=facts["unitCost"], sourceRow=rows[0] if rows else source["sourceRef"],
+                ingredients=ingredients, outputUnit=item.get("menuUnit"), recipe=facts.get("recipe"))
+    result["storeCard"] = card
+    if not item["conversion"] or item["lineCost"] is None:
+        _require(item["lineCost"] is None and item["reason"], "成本缺少换算依据")
+        return result
+    total, portions = _number(card["total"]), _number(card["portions"])
+    fraction = (item.get("attribution") or {}).get("conversion") or {}
+    numerator, denominator = (_number(str(fraction.get(k, 1))) for k in ("numerator", "denominator"))
+    _require(min(total, portions, numerator, denominator) > 0, "非正成本、加工份数或换算")
+    with localcontext() as ctx:
+        ctx.prec = 20
+        unit = total / portions
+        expense = _number(item["quantity"]) * total * numerator / (portions * denominator)
+        _require(unit == _number(card["unitCost"]) == _number(item["unitCost"])
+                 and numerator / denominator == _number(item["conversion"])
+                 and expense == _number(item["lineCost"]), "单位成本、份量或行成本不一致")
+        result.update(effectiveCost=total * numerator / (portions * denominator),
+                      unitConversion=dict(factor=item["conversion"], evidence=source["sourceRef"],
+                                          numerator=str(numerator), denominator=str(denominator)))
+    return result
+
+
 def _items(base, part, records, coverage, heads):
     links = {obj["reference"]: obj for obj in records["item"]}
     _require(len(links) == len(records["item"]), "品项来源引用重复")
@@ -549,6 +636,7 @@ def _items(base, part, records, coverage, heads):
     }
     hq = {m["facts"]["sku_id"]: m["facts"] for m in records["dish_catalog"]}
     groups = {m["version"]: m["facts"] for m in records["cost_cards"]}
+    sources = {s["reference"]: s for s in records["source"]}
     by_number = {g["number"]: len(g["candidates"]) for g in records["order"]}
     card_identities = {}
     order_incomes = defaultdict(Decimal)
@@ -588,45 +676,51 @@ def _items(base, part, records, coverage, heads):
         else:
             _require(obj["order"] is None, "未匹配品项含订单引用")
         sku = obj["sku"]
-        _require((sku is not None) == (obj["status"] in {"matched", "period_uncertain"}), "SKU 关联状态冲突")
-        if sku is not None:
-            _require(obj["candidates"] == [sku] and (sku in related or sku in hq), "SKU 无唯一版本依据")
-            for source, key in ((related, "菜品编码（SPUID）"), (hq, "spu_id")):
-                if sku in source:
-                    _require(source[sku][key] == obj["spu"], "SKU 与 SPU 不匹配")
-                    spec = source[sku].get("规格名称" if source is related else "specification_name") or ""
-                    _require(
-                        spec == obj["spec"] or (obj["spec"] in {"", "--"} and spec in {"", "--", "标准"}),
-                        "销售规格和菜单规格不匹配",
-                    )
-        for candidate in obj["cards"]:
-            source = groups[candidate["version"]]
-            _require(source["skuId"] == sku and source["spuId"] == obj["spu"], "集团成本引用不符")
-        card = obj["storeCard"]
-        if card is not None:
-            _require(
-                sku
-                and card["version"] == coverage["storeCostSnapshot"]
-                and _count(card["sourceRow"]) > 0
-                and type(card["configured"]) is bool
-                and type(card["uncertain"]) is bool,
-                "门店卡版本或身份不符",
-            )
-            identity = (obj["spu"], sku)
-            signature = (card["sourceRow"], card["unitCost"], card["configured"], card["uncertain"])
-            _require(
-                card_identities.setdefault(identity, signature) == signature, "同一 SKU 成本版本内容冲突"
-            )
-            if obj["exclusion"] is None:
-                _require(
-                    card["configured"]
-                    and not card["uncertain"]
-                    and _number(card["unitCost"]) > 0
-                    and obj["status"] == "matched",
-                    "成本可用性冲突",
-                )
+        if coverage["schema"] == 3:
+            _require(_number(obj["quantity"]) == _number(row["销售数量"]), "销售份数不符")
+            obj.update(resolve_line_sources(obj, sources))
+            card = obj["storeCard"]
+            related = {sku: sources[obj["menuRef"]]["facts"].get("row") or {}} if obj["menuRef"] else {}
         else:
-            _require(obj["exclusion"], "缺门店卡但未说明原因")
+            _require((sku is not None) == (obj["status"] in {"matched", "period_uncertain"}), "SKU 关联状态冲突")
+            if sku is not None:
+                _require(obj["candidates"] == [sku] and (sku in related or sku in hq), "SKU 无唯一版本依据")
+                for source, key in ((related, "菜品编码（SPUID）"), (hq, "spu_id")):
+                    if sku in source:
+                        _require(source[sku][key] == obj["spu"], "SKU 与 SPU 不匹配")
+                        spec = source[sku].get("规格名称" if source is related else "specification_name") or ""
+                        _require(
+                            spec == obj["spec"] or (obj["spec"] in {"", "--"} and spec in {"", "--", "标准"}),
+                            "销售规格和菜单规格不匹配",
+                        )
+            for candidate in obj["cards"]:
+                source = groups[candidate["version"]]
+                _require(source["skuId"] == sku and source["spuId"] == obj["spu"], "集团成本引用不符")
+            card = obj["storeCard"]
+            if card is not None:
+                _require(
+                    sku
+                    and card["version"] == coverage["storeCostSnapshot"]
+                    and _count(card["sourceRow"]) > 0
+                    and type(card["configured"]) is bool
+                    and type(card["uncertain"]) is bool,
+                    "门店卡版本或身份不符",
+                )
+                identity = (obj["spu"], sku)
+                signature = (card["sourceRow"], card["unitCost"], card["configured"], card["uncertain"])
+                _require(
+                    card_identities.setdefault(identity, signature) == signature, "同一 SKU 成本版本内容冲突"
+                )
+                if obj["exclusion"] is None:
+                    _require(
+                        card["configured"]
+                        and not card["uncertain"]
+                        and _number(card["unitCost"]) > 0
+                        and obj["status"] == "matched",
+                        "成本可用性冲突",
+                    )
+            else:
+                _require(obj["exclusion"], "缺门店卡但未说明原因")
         if "saleUnit" in obj:
             _require((obj["saleUnit"] or "") == row["单位"], "品项销售单位与原始行不一致")
         if card is not None and "portions" in card and card["configured"]:
@@ -681,6 +775,8 @@ def _items(base, part, records, coverage, heads):
             **{
                 key: obj.get(key)
                 for key in (
+                    "nativeV3", "menuSource", "menuDelta", "costDelta", "lineCost", "effectiveCost",
+                    "conversion", "unitConversion", "attribution", "orderMatch",
                     "orderStatus",
                     "status",
                     "storeCard",
@@ -804,6 +900,8 @@ def _load(directories, enterprise, store, start, end, context, allow_legacy):
             if evidence not in out["coverage"]:
                 out["coverage"].append(evidence)
         spec = doc["menuAnalysis"]
+        _require(not out.get("schema") or out["schema"] == spec["schemaVersion"], "不同规则版本不得合并，请重新领取")
+        out["schema"] = spec["schemaVersion"]
         _require(not out["asOf"] or _time(out["asOf"]) == _time(spec["asOf"]), "不同读取时刻的批次不能合并")
         out["asOf"] = spec["asOf"]
         out["sources"].append(
@@ -836,7 +934,7 @@ def _load(directories, enterprise, store, start, end, context, allow_legacy):
             _require(start <= day <= end and day not in days, "品项日期越界或跨批重叠")
             days.add(day)
             records = _read_day(relation_path, groups.pop(day), formal, day)
-            coverage, orders = _check_day(day, records, deps, part, event_zero)
+            coverage, orders = _check_day(day, records, deps, part, event_zero, spec["schemaVersion"], spec["asOf"])
             event_coverage[day] = event_days[day] = coverage["eventCoverage"]
             for d in event_days[day]:
                 _require(
@@ -849,7 +947,7 @@ def _load(directories, enterprise, store, start, end, context, allow_legacy):
                 heads[day, ref] = head
             out["orders"].extend(local.values())
             out["items"].extend(_items(base, part, records, coverage, local))
-            if coverage["menu"] and coverage["menu"] not in snapshots_seen:
+            if spec["schemaVersion"] < 3 and coverage["menu"] and coverage["menu"] not in snapshots_seen:
                 snapshots_seen.add(coverage["menu"])
                 out["menu"].extend(
                     {

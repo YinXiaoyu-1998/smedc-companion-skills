@@ -208,7 +208,7 @@ def _write(book, data, facts):
         ["分析范围", facts.get("scope"), "每个业务日期与文本单号只计一次"],
         [
             "成本口径",
-            {"simulation": "按当前配方模拟", "observed": "按历史观测", "pos": "用户提供的资料"}.get(
+            {"simulation": "按当前配方模拟", "observed": "按逐行来源", "pos": "用户提供的资料"}.get(
                 facts["mode"], facts["mode"]
             ),
             "空白代表资料缺失或未核实，未按零成本计算",
@@ -604,7 +604,7 @@ def _write(book, data, facts):
     mode_value = facts.get("mode")
     cost_mode = {
         "simulation": "按当前配方模拟",
-        "observed": "按历史观测",
+        "observed": "按逐行来源",
         "pos": "用户提供的资料",
     }.get(mode_value, mode_value)
 
@@ -633,6 +633,7 @@ def _write(book, data, facts):
             item["product"],
             str(card.get("version") or _version(item) or ""),
             str(card.get("sourceRow") or ""),
+            card.get("reference"),
         )
         group = card_groups.setdefault(
             group_key, {"product": item["product"], "card": card, "items": []}
@@ -767,6 +768,12 @@ def _write(book, data, facts):
         "订单分类", "订单引用", "来源引用", "出品部门", "桌台区域", "用餐人数", "订单金额(元)",
         "用餐方式", "订单状态", "退单标识", "对账状态",
     ]
+    show_sources = mode_value == "observed" and data.get("schema") == 3
+    if show_sources:
+        sku_item_headers += [
+            "菜单来源", "菜单观测日", "菜单版本", "菜单引用", "配方来源", "配方观测日", "配方引用",
+            "含税合计", "加工份数", "销售换算", "行成本原值",
+        ]
     sku_item_numeric = {
         "点菜行号", "销量", "单价", "成本", "销售金额(元)", "品项收入(元)", "退菜数量",
         "赠送数量", "用餐人数", "订单金额(元)",
@@ -775,6 +782,8 @@ def _write(book, data, facts):
     sku_item_rows = []
     for line_no, r in ordered_items:
         order = active[(r["day"], r["number"])]
+        card = _card_for(r) or {}
+        menu = (r.get("menuSource") or {}) if mode_value == "observed" else {}
         sku_item_rows.append([
             line_no,
             r["day"],
@@ -810,6 +819,12 @@ def _write(book, data, facts):
             order.get("refund"),
             order.get("status"),
         ])
+        if show_sources:
+            sku_item_rows[-1].extend([
+                menu.get("source"), menu.get("day"), menu.get("version"), menu.get("sourceRef"),
+                card.get("source"), card.get("day"), card.get("sourceRef"), card.get("total"), card.get("portions"),
+                r.get("conversion"), r.get("lineCost"),
+            ])
     _trace_table(
         book, SKU_ITEMS, sku_item_headers, sku_item_rows, facts,
         numbers=sku_item_numbers,

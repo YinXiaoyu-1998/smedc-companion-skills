@@ -658,3 +658,87 @@ class InputTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def mixed_bundle(base, update=None):
+    """A store menu plus a later, applicable group card with two ingredients."""
+    bundle(base, v2=True)
+    file = base / "menu-relations.jsonl"
+    doc = json.loads((base / "manifest.json").read_text())
+    records = [json.loads(line) for line in file.read_text().splitlines()]
+    records[0].update(schemaVersion=3, rules="menu-relations.v3")
+    doc["menuAnalysis"].update(schemaVersion=3, rules="menu-relations.v3")
+    menu, cost = "6"*64, "7"*64
+    item = records[5]
+    for key in ("storeCard", "exclusion", "cards", "candidates", "costStatus"):
+        del item[key]
+    item.update(menuRef=menu, costRef=cost, menuDelta=-2, costDelta=1, quantity="2", conversion="1",
+                unitCost="3", lineCost="6", reason=None, attribution={}, orderMatch={})
+    records[3] = dict(kind="source", storeName=STORE, businessDate=DAY, reference=menu, source="store",
+                      dataset="store_dish_catalog", day="2026-04-11", observedAt="2026-04-11T10:00:00+08:00",
+                      current=False, version="c"*64, sourceRef="menu#2",
+                      facts=dict(spu="01", sku="009", spec="小", menuUnit="份", row=records[3]["row"]))
+    records.insert(4, dict(kind="source", storeName=STORE, businessDate=DAY, reference=cost, source="group",
+                           dataset="cost_cards", day="2026-04-14", observedAt=AT, current=False,
+                           version="card-a", sourceRef="group#2",
+                           facts=dict(spu="01", sku="009", spec="小", portions="2", totalCostTaxIncluded="6",
+                                      unitCost="3", recipe="A", ingredients=[
+                                          dict(sourceRow=2, name="甲", main=True, unit="克", quantity="30"),
+                                          dict(sourceRow=3, name="乙", main=False, unit="克", quantity="10")])))
+    if update:
+        update(records[3], records[4], item)
+    file.write_text("".join(dump(line)+"\n" for line in records), encoding="utf-8")
+    doc["menuAnalysis"].update(rowCount=len(records), byteSize=file.stat().st_size,
+                               checksumSha256=sha(file.read_bytes()))
+    (base / "manifest.json").write_text(dump(doc), encoding="utf-8")
+    return read_smedc.load([base], *SCOPE, context=CONTEXT)
+
+
+class MixedInputTests(unittest.TestCase):
+    def test_v3_mixed_sources(self):
+        import trace_graph
+        with TemporaryDirectory() as root:
+            data = mixed_bundle(Path(root)/"ok")
+            data["orders"][0]["package"] = False
+            facts = prepare(data, dict(POS, source="smedc"))
+            self.assertEqual(facts["summary"]["expense"], Decimal("6"))
+            self.assertEqual(facts["summary"]["profit"], Decimal("14"))
+            trace = trace_graph.compact(data, facts)
+            self.assertEqual(trace["cards"][0]["source"], "group")
+            self.assertEqual(trace["lines"][0][15]["menu"]["day"], "2026-04-11")
+            self.assertEqual(trace["cards"][0]["day"], "2026-04-14")
+            self.assertEqual(len(trace["cards"][0]["ingredients"]), 2)
+            output = Path(root) / "report.xlsx"
+            workbook.write(output, data, facts)
+            book = load_workbook(output)
+            table = list(book["SKU品项明细"].values)
+            record = dict(zip(table[2], table[3]))
+            self.assertEqual((record["配方来源"], record["菜单版本"]), ("group", "c"*64))
+            self.assertEqual(Decimal(record["行成本原值"]), facts["summary"]["expense"])
+            book.close()
+            for i, patch in enumerate([lambda m,c,r: m.update(storeName="other"),
+                                       lambda m,c,r: m.update(version="d"*64),
+                                       lambda m,c,r: r.update(costRef="e"*64),
+                                       lambda m,c,r: r.update(quantity="1"),
+                                       lambda m,c,r: r.update(lineCost="12"),
+                                       lambda m,c,r: c["facts"].update(sku="404")]):
+                with self.assertRaises(ValueError):
+                    mixed_bundle(Path(root)/str(i), patch)
+
+    def test_unit_conversion_once(self):
+        from prepare import select_cost
+        def convert(menu, card, item):
+            item.update(conversion="10", unitCost="0.3", attribution={"conversion":dict(numerator=10,denominator=1)})
+            card["facts"].update(totalCostTaxIncluded="0.6", unitCost="0.3")
+        with TemporaryDirectory() as root:
+            data = mixed_bundle(Path(root)/"converted", convert)
+            cost, reason = select_cost(data["items"][0], "observed", False, {})
+            self.assertEqual(cost, Decimal("3"))
+            self.assertFalse(reason)
+            def missing(menu, card, item):
+                item.update(conversion=None, lineCost=None, reason="unit_conflict")
+            data = mixed_bundle(Path(root)/"pending", missing)
+            data["orders"][0]["package"] = False
+            facts = prepare(data, dict(POS, source="smedc"))
+            self.assertIsNone(facts["summary"]["profit"])
+            self.assertEqual(facts["summary"]["revenue"], 20)
