@@ -75,7 +75,9 @@ def metrics(row, fields):
                 blocked = status["state"] == "unavailable" or bool(timed.intersection(reasons))
             else:
                 blocked = row["bucket"] != "day" and (row["missingTimeOrders"] or timed.intersection(row["warnings"]))
-            if blocked and not row.get("rateBases", {}).get(field, {}).get("units"):
+            paired = ("metricCoverage" in row and row["metricCoverage"][field]["state"] == "partial"
+                      and row.get("rateBases", {}).get(field, {}).get("units"))
+            if blocked and not paired:
                 output[field+"PerHour"] = output[field+"PerPerson"] = None
     if "rateBases" in row:
         output["rateBases"] = {}

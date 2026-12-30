@@ -202,3 +202,31 @@ class LaborBatchTests(unittest.TestCase):
             self.assertEqual(projected["metricCoverage"]["orders"]["unlocated"],1)
             self.assertNotIn("PRIVATE",str(projected))
         render(None, inspect=inspect)
+
+    def test_legacy_timed_rate_bases_do_not_prove_clock_coverage(self):
+        def inspect(plan, report, pages):
+            job = plan["requests"][0]
+            job["input"]["request"]["grain"] = pages[0]["request"]["grain"] = "meal"
+            payload = pages[0]["response"]
+            record = payload["rows"][0]
+            record.update(bucket="午市", warnings=["missing_order_time"], missingTimeOrders=1,
+                          sales=100, orders=2, seconds=7200, people=1,
+                          salesPerHour=50, ordersPerHour=1, salesPerPerson=100, ordersPerPerson=2,
+                          rateBases={k:dict(numerator=n, seconds=7200, people=1, units=1, excludedUnits=0)
+                                     for k,n in (("sales",100),("orders",2))})
+
+            def project():
+                return summaries(plan, report, {job["outputFile"]:pages})[0]
+
+            block = project()
+            for metric in ("sales", "orders"):
+                for suffix in ("PerHour", "PerPerson"):
+                    self.assertIsNone(block["rows"][0][metric+suffix])
+                    self.assertEqual(block["totals"][metric+suffix], payload["totals"][metric+suffix])
+            record["metricCoverage"] = {k:dict(state="partial", reasons=["missing_order_time"], unlocated=n)
+                                        for k,n in (("sales",500),("orders",1))}
+            for basis in record["rateBases"].values():
+                basis["excludedUnits"] = 1
+            paired = project()["rows"][0]
+            self.assertEqual((paired["salesPerHour"], paired["ordersPerHour"]), (50,1))
+        render(None, inspect=inspect)
