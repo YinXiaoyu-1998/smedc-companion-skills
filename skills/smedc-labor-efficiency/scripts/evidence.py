@@ -1,12 +1,14 @@
 """Build a closed calculation graph from a single authorized, versioned result."""
 from collections import defaultdict
-from datetime import date, datetime, timedelta, timezone
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal, ROUND_HALF_UP
 from hashlib import sha256
 from pathlib import Path
+import re
 
 from analyze import analyze
-from workforce import decode, digest, eligible, order_key, payload, read_contributions, read_pages, require
+from workforce import (cell_ref, decode, digest, eligible, metric_eligibility, order_key, payload,
+                       read_contributions, read_pages, require)
 
 
 def calculate(op, args, inputs):
@@ -206,7 +208,7 @@ def period_graph(g, block, analysis, prefix, focus):
         department = "待归属" if r["unassigned"] else r["departmentName"] or ("部门小计" if q["byDepartment"] else "整店")
         name = stores.get(store, store) + " · " + department
         g.scope = f'{name} · {day} · {"全天" if bucket == "day" else bucket}'
-        ref = r.get("metricRef") or digest([store, day, dept, bucket, r["unassigned"], r["version"]])
+        ref = cell_ref(r)
         key = prefix + ref
         g.version = r["source"] + " · " + r["version"]
         versions[key] = g.version
@@ -311,6 +313,17 @@ def period_graph(g, block, analysis, prefix, focus):
             fields["adjusted"] = g.node(key+".adjusted", "本期判断后销售", "元", "sum", [fields["sales"], *changes])
             require(g.number(fields["adjusted"]) == current[ref]["after"]["sales"])
         metrics = list(fields.values())
+        bar = None
+        for field, label, unit in (("sales","销售额","元"),("orders","单量","单")):
+            status = r.get("metricCoverage", {}).get(field)
+            if not status or status["unlocated"] in (None,0):
+                continue
+            timed = "missing_order_time" in status["reasons"]
+            if timed and field in fields:
+                g.nodes[fields[field]]["label"] = "已定位"+label
+            metrics.append(g.node(key+"."+field+".gap", ("待定位" if timed else "待核")+label, unit,
+                                  "record", source=source, value=status["unlocated"],
+                                  records=["同一单可能涉及多个时段，待定位数不可相加。"] if timed else []))
         for field, node in fields.items():
             rate_key = "ordersPerHour" if field == "orders" else "salesPerHour"
             if field == "hours" or not eligible(r, rate_key):
@@ -330,8 +343,10 @@ def period_graph(g, block, analysis, prefix, focus):
                 require(g.number(rate).quantize(Decimal(".01"), rounding=ROUND_HALF_UP) == value,
                         "服务比率与原始数值不符，复核版本或精度")
             metrics.append(rate)
+            if field == "sales" and metric_eligibility(r, field)["comparable"]:
+                bar = rate
             groups[store, dept, field].append((rate, fields["hours"], node, name, r))
-        g.rows.append(dict(period=prefix, day=day, scope=g.scope, metrics=metrics, partial=r["coverage"] != "complete"))
+        g.rows.append(dict(period=prefix, day=day, scope=g.scope, metrics=metrics, bar=bar, partial=r["coverage"] != "complete"))
     if q["byDepartment"] and grants.get("sales") is True:
         for (store, day), sales_ids in order_sources.items():
             if len({order_tokens[sale] for sale in sales_ids}) == len(sales_ids):
@@ -362,7 +377,6 @@ def period_graph(g, block, analysis, prefix, focus):
             groups["combined", dept, field].extend(entries)
     periods = {}
     batch_version = batch or digest(versions)
-    start = date.fromisoformat(q["startDate"])
     dates = q["startDate"] if q["startDate"] == q["endDate"] else q["startDate"]+" 至 "+q["endDate"]
     window = focus.get("bucket", "全天" if q["grain"] == "day" else "全部时段")
     if window == "day":
@@ -378,11 +392,7 @@ def period_graph(g, block, analysis, prefix, focus):
         scope = f"{name} · {dates} · {window}"
         if q.get("version", 1) == 1:
             scope += " · 兼容版汇总"
-        cells = {}
-        for entry in entries:
-            r = entry[4]
-            day = date.fromisoformat(r["day"])
-            cells[r["storeId"], (day-start).days//7, day.weekday(), r["bucket"], r["source"]] = entry
+        cells = {cell_ref(entry[4]):entry for entry in entries}
         visible_scope = stores_in_result if store == "combined" else {store}
         observed = {(r["storeId"], r["day"]) for r in scope_rows[store, dept]}
         missing_days = any((s, day) not in observed for s in visible_scope for day in analysis["versions"][s])
@@ -396,7 +406,7 @@ def period_graph(g, block, analysis, prefix, focus):
 
 def summarize(g, period, field, common=None):
     cells = period["cells"]
-    entries = [entry for key, entry in cells.items() if common is None or key in common]
+    entries = list(cells.values()) if common is None else [cells[key] for key in common["refs"]]
     g.scope = period["scope"]
     base = period["base"]
     included = {e[4]["storeId"] for e in entries}
@@ -404,7 +414,7 @@ def summarize(g, period, field, common=None):
     records = ["未纳入本项的门店 · " + "、".join(omitted)] if omitted else []
     if common is not None:
         base += ".matched"
-        g.scope += f" · 同期可比 {len(included)} 店 · {len(common)} 个店日时段"
+        g.scope += f" · 同期可比 {len(included)} 店 · {len(entries)} 个店日时段"
     elif period["partial"]:
         g.scope += " · 已核实小计"
     g.version = period["version"]
@@ -429,6 +439,9 @@ def summarize(g, period, field, common=None):
     label = "本期判断后销售" if field == "adjusted" else sample["label"]
     total = g.node(base+".sum", label, sample["unit"], "sum", numerator)
     hours = g.node(base+".hours", "实际投入", "工时", "hour_sum", [e[1] for e in entries])
+    if common is not None:
+        require(g.number(total) == common["numerator"] and g.number(hours) == Decimal(common["seconds"])/3600,
+                "人效比较的纳入金额、单量或秒数与分析不一致")
     rate = g.nodes[entries[0][0]]
     label = "判断后人时销售额" if field == "adjusted" else rate["label"]
     return g.node(base+".rate", label, rate["unit"], "divide", [total, hours], records=records)
@@ -445,6 +458,7 @@ def build_evidence(facts: dict, analysis: dict) -> dict:
             "请核对门店、部门和时段筛选")
     current = period_graph(g, facts["current"], analysis["current"], "current.", focus)
     prior = period_graph(g, facts["baseline"], analysis["baseline"], "baseline.", focus) if "baseline" in facts else {}
+    comparisons = {(c["storeId"], c["departmentId"]): c for c in analysis.get("comparisons", []) if c["bucket"] is None}
     summaries = {}
     for key, period in current.items():
         field = key[2]
@@ -452,12 +466,11 @@ def build_evidence(facts: dict, analysis: dict) -> dict:
         if not result:
             continue
         summaries[key] = result
-        if key not in prior or field == "profit":
+        selection = comparisons.get(key[:2], {}).get(field)
+        if key not in prior or not selection or selection["growth"] is None:
             continue
-        common = period["cells"].keys() & prior[key]["cells"].keys()
-        if not common:
-            continue
-        new, old = (summarize(g, p, field, common) for p in (period, prior[key]))
+        new = summarize(g, period, field, selection["current"])
+        old = summarize(g, prior[key], field, selection["baseline"])
         if not new or not old or g.number(old) <= 0:
             continue
         g.scope = g.nodes[new]["scope"]
@@ -478,17 +491,35 @@ def build_evidence(facts: dict, analysis: dict) -> dict:
         if result+".growth" in g.nodes:
             g.nodes[alias+".growth"] = g.nodes[result+".growth"]
             highlights.append(alias+".growth")
-    if focus:
-        require(highlights, "选择的门店、部门或时段没有可用人效")
+    if focus and not highlights:
+        # Keep the authorized raw inputs visible when this scope has no ratio.
+        _, rows, _, _ = read_pages(facts["current"]["pages"])
+        visible = {r["storeId"] for r in rows}
+        require(any(not r["unassigned"] and r["departmentId"] == focus.get("departmentId")
+                    and (r["storeId"] == focus["storeId"] or (focus["storeId"] == "combined" and len(visible)>1))
+                    and r["bucket"] == focus.get("bucket", r["bucket"]) for r in rows),
+                "选择的门店、部门或时段没有可用记录")
     for i, plan in enumerate(brief.get("parameters", [])):
         require(plan["basis"] and plan["reason"] and plan["author"] and all(ref in g.nodes for ref in plan["basis"]))
         g.scope = g.nodes[plan["basis"][0]]["scope"]
         g.version = digest(plan)
         highlights.append(g.node("plan."+str(i), "建议 · "+plan["label"], plan["unit"], "parameter",
                                  plan["basis"], value=plan["value"], source=plan["author"], records=[plan["reason"]]))
-    for ref in brief.get("facts", []):
-        require(ref in g.nodes, f"判断缺少计算项 {ref}")
-    graph = dict(version=1, analysis=digest(analysis), nodes=g.nodes, rows=g.rows, highlights=highlights,
-                 brief={k: brief[k] for k in ("title", "action", "check", "facts", "gaps") if k in brief})
+    copy = {k: brief[k] for k in ("title", "action", "check", "facts", "gaps") if k in brief}
+    # A withheld comparison is a local writing gap. Keep all other evidence
+    # available for review and tell the author which sentence needs replacing.
+    def withheld(ref):
+        return ref not in g.nodes and re.fullmatch(r"(sales|orders|profit|adjusted)_per_hour(\.growth)?", ref)
+    if "facts" in copy:
+        copy["facts"] = [ref for ref in copy["facts"] if not withheld(ref)]
+        require(all(ref in g.nodes for ref in copy["facts"]), "判断缺少计算项")
+    for name, fallback in (("title", "先核对本期投入和产出"), ("action", "核对销售和工时记录"), ("check", "按相同范围复查")):
+        if name not in copy:
+            continue
+        missing = [ref for ref in re.findall(r"\{\{([^{}]+)\}\}", copy[name]) if withheld(ref)]
+        if missing:
+            copy.setdefault("rewrite", {})[name] = missing
+            copy[name] = fallback
+    graph = dict(version=1, analysis=digest(analysis), nodes=g.nodes, rows=g.rows, highlights=highlights, brief=copy)
     validate(graph)
     return graph

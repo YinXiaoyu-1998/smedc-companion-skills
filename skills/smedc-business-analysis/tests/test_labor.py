@@ -183,3 +183,22 @@ class LaborBatchTests(unittest.TestCase):
         jobs = make_plan(context, report, "示例")["requests"]
         self.assertEqual([len(j["input"]["request"]["storeIds"]) for j in jobs], [14, 14])
         self.assertEqual(jobs[-1]["input"]["request"]["startDate"], "2026-12-20")
+
+    def test_dashboard_has_independent_metric_gaps(self):
+        def inspect(plan, report, pages):
+            job = plan["requests"][0]
+            job["input"]["request"]["grain"] = pages[0]["request"]["grain"] = "meal"
+            row = pages[0]["response"]["rows"][0]
+            row.update(bucket="午市", warnings=["missing_order_time"], missingTimeOrders=1)
+            def select():
+                return summaries(plan,report,{job["outputFile"]:pages})[0]["rows"][0]
+            self.assertIsNone(select()["salesPerHour"])
+            row["metricCoverage"] = {
+                "sales":dict(state="complete", unlocated=0, reasons=[]),
+                "orders":dict(state="partial", unlocated=1, reasons=["missing_order_time"], employeeName="PRIVATE")}
+            projected = select()
+            self.assertEqual(projected["salesPerHour"],100)
+            self.assertIsNone(projected["ordersPerHour"])
+            self.assertEqual(projected["metricCoverage"]["orders"]["unlocated"],1)
+            self.assertNotIn("PRIVATE",str(projected))
+        render(None, inspect=inspect)

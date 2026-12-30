@@ -185,3 +185,30 @@ class LaborTests(unittest.TestCase):
         self.assertEqual(result["metrics"]["salesPerHour"]["denominator"], 36000)
         self.assertEqual(result["metrics"]["ordersPerHour"]["days"], ["2026-12-23"])
         self.assertEqual(result["exceptions"][-1]["sales"], 170)
+
+    def test_same_meal_with_clock_disagreement(self):
+        from test_decisions import v2
+        def meal(day, **patch):
+            sample = v2([row(day, 600, 2, 2, bucket="午市", departmentId=HOT, **patch)], {}, grain="meal")
+            return json.loads(json.dumps(sample, default=float))
+        prior = meal("2026-12-15")
+        complete = dict(state="complete", reasons=[], unlocated=0)
+        now = meal(DAY, coverage="partial", warnings=["missing_order_time"],
+                   metricCoverage=dict(sales=complete, orders=complete))
+        result = self.run_cli(now, prior)
+        group = result["groups"][0]
+        self.assertEqual(float(group["salesPerHour"]), 300)
+        self.assertEqual(float(group["ordersPerHour"]), 1)
+        self.assertEqual(group["change"]["salesPerHourChange"], 0)
+        for field in ("sales", "orders"):
+            self.assertEqual(group["comparison"][field]["growth"], 0)
+        now = meal(DAY, coverage="partial", warnings=["unverified_order"], ordersPerHour=None,
+                   metricCoverage=dict(sales=complete, orders=dict(state="partial", reasons=["unverified_order"], unlocated=None)))
+        group = self.run_cli(now, prior)["groups"][0]
+        self.assertEqual(group["change"], {"salesPerHourChange":0})
+        self.assertIsNone(group["comparison"]["orders"]["growth"])
+
+    def test_no_growth_for_nonpositive_baseline_or_unmatched_clock(self):
+        for old in (row("2026-12-15", 0), row("2026-12-15", source="native"), row("2026-12-14")):
+            group = self.run_cli(block([row()]), block([old]))["groups"][0]
+            self.assertIsNone(group["comparison"]["sales"]["growth"])

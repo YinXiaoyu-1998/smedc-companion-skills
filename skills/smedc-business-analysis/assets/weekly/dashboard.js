@@ -978,7 +978,7 @@
     const coverage = { complete: '完整', partial: '部分覆盖', unavailable: '不可算' };
     const warnings = {
       incomplete_punches: '缺卡', unassigned_hours: '工时待归属', unassigned_sales: '销售待归属',
-      unknown_hours: '实勤时长未知', missing_order_time: '订单缺时间', missing_business: '缺营业数据',
+      unknown_hours: '实勤时长未知', missing_order_time: '订单时段待核', missing_business: '缺营业数据',
       sales_mismatch: '销售未对平', unknown_meal_period: '餐段待核', zero_hours: '无有效工时',
       unverified_order: '订单待核', unmatched_delivery: '外卖未匹配', overlapping_meals: '餐段重叠',
       outside_business_window: '营业窗外', overlapping_window: '营业窗重叠', missing_amount: '金额缺失',
@@ -1078,7 +1078,7 @@
     }).join('');
     const path = store ? storeCrumbs(Number(index), ['人效']) : crumbs([['人效']]);
     const attribution = groups[0].version === 2 ? '新版独立归属。' : '兼容版汇总，归属口径取决于服务版本，请勿跨版本比较。';
-    const hint = attribution + '整店日按营业额和核定工时统计，分时只计可定位的有效区间。部门和时段销售取品项明细。跨部门同单不可相加。“—”表示缺失或不可算。明细筛选不改变全日合计。';
+    const hint = attribution + '整店日按营业额和核定工时统计，分时只计可定位的有效区间。部门和时段销售取品项明细。跨部门同单不可相加。“—”表示缺失或不可算。明细筛选不改变全日合计。同一笔待定位销售可能涉及多个时段，提示金额与单数不可相加。';
     shell(`${path}${heading('人效 · 仅本地查看', (store || '授权门店') + ' · ' + dateRange('current', true))}
       ${totals}<p class="px-small-note">${hint}</p><div class="px-tools">
       <input id="labor-filter" aria-label="筛选人效明细" placeholder="门店、日期、部门或时段">
@@ -1103,10 +1103,20 @@
       const cards = matching.slice(page * 12, page * 12 + 12).map((r) => {
         const scope = [r.store, r.day, department(r), r.bucket === 'day' ? '全天' : r.bucket].join(' · ');
         const cell = (field, name, text) => value(r, field, name, text, scope);
+        const gaps = ['sales', 'orders'].map(field => {
+          const status = r.metricCoverage?.[field];
+          if (!status || status.state === 'complete' || status.unlocated === 0) return '';
+          const label = (status.reasons.includes('missing_order_time') ? '待定位' : '待核') +
+            (field === 'sales' ? '销售额' : '单量');
+          const amount = status.unlocated;
+          if (amount == null) return label + '未知';
+          const text = num(amount,field === 'sales' ? 2 : 0) + (field === 'sales' ? ' 元' : ' 单');
+          return label + ' ' + value({amount,version:r.version}, 'amount', label, text, scope);
+        });
         return [
         [esc(r.store), esc(r.day), esc(department(r)),
          r.bucket === 'day' ? '全天' : esc(r.bucket)].join(' · '),
-        [coverage[r.coverage], attendanceLabel(r, r.warnings)].filter(Boolean).join(' · '),
+        [coverage[r.coverage], attendanceLabel(r, r.warnings), ...gaps].filter(Boolean).join(' · '),
         r.source === 'native' ? '自有' : '乐才', cell('salesPerHour','元/工时',num(r.salesPerHour)), cell('ordersPerHour','单/工时',num(r.ordersPerHour)),
         cell('salesPerPerson','元/人',num(r.salesPerPerson)), cell('ordersPerPerson','单/人',num(r.ordersPerPerson)),
         cell('sales','销售额（元）',num(r.sales)), cell('orders','有效订单',num(r.orders, 0)),

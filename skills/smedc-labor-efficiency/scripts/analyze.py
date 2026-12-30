@@ -8,7 +8,7 @@ import json
 from pathlib import Path
 
 from workforce import (AMOUNTS, COUNTS, EXTRA, RATES, InputError, decode, digest, duration, eligible, metrics,
-                       payload, read_pages, require)
+                       cell_ref, metric_eligibility, order_key, payload, read_contributions, read_pages, require)
 
 
 def rounded(n):
@@ -40,8 +40,9 @@ def project(rows, days):
     info.update(daysObserved=len(rows), sources=sources, excluded=reasons)
     if reasons:
         info["exceptions"] = [
-            {k: r[k] for k in ("day", "version", "source", "coverage", "warnings", "sales",
-                               *COUNTS, *RATES, *EXTRA, *AMOUNTS)} for r in rows
+            {**{k: r[k] for k in ("day", "version", "source", "coverage", "warnings", "sales",
+                                  *COUNTS, *RATES, *EXTRA, *AMOUNTS)},
+             **({"metricCoverage":metrics(r)["metricCoverage"]} if "metricCoverage" in r else {})} for r in rows
         ]
     if first["unassigned"] or first["bucket"] == "—":
         return info
@@ -75,8 +76,10 @@ def project(rows, days):
     info["actualMinusPlanHours"] = rounded(per(seconds - plan, 3600)) if plan else None
     if all(r["sales"] is not None and r["orders"] is not None for r in rows):
         sales, orders = (sum(r[k] for r in rows) for k in ("sales", "orders"))
-        info.update(sales=sales, orders=orders, salesPerOrder=rounded(per(sales, orders)),
-                    laborMinutesPerOrder=rounded(per(seconds, 60 * orders)))
+        info.update(sales=sales, orders=orders)
+        if all(metric_eligibility(r, field)["comparable"] for r in rows for field in ("sales", "orders")):
+            info.update(salesPerOrder=rounded(per(sales, orders)),
+                        laborMinutesPerOrder=rounded(per(seconds, 60 * orders)))
     return info
 
 
@@ -139,13 +142,91 @@ def finance(q, groups, response):
                      "costPerLaborHour": rounded(per(cost, g.get("seconds"), 3600))}
 
 
-def compare(now, old):
-    """Midpoint decomposition of sales/hour without a sequencing residual."""
-    if (now["excluded"] or old["excluded"] or now["sources"] != old["sources"]
-            or min(old["orders"], now["orders"]) <= 0 or min(old["sales"], now["sales"]) < 0):
+def comparison_index(block, q, focus):
+    """Index only the selected time window. Never pool departments."""
+    _, rows, _, _ = read_pages(block["pages"])
+    start = date.fromisoformat(q["startDate"])
+    details = read_contributions(block) if block.get("offline", {}).get("sales") is True else {}
+    index = defaultdict(dict)
+    multiple_stores = len({r["storeId"] for r in rows}) > 1
+    for r in rows:
+        if r["unassigned"] or r["bucket"] == "—" or ("bucket" in focus and r["bucket"] != focus["bucket"]):
+            continue
+        day = date.fromisoformat(r["day"])
+        ref = cell_ref(r)
+        key = (r["storeId"], r["departmentId"], (day-start).days//7, day.weekday(), r["bucket"], r["source"])
+        orders = {order_key(line) for line in details.get(ref, ()) if line["kind"] == "sale" and order_key(line)}
+        cell = (r, ref, orders)
+        index[r["storeId"], r["departmentId"], r["bucket"]][key] = cell
+        index[r["storeId"], r["departmentId"], None][key] = cell
+        if multiple_stores:
+            index["combined", r["departmentId"], None][key] = cell
+    return index
+
+
+def compare_cells(current, baseline, focus, metric):
+    """Select the same units on each side and keep the exact inputs for the report."""
+    left, right = (period.get(focus, {}) for period in (current, baseline))
+    selected, omitted = [], []
+    for key in dict.fromkeys([*left, *right]):
+        reasons = set()
+        for cells in (left, right):
+            if key not in cells:
+                reasons.add("no_counterpart")
+            else:
+                eligibility = metric_eligibility(cells[key][0], metric)
+                if not eligibility["comparable"]:
+                    reasons.update(eligibility["reasons"])
+        if reasons:
+            omitted.append(dict(refs=[cells[key][1] for cells in (left, right) if key in cells], reasons=sorted(reasons)))
+        else:
+            selected.append(key)
+
+    def inputs(cells):
+        numerator, seconds, refs = 0, 0, []
+        by_day = defaultdict(list)
+        for key in selected:
+            row, ref, orders = cells[key]
+            refs.append(ref)
+            seconds += row["seconds"]
+            if metric == "sales":
+                numerator += row[metric]
+            elif row["orders"]:
+                by_day[row["storeId"], row["day"]].append((row["orders"], orders))
+        for entries in by_day.values():
+            if len(entries) == 1:
+                numerator += entries[0][0]
+            elif all(count == len(keys) for count, keys in entries):
+                numerator += len(set.union(*(keys for _, keys in entries)))
+            else:
+                return None
+        return dict(refs=refs, numerator=numerator, seconds=seconds)
+
+    now, old = inputs(left), inputs(right)
+    result = dict(current=now, baseline=old, omitted=omitted, change=None, growth=None)
+    if not now or not old:
+        omitted.append(dict(reasons=["missing_order_keys"], refs=[left[key][1] for key in selected]))
+        return result
+    if selected:
+        current_rate, prior_rate = (per(side["numerator"], side["seconds"], 3600) for side in (now, old))
+        result["change"] = rounded(current_rate - prior_rate)
+        if prior_rate > 0:
+            result["growth"] = float((current_rate - prior_rate) / prior_rate)
+    return result
+
+
+def decompose(comparison):
+    """Only decompose a change when both metrics describe the same paired rows."""
+    sales, orders = comparison["sales"], comparison["orders"]
+    if sales["change"] is None:
         return None
-    delta = {"salesPerHourChange": rounded(per(now["sales"], now["seconds"], 3600)
-                                           - per(old["sales"], old["seconds"], 3600))}
+    delta = {"salesPerHourChange": sales["change"]}
+    if orders["change"] is None or any(sales[k]["refs"] != orders[k]["refs"] for k in ("current", "baseline")):
+        return delta
+    old, now = (dict(sales=sales[k]["numerator"], orders=orders[k]["numerator"], seconds=sales[k]["seconds"])
+                for k in ("baseline", "current"))
+    if min(old["orders"], now["orders"]) <= 0 or min(old["sales"], now["sales"]) < 0:
+        return delta
     p0, p1 = (per(g["sales"], g["orders"]) for g in (old, now))
     v0, v1 = (per(g["orders"], g["seconds"], 3600) for g in (old, now))
     delta.update(orderValueEffect=rounded((p1 - p0) * (v0 + v1) / 2),
@@ -182,17 +263,29 @@ def analyze(bundle):
     q, current, groups = period(bundle["current"])
     result = {"current": current, "inputFingerprint": digest(bundle)}
     if "baseline" in bundle:
-        prior, baseline, previous = period(bundle["baseline"])
+        prior, baseline, _ = period(bundle["baseline"])
         require(current["version"] == baseline["version"], "两期归属版本不一致，请按同一口径重查")
         require(all(q[k] == prior[k] for k in ("enterpriseKey", "byDepartment", "grain"))
                 and set(q.get("departmentIds", [])) == set(prior.get("departmentIds", []))
                 and prior["endDate"] < q["startDate"] and current["versions"].keys() == baseline["versions"].keys(),
                 "对比期重叠或实际授权范围、粒度、部门不一致，请按共同可见范围重查")
         result["baseline"] = baseline
-        matched_days = (duration(q) == duration(prior)
-                        and date.fromisoformat(q["startDate"]).weekday() == date.fromisoformat(prior["startDate"]).weekday())
-        for key, group in groups.items():
-            group["change"] = compare(group, previous[key]) if matched_days and key in previous else None
+        focus = bundle.get("brief", {}).get("focus", {})
+        require(isinstance(focus, dict))
+        now = comparison_index(bundle["current"], q, focus)
+        old = comparison_index(bundle["baseline"], prior, focus)
+        result["comparisons"] = []
+        for group in groups.values():
+            group["change"] = None
+        for scope in now:
+            store, dept, bucket = scope
+            selection = {field: compare_cells(now, old, scope, field) for field in ("sales", "orders")}
+            if bucket is None:
+                result["comparisons"].append(dict(storeId=store, departmentId=dept, bucket=bucket, **selection))
+            else:
+                group = groups[store, dept, bucket, False]
+                group["comparison"] = selection
+                group["change"] = decompose(selection)
     return result
 
 

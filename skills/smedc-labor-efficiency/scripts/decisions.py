@@ -2,13 +2,13 @@
 from collections import defaultdict
 from decimal import Decimal, ROUND_HALF_UP
 
-from workforce import amount, eligible, order_key, payload, read_contributions, read_pages, require
+from workforce import amount, metric_eligibility, order_key, payload, read_contributions, read_pages, require
 
 
 def rate(value, row, field):
     # A local assignment changes the numerator only. It cannot certify a
     # withheld denominator or restore a rate suspended by the service.
-    if value is None or not eligible(row, field):
+    if value is None or not metric_eligibility(row, field)["subtotal"]:
         return None
     return Decimal(value * 3600 / Decimal(row["seconds"])).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
 

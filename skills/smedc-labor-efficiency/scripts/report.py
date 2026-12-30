@@ -5,6 +5,7 @@ from hashlib import sha256
 from html import escape
 import json
 import re
+import sys
 from pathlib import Path
 
 from analyze import analyze
@@ -19,6 +20,10 @@ def render_report(evidence: dict, analysis: dict, output: Path) -> None:
     require(evidence["version"] == 1 and evidence["analysis"] == digest(analysis), "分析版本不符")
     validate(evidence)
     brief = evidence["brief"]
+    if brief.get("rewrite"):
+        fields = {"title": "标题", "action": "行动建议", "check": "验证方式"}
+        names = "、".join(fields[k] for k in brief["rewrite"])
+        print(f"{names}缺少可核实的计算项，请改写后重新生成报告。其余计算结果已保留。", file=sys.stderr)
     for key in ("title", "action", "check"):
         require(isinstance(brief.get(key), str) and brief[key].strip(), "补充经营判断、负责人行动和验证方式")
     gaps = list(dict.fromkeys(brief.get("gaps", [])))

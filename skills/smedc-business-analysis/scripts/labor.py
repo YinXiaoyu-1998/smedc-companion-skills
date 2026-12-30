@@ -57,6 +57,26 @@ def metrics(row, fields):
         if value is not None and type(value) not in (int, Decimal):
             raise ValueError("Invalid labor metric")
         output[key] = value
+    if "bucket" in row:
+        # Preserve only the authorized coverage summary. Older timed responses
+        # cannot establish that the warning concerns a different department.
+        timed = {"missing_order_time", "overlapping_meals", "unknown_meal_period"}
+        for field in ("sales", "orders"):
+            if "metricCoverage" in row:
+                status = row["metricCoverage"][field]
+                gap, reasons = status["unlocated"], status["reasons"]
+                if (status["state"] not in ("complete", "partial", "unavailable")
+                        or not isinstance(reasons,list) or not all(isinstance(r,str) for r in reasons)
+                        or (gap is not None and (type(gap) not in (int,Decimal)
+                            or (field=="orders" and (type(gap) is not int or gap < 0))))
+                        or (status["state"] == "complete" and (gap != 0 or reasons))):
+                    raise ValueError("Invalid labor metric coverage")
+                output.setdefault("metricCoverage", {})[field] = dict(state=status["state"], reasons=reasons, unlocated=gap)
+                blocked = status["state"] == "unavailable" or bool(timed.intersection(reasons))
+            else:
+                blocked = row["bucket"] != "day" and (row["missingTimeOrders"] or timed.intersection(row["warnings"]))
+            if blocked and not row.get("rateBases", {}).get(field, {}).get("units"):
+                output[field+"PerHour"] = output[field+"PerPerson"] = None
     if "rateBases" in row:
         output["rateBases"] = {}
         for field in ("sales", "orders"):

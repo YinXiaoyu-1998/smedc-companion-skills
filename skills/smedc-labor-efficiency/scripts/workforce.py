@@ -59,12 +59,45 @@ EXTRA = ("plannedSeconds", "dueSeconds", "locatedSeconds", "unassignedSeconds", 
 AMOUNTS = ("unassignedSales", "salesDifference", "orderDifference")
 
 
-def eligible(row, rate):
-    numerator = "sales" if rate.startswith("sales") else "orders"
+TIME_GAPS = {"missing_order_time", "unknown_meal_period", "overlapping_meals"}
+HOUR_GAPS = {"unknown_hours", "missing_attendance", "overlapping_window"}
+
+
+def metric_eligibility(row, metric):
+    """A verified amount, a rate over a subtotal, and a matched change are separate claims."""
+    field = "orders" if metric.startswith("orders") else "sales"
+    rate = metric if "Per" in metric else field + "PerHour"
     denominator = "seconds" if rate.endswith("Hour") else "people"
-    return (not row["unassigned"] and row["bucket"] != "—" and row["coverage"] != "unavailable"
-            and row[rate] is not None and row[numerator] is not None
-            and row[denominator] and not row["unknownPeople"])
+    raw = row[field] is not None
+    status = row.get("metricCoverage", {}).get(field)
+    warnings = set(row["warnings"])
+    reasons = set(status["reasons"]) if status else set()
+    if not status:
+        if row["bucket"] != "day":
+            reasons |= warnings & TIME_GAPS
+            if row["missingTimeOrders"]:
+                reasons.add("missing_order_time")
+        reasons |= warnings & {"missing_amount", "pending_sales", "unassigned_sales"}
+        if field == "orders":
+            reasons |= warnings & {"unverified_order", "unknown_channel", "unknown_order", "unmatched_delivery"}
+    reasons |= warnings & HOUR_GAPS
+    subtotal = bool(raw and not row["unassigned"] and row["bucket"] != "—"
+                    and row["coverage"] != "unavailable" and row[rate] is not None
+                    and row[denominator] and not row["unknownPeople"]
+                    and not reasons & (TIME_GAPS | HOUR_GAPS)
+                    and (not status or status["state"] != "unavailable"))
+    comparable = subtotal and not reasons and (not status or status["state"] == "complete")
+    return dict(raw=raw, subtotal=subtotal, comparable=comparable,
+                reasons=sorted(reasons) or ([] if comparable else ["withheld"]))
+
+
+def eligible(row, rate):
+    return metric_eligibility(row, rate)["subtotal"]
+
+
+def cell_ref(row):
+    return row.get("metricRef") or digest([row[k] for k in
+        ("storeId", "day", "departmentId", "bucket", "unassigned", "version")])
 
 
 def metrics(row, total=False):
@@ -78,6 +111,16 @@ def metrics(row, total=False):
     for key in ("sales", *RATES) + (() if total else AMOUNTS):
         require(row[key] is None or type(row[key]) in (int, Decimal))
     result = {key: row[key] for key in (*COUNTS, *RATES, "sales", "coverage")}
+    if "metricCoverage" in row:
+        result["metricCoverage"] = {}
+        for field in ("sales", "orders"):
+            status = row["metricCoverage"][field]
+            gap = status["unlocated"]
+            require(status["state"] in ("complete", "partial", "unavailable")
+                    and isinstance(status["reasons"], list) and all(isinstance(reason, str) for reason in status["reasons"])
+                    and (gap is None or (type(gap) in (int, Decimal) if field == "sales" else type(gap) is int and gap >= 0))
+                    and (status["state"] != "complete" or (gap == 0 and not status["reasons"])))
+            result["metricCoverage"][field] = {k: status[k] for k in ("state", "reasons", "unlocated")}
     if total and "rateBases" in row:
         result["rateBases"] = {}
         for metric in ("sales", "orders"):

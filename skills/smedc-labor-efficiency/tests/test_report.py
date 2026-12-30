@@ -346,3 +346,43 @@ class ReportTests(unittest.TestCase):
         self.assertIsNone(after["ordersPerHour"])
         graph = build_evidence(facts, result)
         self.assertFalse(graph["highlights"])
+
+    def test_meal_gap_retains_raw_hours_and_amounts_without_projecting_growth(self):
+        def meal(day, sales, orders, **patch):
+            return v2([row(day, sales, orders, 2, bucket="午市", departmentId=HOT, **patch)], {}, grain="meal")
+        for old in (True, False):
+            current = meal(DAY, 100, 1, coverage="partial", warnings=["missing_order_time"], missingTimeOrders=1)
+            r = current["pages"][0]["response"]["rows"][0]
+            if not old:
+                r.update(salesPerHour=None, ordersPerHour=None, metricCoverage={
+                    k:dict(state="partial", reasons=["missing_order_time"], unlocated=n)
+                    for k,n in [("sales",500),("orders",1)]})
+            facts = dict(current=current, baseline=meal("2026-12-15",600,2),
+                         brief=dict(title="午市变化 {{sales_per_hour.growth}}", action="复核时刻",
+                                    check="按同星期再查", focus=dict(storeId=STORE, departmentId=HOT, bucket="午市")))
+            result = analyze(facts)
+            graph = build_evidence(facts, result)
+            self.assertFalse(any(k.endswith(".growth") for k in graph["nodes"]))
+            values = {graph["nodes"][k]["label"]:Decimal(graph["nodes"][k]["value"]) for k in graph["rows"][0]["metrics"]}
+            self.assertEqual(values["实际投入"], 2)
+            self.assertIn(100, values.values())
+            if not old:
+                self.assertEqual(values["待定位销售额"], 500)
+                self.assertEqual(values["待定位单量"], 1)
+            html = self.render(graph, result)
+            self.assertNotIn("午市变化", html)
+            self.assertIn("复核时刻", html)
+            self.assertIn("title",graph["brief"]["rewrite"])
+
+    def test_mixed_sources_and_cross_period_order_keys(self):
+        def period(day):
+            rows = [row(day, 100, 1, 1, departmentId=HOT, bucket=b) for b in ("午市","晚市")]
+            data = v2(rows, {f"group-{i}":[sale(f"item-{i}",100,"shared")] for i in (0,1)}, grain="meal")
+            data["offline"] = {"sales":True}
+            return data
+        facts = dict(current=period(DAY), baseline=period("2026-12-15"))
+        result = analyze(facts)
+        selection = next(c for c in result["comparisons"] if c["bucket"] is None)
+        self.assertEqual(selection["orders"]["current"]["numerator"], 1)
+        self.assertEqual(selection["orders"]["current"]["seconds"], 7200)
+        self.assertEqual(recompute(build_evidence(facts, result),"orders_per_hour"),Decimal(".5"))

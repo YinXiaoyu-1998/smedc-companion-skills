@@ -32,7 +32,7 @@ function paint(page=0) {
   const filtered = rows.filter(r => r.scope.toLowerCase().includes(query));
   const field = $("sort").value || "day";
   filtered.sort((a,b) => a[field].localeCompare(b[field], "zh-CN"));
-  const bars = filtered.map(r => r.metrics.find(k => ["人时营业额", "人时销售额"].includes(nodes[k].label)));
+  const bars = filtered.map(r => r.bar);
   const max = bars.reduce((best,k) => k ? Math.max(best, Math.abs(Number(nodes[k].value))) : best, 1);
   $("rows").innerHTML = filtered.slice(page*size,page*size+size).map((r,i) => {
     const bar = bars[page*size+i];
