@@ -97,26 +97,51 @@ def one(rows, key):
     return next(iter(values)) if len(values) == 1 else None
 
 
-def add_net_sales(items, results):
-    """Bridge the positive menu basket to checked net receipts, without assuming stock returns."""
+def add_net_sales(data, results):
+    """One place per receipt line. Identity controls assignment, units control quantities."""
     groups = defaultdict(list)
-    rows = [r for r in items if r.get("netEvent")]
-    for r in rows:
+    by_sku = defaultdict(list)
+    for product in results["products"]:
+        by_sku[product["spu"], product["sku"]].append(product)
+    ledger = [r for r in data["items"] if r.get("netCategory")]
+    seen = set()
+    by_order = defaultdict(lambda: D(0))
+    rows = []
+    for r in ledger:
+        if r["ref"] in seen:
+            raise ValueError("净额明细重复")
+        seen.add(r["ref"])
+        by_order[order_key(r)] += r["income"]
+        if r["netCategory"] in ("fee", "other"):
+            continue
+        rows.append(r)
         kind = r["netEvent"]
-        quantity = number(r["netQuantity"])
+        quantity = number(r["netQuantity"]) if r.get("unit") not in (None,"","--") else None
         r["netQty"] = D(0) if kind == "赠送" else quantity
         r["netRevenue"] = D(0) if kind == "赠送" else r["sales"]
-        r["netExpense"] = number(r.get("periodLineCost", r["lineCost"])) if r["cost"] is not None else None
-        if kind == "退款":  # A monetary refund alone establishes no physical return.
+        r["netExpense"] = (number(r.get("periodLineCost", r["lineCost"]))
+                           if r["netCategory"] == "sku" and r["cost"] is not None else None)
+        if kind == "退款":
             r.update(netQty=D(0), netExpense=D(0))
         r["retainedExpense"] = D(0) if kind == "退菜" else r["netExpense"]
-        groups[r["spu"], r["sku"], r.get("unit")].append(r)
+        if r["netCategory"] == "pending":
+            continue
+        candidates = by_sku[r["spu"], r["sku"]]
+        exact = [p for p in candidates if p.get("unit") == r.get("unit")]
+        match = exact or candidates
+        # A missing unit cannot erase a known SKU amount. If the positive
+        # basket split that SKU, give the adjustment its own signed row.
+        if len(match) == 1:
+            key = match[0]["id"]
+        else:
+            key = ("adjustment",r["spu"],r["sku"],r.get("unit"))
+        groups[key].append(r)
 
     def bridge(batch):
         def amount(field, selected):
             return total(selected, field) if all(r[field] is not None for r in selected) else None
 
-        same_unit = len({r.get("unit") for r in batch}) == 1
+        same_unit = len({r.get("unit") for r in batch}) == 1 and batch[0].get("unit") not in ("","--",None)
         sales = total(batch, "netRevenue")
         income = total(batch, "income")
         expense = amount("netExpense", batch)
@@ -137,14 +162,46 @@ def add_net_sales(items, results):
             retainedExpense=retained, retainedProfit=income - retained if retained is not None else None,
         )
 
+    results["netOnlyProducts"] = []
     for p in results["products"]:
-        batch = groups[p["spu"], p["sku"], p.get("unit")]
+        batch = groups.pop(p["id"], [])
         if batch:
             p.update(bridge(batch))
+            for r in batch:
+                r["netProduct"] = p["id"]
+    for key,batch in groups.items():
+        r = batch[0]
+        pid = "net:" + hashlib.sha256(repr(key).encode()).hexdigest()[:16]
+        results["netOnlyProducts"].append(dict(id=pid, label=r.get("menuName") or r["name"],
+            spu=r["spu"], sku=r["sku"], spec=r["spec"], unit=r.get("unit"), **bridge(batch)))
+        for entry in batch:
+            entry["netProduct"] = pid
+
     summary = results["summary"]
     summary.update(bridge(rows))
+    pending = [r for r in rows if r["netCategory"] == "pending"]
+    refunds = ("退菜","退款","退货","return")
+    summary["unassignedReturnIncome"] = total([r for r in pending if r["netEvent"] in refunds], "income")
+    summary["unassignedSaleIncome"] = total([r for r in pending if r["netEvent"] not in refunds], "income")
+    linked = sum((p.get("netIncome",D(0)) for p in results["products"]+results["netOnlyProducts"]),D(0))
+    if linked + summary["unassignedReturnIncome"] + summary["unassignedSaleIncome"] != summary["netIncome"]:
+        raise ValueError("商品与待归属品项净额不守恒")
+    summary["assignedIncome"] = linked
+    summary["feeIncome"] = total([r for r in ledger if r["netCategory"] == "fee"], "income")
+    summary["classifiedIncome"] = total([r for r in ledger if r["netCategory"] == "other"], "income")
+    summary["otherIncome"] = summary["feeIncome"] + summary["classifiedIncome"]
     receipt = summary["orderIncome"]
-    summary["otherIncome"] = receipt - summary["netIncome"] if receipt is not None else None
+    summary["reconciliationDifference"] = (receipt - summary["netIncome"] - summary["otherIncome"]
+                                            if receipt is not None else None)
+    results["unreconciledOrders"] = []
+    for o in data["orders"]:
+        if o["model"]:
+            income = number(o.get("dishIncome"))
+            delta = income - by_order[order_key(o)] if income is not None else None
+            if delta != 0:
+                results["unreconciledOrders"].append(dict(day=o["day"],ref=o.get("ref"),difference=delta))
+    if results["unreconciledOrders"]:
+        summary["netProfit"] = summary["retainedProfit"] = None
 
 
 def aggregate(data, days):

@@ -6,6 +6,7 @@ from decimal import Decimal as D
 from metrics import number
 
 RULES_VERSION = "menu-facts.v2"
+NET_RULES_VERSION = "menu-facts.v3"
 ROLES = {"core", "accompaniment", "non_product", "review"}
 NON_PRODUCTS = {
     "餐具", "收费餐具", "餐具费", "餐具包", "一次性餐具", "一次性筷子",
@@ -26,6 +27,11 @@ def keyed(rows, keys, label):
     return result
 
 
+def explicit_fee(row):
+    return bool({row.get("kind"), row.get("itemType")} &
+                {"服务费", "配送费", "餐盒费", "其他费用", "餐盒", "包装费", "差价"})
+
+
 def role_for(row, roles):
     entry = roles.get((row.get("sku"),), {})
     names = (
@@ -33,8 +39,7 @@ def role_for(row, roles):
         for name in (row.get("name"), row.get("menuName")) if name
     )
     if (set(names) & NON_PRODUCTS or row.get("costStatus") == "excluded"
-            or (row.get("attribution") or {}).get("status") == "excluded"
-            or {row.get("kind"), row.get("itemType")} & {"服务费", "配送费", "餐盒费", "其他费用", "餐盒", "包装费", "差价"}):
+            or explicit_fee(row)):
         return {**entry, "role": "non_product"}
     return {"role": "core", **entry}
 

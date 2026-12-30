@@ -36,7 +36,11 @@ def compact(data, facts):
         return keys[k]
 
     products = {p["id"]:i for i,p in enumerate(facts["products"])}
-    product_ids = {(p.get("spu"),p.get("sku"),p.get("unit")):i for i,p in enumerate(facts["products"])}
+    def provenance(r):
+        conversion = r.get("unitConversion") or {}
+        return dict(conversion=conversion.get("factor"), evidence=conversion.get("evidence"),
+                    fromUnit=conversion.get("from"), toUnit=conversion.get("to"),
+                    period=conversion.get("basis")=="period", rejectedCard=r.get("rejectedCard"))
     orders, lines, excluded = [], [], []
     heads = {}
     for o in data["orders"]:
@@ -53,10 +57,10 @@ def compact(data, facts):
                              r.get("unit"),r.get("sales"),r.get("income"),r.get("sku")])
             if r.get("netEvent"):
                 excluded[-1].append(dict(
-                    product=product_ids.get((r["spu"],r["sku"],r.get("unit"))),
+                    product=products.get(r.get("netProduct")), category=r["netCategory"],
                     order=heads.get((r["day"],r["number"])), event=r["netEvent"],
-                    quantity=r["netQuantity"], sales=r["netRevenue"], cost=r["netExpense"],
-                    card=card(r), conversion=(r.get("unitConversion") or {}).get("factor"),
+                    quantity=r["netQuantity"], sales=r.get("netRevenue"), cost=r.get("netExpense"),
+                    card=card(r), **provenance(r),
                 ))
             continue
         h = heads.get((r["day"],r["number"]))
@@ -67,8 +71,8 @@ def compact(data, facts):
         source = None
         if r.get("nativeV3") and facts["mode"] == "observed":
             source = dict(menu=r["menuSource"], menuDelta=r["menuDelta"], costDelta=r["costDelta"],
-                          menuName=r.get("menuName"), conversion=(r.get("unitConversion") or {}).get("factor"),
-                          lineCost=r.get("periodLineCost",r["lineCost"]), period="periodLineCost" in r)
+                          menuName=r.get("menuName"), **provenance(r),
+                          lineCost=r.get("periodLineCost",r["lineCost"]))
         lines.append([i,h,r["day"],ref(r.get("ref")),r["qty"],r["revenue"],r.get("expense"),r.get("income"),
                       card(r),r.get("costReason"),r["name"],r.get("spec"),r.get("cost"),r.get("kind"),r.get("menuRow"),source])
     for i,p in enumerate(facts["products"]):
@@ -104,6 +108,13 @@ def read_index(path, facts, receipt):
             or index["ids"] != [p["id"] for p in facts["products"]]
             or len(index["lines"]) != facts["summary"]["rows"]):
         raise ValueError("溯源明细与本次规格或范围不符")
+    if facts.get("menuAnalysisVersion")==3 and facts.get("rulesVersion")!="menu-facts.v3":
+        # Old receipts did not classify every return or isolate rejected recipes.
+        for record in [facts["summary"], *facts["products"]]:
+            record.pop("netIncome", None)
+        for product in facts["products"]:
+            product["ingredient"] = None
+        facts.setdefault("warnings", []).append("旧清洗结果仅供查看原结构。净额与主料须重新清洗。")
     facts["_trace"] = index
 
 
@@ -112,7 +123,7 @@ def assets(facts):
         return "", "", ""
     folder=ROOT/"assets"
     projection = {k:facts.get(k) for k in ("store","start","end","costDate","mode","summary","products","abc",
-                                          "sectionSamples","bands","sections","_trace","_decision","_targets")}
+                                          "sectionSamples","bands","sections","_trace","_decision","_targets","unreconciledOrders")}
     projection["products"]=[{k:v for k,v in p.items() if k not in ("roleEvidence","unitConversion")} for p in facts["products"]]
     payload=json.dumps(projection,ensure_ascii=False,separators=(",",":"),allow_nan=False,
                        default=lambda v:float(v) if isinstance(v,Decimal) else str(v))

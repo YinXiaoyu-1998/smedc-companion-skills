@@ -649,7 +649,12 @@ def resolve_line_sources(item: dict, sources: dict) -> dict:
                 portions=facts["portions"], total=facts["totalCostTaxIncluded"],
                 unitCost=facts["unitCost"], sourceRow=rows[0] if rows else source["sourceRef"],
                 ingredients=ingredients, outputUnit=item.get("menuUnit"), recipe=facts.get("recipe"))
-    result["storeCard"] = card
+    def rejected():
+        result.update(lineCost=None, costStatus="recipe_identity_conflict",
+                      rejectedCard={k:card.get(k) for k in ("dishName","spec","sourceRef","version","reference")})
+        return result
+    if item.get("reason") in ("identity_conflict","recipe_identity_conflict","recipe_conflict"):
+        return rejected()
     if menu:
         dish = menu["facts"]
         row = dish["row"]
@@ -659,8 +664,8 @@ def resolve_line_sources(item: dict, sources: dict) -> dict:
         if not same_recipe(dish_name, dish.get("spec"), card["dishName"], card["spec"]):
             # Older v3 producers could match recycled codes. Keep the sale and
             # rejected source, never the incompatible cost or conversion.
-            result.update(lineCost=None, costStatus="recipe_identity_conflict")
-            return result
+            return rejected()
+    result["storeCard"] = card
     if not item["conversion"] or item["lineCost"] is None:
         _require(item["lineCost"] is None and item["reason"], "成本缺少换算依据")
         return result
@@ -874,7 +879,7 @@ def _items(base, part, records, coverage, heads):
                     "conversion", "unitConversion", "attribution", "orderMatch",
                     "orderStatus",
                     "status",
-                    "storeCard",
+                    "storeCard", "rejectedCard",
                     "estimate",
                     "cards",
                     "costStatus",

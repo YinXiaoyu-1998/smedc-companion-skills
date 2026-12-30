@@ -836,6 +836,62 @@ class MixedInputTests(unittest.TestCase):
                 self.assertEqual(r["incomeAdjustment"],-1)
             self.assertEqual(facts["summary"]["otherIncome"],2)
 
+    def test_return_amount_survives_missing_identity(self):
+        import trace_graph
+        for case in ("complete", "unitless", "codeless", "negative-only"):
+            with self.subTest(case=case), TemporaryDirectory() as folder:
+                root = Path(folder)
+                data = mixed_bundle(root/"input")
+                sold = data["items"][0]
+                sold.update(sales="100", income="100")
+                refund = dict(sold, ref=sold["ref"][:-1]+"5", event="退菜", sales="-20", income="-20",
+                              qty="1", netQuantity="-1", returnQty="1", lineCost="-3")
+                if case in ("unitless","codeless"):
+                    refund.update(lineCost=None, effectiveCost=None, conversion=None, unitConversion=None,
+                                  costStatus="unknown_unit" if case=="unitless" else "missing_sku")
+                if case=="unitless":
+                    refund.update(unit="")
+                if case=="codeless":
+                    refund.update(spu=None, sku=None, status="unresolved", storeCard=None)
+                data["items"] = [refund] if case=="negative-only" else [sold,refund]
+                expected = -20 if case=="negative-only" else 80
+                data["orders"][0]["dishIncome"] = str(expected)
+                facts = prepare(data, dict(POS,source="smedc"))
+                summary = facts["summary"]
+                self.assertEqual(summary["netIncome"], expected)
+                self.assertEqual(summary["reconciliationDifference"], 0)
+                self.assertEqual(summary["feeIncome"],0)
+                self.assertEqual(summary["unassignedReturnIncome"],-20 if case=="codeless" else 0)
+                if case in ("unitless","codeless"):
+                    self.assertIsNone(summary["netProfit"])
+                if case=="unitless":
+                    self.assertIsNone(facts["products"][0]["netQty"])
+                amounts = facts["products"] + facts["netOnlyProducts"]
+                self.assertEqual(sum(p["netIncome"] for p in amounts)+summary["unassignedReturnIncome"], expected)
+                index = trace_graph.compact(data,facts)
+                self.assertEqual(index["excluded"][-1][9]["event"],"退菜")
+                book_path=root/"output.xlsx"
+                workbook.write(book_path, data, facts)
+                book=load_workbook(book_path,read_only=True)
+                sku=list(book["SKU索引"].values)
+                self.assertEqual(sku[3][sku[2].index("净收入")],100 if case=="codeless" else expected)
+                self.assertEqual(list(book["净销售调节"].values)[-1][10],-20)
+                book.close()
+
+    def test_rejected_recipe_supplies_no_ingredient(self):
+        import trace_graph
+        def change(menu, card, item):
+            card["facts"]["spec"]="大份"
+        with TemporaryDirectory() as folder:
+            data=mixed_bundle(Path(folder)/"wrong",change)
+            facts=prepare(data,dict(POS,source="smedc"))
+            self.assertIsNone(facts["products"][0]["ingredient"])
+            self.assertIsNone(data["items"][0]["storeCard"])
+            self.assertEqual(data["items"][0]["rejectedCard"]["spec"],"大份")
+            trace=trace_graph.compact(data,facts)
+            self.assertEqual(trace["cards"],[])
+            self.assertEqual(trace["lines"][0][15]["rejectedCard"]["spec"],"大份")
+
     def test_v3_signed_return_once_and_legacy_income(self):
         for version, exported, expected, event in [(3, "20", 80, "退菜"), (3, "-20", 80, "退菜"), (2, "20", 120, "退菜"), (3, "20", 80, "退款")]:
             with self.subTest(version=version, exported=exported, event=event), TemporaryDirectory() as folder:

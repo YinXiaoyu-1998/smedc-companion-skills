@@ -47,6 +47,13 @@ const skuList=(a,ids)=>list(a,ids,i=>product(i),null,i=>[ps[i].label,ps[i].sku,p
 const salesList=(a,ids)=>list(a,ids,i=>{const [p,o,d,r,q,v]=lines[i];return row('sale:'+i,d+' · '+ps[p].label,yuan(v),'来源行 '+source(r)+' · '+unit(q,ps[p].unit))},i=>lines[i][2],i=>ps[lines[i][0]].label+' '+ps[lines[i][0]].sku);
 const orderList=(a,ids)=>list(a,ids,i=>row('order:'+i,orders[i][0]+' · 头单记录 '+source(orders[i][1]),ticket[i].length+' 行', [...new Set(ticket[i].map(j=>ps[lines[j][0]].label))].join('、')||'无入选品项'),i=>orders[i][0]);
 const filters=[['revenue','结构营业额',yuan(s.revenue)],['profit','配方毛利额',yuan(s.profit)],['margin','毛利率',pct(s.margin)],['coverage','成本覆盖',pct(s.coverage)],['orders','有效桌数',unit(s.orders,'桌')],['perPerson','人均消费',yuan(s.perPerson)],['rows','入选明细',unit(lines.length,'行')],['skuCount','全部规格',ps.length],['abc','双维 ABC',ps.filter(p=>p.abc).length],['pairs','同桌搭配', '查两道菜'],['meals','餐段与八人桌','按板块'],['excluded','排除记录',excluded.length],['unknown','人数待核',s.unverifiedPeopleOrders]];
+function recipeEvidence(info){
+ if(!info)return '';
+ const c=info.rejectedCard;
+ return (info.evidence ? line(info.period?'本期换算依据':'换算来源',info.evidence)+
+   line('适用范围',data.store+' · '+data.start+' 至 '+data.end)+line('计量', (info.fromUnit||'—')+' → '+(info.toUnit||'—')):'')+
+   (c?line('已拒配方，仅备查',[c.dishName,c.spec,c.version,c.sourceRef].filter(Boolean).join(' · ')):'');
+}
 function netBridge(a,i){
  const p=ps[i], b=p||s;
  const ids=p?prod[i]:sales;
@@ -58,10 +65,14 @@ function netBridge(a,i){
  line('净销售额',yuan(b.netRevenue))+line('折扣等收入调节',yuan(b.incomeAdjustment))+
  line('退菜冲减成本时贡献',yuan(b.netIncome)+' − '+yuan(b.netExpense)+' = '+yuan(b.netProfit))+
  line('退菜不退料时贡献',yuan(b.netIncome)+' − '+yuan(b.retainedExpense)+' = '+yuan(b.retainedProfit))+
- (!p?row('orders','另计费用等其他收入后对账',yuan(s.orderIncome),'净收入加其他收入 '+yuan(s.otherIncome))+row('skuCount','逐规格核对','查看'):'')+
+ (!p?line('已归属商品净收入',yuan(s.assignedIncome))+line('待归属销售',yuan(s.unassignedSaleIncome))+
+ line('待归属退菜及退款',yuan(s.unassignedReturnIncome))+line('明确费用',yuan(s.feeIncome))+
+ line('其他已分类项目',yuan(s.classifiedIncome))+line('未解释差额',yuan(s.reconciliationDifference))+
+ (data.unreconciledOrders||[]).map(o=>line(o.day+' · '+o.ref,yuan(o.difference))).join('')+
+ row('orders','订单菜品收入',yuan(s.orderIncome),'菜品净收入 + 明确费用 + 其他已分类项目 + 未解释差额')+row('skuCount','逐规格核对','查看'):'')+
  make('net-sales-'+i,'正价销售明细',ids,'sale',yuan(b.revenue))+
  note('以下退赠及其他调节行不计入正价结构。')+
- list(a,adjustments,j=>{const [d,r,,name,,,,income,,x]=excluded[j];return row('out:'+j,x.event+' · '+name,yuan(income),d+' · 原行 '+source(r))},j=>excluded[j][0]);
+ list(a,adjustments,j=>{const [d,r,,name,,,,income,,x]=excluded[j];return row('out:'+j,({pending:'待归属 · ',fee:'费用 · ',other:'其他 · '}[x.category]||'')+x.event+' · '+name,yuan(income),d+' · 原行 '+source(r))},j=>excluded[j][0]);
 }
 function screen(a){
  const [k,id,sub]=a.id.split(':'), i=Number(id),p=ps[i];
@@ -120,7 +131,7 @@ function screen(a){
   const menu=info?.menu;
   const provenance=info?(menu?line('菜单来源',origin(menu.source)+' · '+(menu.day||'当前'))+line('菜单菜名',info.menuName)+line('菜单版本',menu.version)+line('菜单原行',menu.sourceRef)+line('距营业日（天）',info.menuDelta):'')+
     (info.lineCost!=null?line(info.period?'销量 × 本期换算 × 单位成本':'销量 × 换算 × 单位成本',q+' × '+info.conversion+' × '+cards[card].unitCost)+line('行成本原值',info.lineCost):''):line('门店菜单原行',menuRow);
-  return title(name+' · '+(spec||'标准'),yuan(v),d+' · '+(kind||'品项'))+line('原始记录',ref(r))+line('数量',unit(q,ps[j].unit))+line('品项收入',yuan(income))+line('成本',yuan(c))+provenance+row('product:'+j,'对应规格',ps[j].label)+
+  return title(name+' · '+(spec||'标准'),yuan(v),d+' · '+(kind||'品项'))+line('原始记录',ref(r))+line('数量',unit(q,ps[j].unit))+line('品项收入',yuan(income))+line('成本',yuan(c))+provenance+recipeEvidence(info)+row('product:'+j,'对应规格',ps[j].label)+
   (o!=null?row('order:'+o,'所在头单',source(orders[o][1])):'')+(card!=null?row('card:'+card,origin(cards[card].source)+'卡 · 每销售单位',yuan(cost),info?.costDelta!=null?'距营业日 '+info.costDelta+' 天':''):line('来源单位成本',yuan(cost)))+(reason?note(reason):'')
  }
  if(k==='order'){
@@ -143,7 +154,7 @@ function screen(a){
  if(k==='out'){
   const [d,r,why,name,q,u,v,inc,sku,x]=excluded[i];
   return title(name,yuan(v),why)+line('营业日',d)+line('来源记录',ref(r))+line('规格编码',sku)+line('销售数量',unit(q,u))+line('品项收入',yuan(inc))+
-   (x?line('实物数量',unit(x.quantity,u))+line('净销售额',yuan(x.sales))+line('换算倍数',x.conversion)+line('配方行成本',yuan(x.cost))+
+   (x?recipeEvidence(x)+line('实物数量',unit(x.quantity,u))+line('净销售额',yuan(x.sales))+line('换算倍数',x.conversion)+line('配方行成本',yuan(x.cost))+
     (x.card!=null?row('card:'+x.card,'配方原件',yuan(cards[x.card].unitCost)):'')+
     (x.order!=null?row('order:'+x.order,'所在头单','查看'):''):'')
  }

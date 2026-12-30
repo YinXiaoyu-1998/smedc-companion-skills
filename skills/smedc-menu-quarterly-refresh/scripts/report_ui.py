@@ -171,7 +171,7 @@ def load_inputs(facts_path, answers_path=None, archive_control=False):
     if (
         not isinstance(scope, dict)
         or f.get("source") not in ("smedc", "pos")
-        or f.get("rulesVersion") != "menu-facts.v2"
+        or f.get("rulesVersion") not in {"menu-facts.v2", "menu-facts.v3"}
         or not f.get("fingerprint")
         or any(not f.get(k) or scope.get(k) != f[k] for k in fields)
         or any(receipt.get(k) != f.get(k) for k in (

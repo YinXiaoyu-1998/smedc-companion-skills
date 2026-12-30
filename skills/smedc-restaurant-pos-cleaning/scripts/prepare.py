@@ -372,12 +372,17 @@ def prepare(data, scope, *, snapshot=None, hq=(), rules=None):
                          roleBasis=role.get("basis", "agent") if role.get("sku") else None,
                          roleEvidence=role.get("evidence"))
                 r["reason"] = reject_item(r, rules)
-                # These rows share the checked order and product scope, even
-                # when the positive-price basket excludes a return or gift.
-                if (r.get("nativeV3") and mode == "observed" and not identity_reason
-                        and r["reason"] in ("", "赠送", "退菜或非正销量", "品项收入非正", "无有效售价")):
-                    r["netEvent"] = ("赠送" if r["reason"] == "赠送" else r.get("event") or "销售")
-                    if r["reason"]:
+                if r.get("nativeV3") and mode == "observed":
+                    # The order amount is known even when its SKU, unit or cost isn't.
+                    # Keep the revenue bridge independent of positive-price eligibility.
+                    r["netEvent"] = "赠送" if r["reason"] == "赠送" else r.get("event") or "销售"
+                    if policy.explicit_fee(r):
+                        r["netCategory"] = "fee"
+                    elif r["reason"] in ("加料或做法", "服务杂费或非菜品", "附加消费", "本次指定排除"):
+                        r["netCategory"] = "other"
+                    else:
+                        r["netCategory"] = "pending" if identity_reason else "sku"
+                    if r["reason"] and r["netCategory"] == "sku":
                         r["cost"], r["costReason"] = select_cost(r, mode, pos, conversions)
             r["reason"] = r["reason"] or identity_reason
         if not r["reason"] and not standard and (r["price"] is None or r["price"] <= 0 or r["qty"] <= 0):
@@ -429,10 +434,10 @@ def prepare(data, scope, *, snapshot=None, hq=(), rules=None):
         index[pid].append(r)
     for pid, lines in list(index.items()):
         units = {r.get("unit") for r in lines if r.get("unit") not in ("", None, "--")}
-        if len(units) == 1:
+        if len(units) == 1 and not lines[0].get("nativeV3"):
             for r in lines:
                 r["unit"] = next(iter(units))
-        if len(units) > 1:
+        if len(units) > 1 or (lines[0].get("nativeV3") and len({r.get("unit") for r in lines}) > 1):
             del index[pid]
             for r in lines:
                 split = hash_key([pid, r.get("unit")])[:16]
@@ -471,8 +476,14 @@ def prepare(data, scope, *, snapshot=None, hq=(), rules=None):
     if conflicts:
         alerts.append(f"{conflicts} 行本店卡与其他成本口径不同。使用适用的门店配方，未将其他来源混入。")
     results = metrics.aggregate(data, days)
+    rules_version = policy.RULES_VERSION
     if data.get("schema") == 3 and mode == "observed":
-        metrics.add_net_sales(data["items"], results)
+        rules_version = policy.NET_RULES_VERSION
+        metrics.add_net_sales(data, results)
+        if results["summary"]["reconciliationDifference"] or results["unreconciledOrders"]:
+            alerts.append("已核订单存在未解释差额，按订单引用核对后再使用净贡献。")
+        if any(r.get("netCategory") == "pending" for r in data["items"]):
+            alerts.append("待归属品项已计入净收入，未分摊到其他规格。")
     # Reconcile the independent checks separately from the eligible sales ledger.
     included = [r for r in data["items"] if r["model"]]
     revenue = metrics.total(included, "revenue")
@@ -543,7 +554,7 @@ def prepare(data, scope, *, snapshot=None, hq=(), rules=None):
         raise ValueError("明细守恒核验失败")
     return dict(
         version=1,
-        rulesVersion=policy.RULES_VERSION,
+        rulesVersion=rules_version,
         source=scope["source"],
         authorizationScope=data.get("authorizationScope"),
         storeScope=data.get("storeScope"),
@@ -556,7 +567,7 @@ def prepare(data, scope, *, snapshot=None, hq=(), rules=None):
         if standard
         else "正价堂食单点 · 含已证实套餐的订单整单排除 · 结构营业额及结构毛利按正向销售计算",
         fingerprint=hash_key([
-            policy.RULES_VERSION, scope, data.get("authorizationScope"), data.get("storeScope"),
+            rules_version, scope, data.get("authorizationScope"), data.get("storeScope"),
             data["sources"], data.get("sourceMapping"), data.get("coverage"),
             rules, mode,
         ]),
