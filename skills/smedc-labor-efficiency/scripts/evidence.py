@@ -289,6 +289,15 @@ def period_graph(g, block, analysis, prefix):
             g.version = batch
             unique = g.node(prefix+digest([store, day, "orders"]), "跨部门去重单量", "单", "distinct", sales_ids)
             g.rows.append(dict(period=prefix, day=day, scope=g.scope, metrics=[unique], partial=True))
+    # The trial replaces only the chosen cells. Keep unchanged days and
+    # authorized stores in the period denominator and never add them twice.
+    trial_departments = {dept for _, dept, field in groups if field == "adjusted"}
+    for (store, dept, field), entries in list(groups.items()):
+        if field == "sales" and dept in trial_departments:
+            trial = groups[store, dept, "adjusted"]
+            replaced = {entry[4]["metricRef"] for entry in trial}
+            trial.extend(entry for entry in entries if entry[4]["metricRef"] not in replaced)
+            trial.sort(key=lambda entry:(entry[4]["day"], entry[4]["bucket"]))
     batch_version = batch or digest(versions)
     counts = Counter((row["storeId"], row["departmentId"]) for row in rows)
     for (store, dept, field), entries in groups.items():
@@ -310,9 +319,11 @@ def period_graph(g, block, analysis, prefix):
             total = g.node(base+".sum", "去重订单", "单", "distinct", numerator)
         else:
             sample = g.nodes[numerator[0]]
-            total = g.node(base+".sum", sample["label"], sample["unit"], "sum", numerator)
+            label = "本期判断后销售" if field == "adjusted" else sample["label"]
+            total = g.node(base+".sum", label, sample["unit"], "sum", numerator)
         duration = g.node(base+".hours", "实际投入", "工时", "hour_sum", hours)
-        result = g.node(base+".rate", g.nodes[rate]["label"], g.nodes[rate]["unit"], "divide", [total, duration])
+        name = "判断后人时销售额" if field == "adjusted" else g.nodes[rate]["label"]
+        result = g.node(base+".rate", name, g.nodes[rate]["unit"], "divide", [total, duration])
         summaries[store, dept, field] = result
     by_department = defaultdict(list)
     for key in summaries:

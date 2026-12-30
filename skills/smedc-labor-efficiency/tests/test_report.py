@@ -200,3 +200,20 @@ class ReportTests(unittest.TestCase):
         data["brief"]["title"] = "午市 {{sales_per_hour}}，先维持峰时支援"
         result = analyze(data)
         self.assertIn('class="inline" data-key="sales_per_hour"', self.render(build_evidence(data, result), result))
+
+    def test_period_trial_keeps_unchanged_group_days(self):
+        from test_decisions import BATCH
+        rows = [row(day="2026-12-21", departmentId=HOT, sales=800, orders=1, hours=8, ordersPerHour=0.13),
+                row(day=DAY, departmentId=HOT, sales=60, orders=1, hours=2),
+                row(day=DAY, unassigned=True, sales=40, orders=1, hours=1)]
+        block = v2(rows, {"group-0":[sale("prior",800,"old")],"group-1":[sale("current",60,"A")],
+                          "group-2":[sale("today",40,"A",None)]})
+        _, target, source = block["pages"][0]["response"]["rows"]
+        block["decisions"] = [dict(resultRef=BATCH, metricRef=source["metricRef"], reference="today",
+                              targetRef=target["metricRef"], basis=["prior"], reason="同店档口未变",
+                              counterexample="核对营业品类", match="department")]
+        block["offline"] = {"sales":True}
+        facts = dict(current=block)
+        graph = build_evidence(facts, analyze(facts))
+        self.assertEqual(Decimal(graph["nodes"]["sales_per_hour"]["value"]),86)
+        self.assertEqual(Decimal(graph["nodes"]["adjusted_per_hour"]["value"]),90)
