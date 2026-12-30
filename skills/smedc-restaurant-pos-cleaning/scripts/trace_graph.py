@@ -32,10 +32,11 @@ def compact(data, facts):
         if k not in keys:
             keys[k] = len(cards)
             cards.append({key:c.get(key) for key in ("version","sourceRow","portions","unitCost","outputUnit","configured","ingredients","total","other",
-                        "source","sourceRef","day","dataset","observedAt","current","recipe")})
+                        "source","sourceRef","day","dataset","observedAt","current","recipe","dishName","spec")})
         return keys[k]
 
     products = {p["id"]:i for i,p in enumerate(facts["products"])}
+    product_ids = {(p.get("spu"),p.get("sku"),p.get("unit")):i for i,p in enumerate(facts["products"])}
     orders, lines, excluded = [], [], []
     heads = {}
     for o in data["orders"]:
@@ -50,6 +51,13 @@ def compact(data, facts):
         if not r["model"]:
             excluded.append([r["day"],ref(r.get("ref")),r.get("reason"),r.get("name"),r.get("qty"),
                              r.get("unit"),r.get("sales"),r.get("income"),r.get("sku")])
+            if r.get("netEvent"):
+                excluded[-1].append(dict(
+                    product=product_ids.get((r["spu"],r["sku"],r.get("unit"))),
+                    order=heads.get((r["day"],r["number"])), event=r["netEvent"],
+                    quantity=r["netQuantity"], sales=r["netRevenue"], cost=r["netExpense"],
+                    card=card(r), conversion=(r.get("unitConversion") or {}).get("factor"),
+                ))
             continue
         h = heads.get((r["day"],r["number"]))
         if h is None and facts["summary"]["orders"] is not None:
@@ -59,7 +67,8 @@ def compact(data, facts):
         source = None
         if r.get("nativeV3") and facts["mode"] == "observed":
             source = dict(menu=r["menuSource"], menuDelta=r["menuDelta"], costDelta=r["costDelta"],
-                          conversion=r["conversion"], lineCost=r["lineCost"])
+                          menuName=r.get("menuName"), conversion=(r.get("unitConversion") or {}).get("factor"),
+                          lineCost=r.get("periodLineCost",r["lineCost"]), period="periodLineCost" in r)
         lines.append([i,h,r["day"],ref(r.get("ref")),r["qty"],r["revenue"],r.get("expense"),r.get("income"),
                       card(r),r.get("costReason"),r["name"],r.get("spec"),r.get("cost"),r.get("kind"),r.get("menuRow"),source])
     for i,p in enumerate(facts["products"]):
@@ -77,6 +86,10 @@ def compact(data, facts):
 
 
 def read_index(path, facts, receipt):
+    if facts.get("source") == "smedc" and facts.get("storeScope"):
+        for source in receipt.get("sources", []):
+            if source["kind"] in ("item_sales", "menuAnalysis") and source.get("store") != facts["store"]:
+                raise ValueError("报表店名与正式门店来源不符，请重新清洗")
     if not facts.get("traceHash"):
         return
     src = Path(path).with_name("trace.json")
@@ -107,6 +120,15 @@ def assets(facts):
     js=";(()=>{const data="+payload+";\n"+(folder/"trace.js").read_text()+"\n})();"
     panel="""<div class="drill-tools"><button type="button" data-trace="index">查看计算与原始记录 ↗</button></div>
 <dialog id="trace-panel" aria-label="数字溯源"><div class="trace-bar"><button type="button" id="trace-back">‹ 返回</button><b>数字溯源</b><button type="button" id="trace-close">关闭 ×</button></div><div id="trace-view"></div></dialog>"""
+    s = facts["summary"]
+    if "netIncome" in s:
+        from html import escape
+        values = [("净销量", "netQty", s.get("netUnit") or ""), ("净收入","netIncome","元"),
+                  ("退菜冲减成本时贡献","netProfit","元"), ("退菜不退料时贡献","retainedProfit","元")]
+        text = "　".join(f"{label} {s[k]:,.2f} {u}" for label,k,u in values
+                        if s.get(k) is not None and (k != "retainedProfit" or s[k] != s.get("netProfit")))
+        panel = (f'<p>菜单结构按正价堂食单点分析，退赠另计。</p>'
+                 f'<button type="button" data-trace="net">{escape(text)}　查看调节明细 ↗</button>') + panel
     return (folder/"trace.css").read_text(),js,panel
 
 

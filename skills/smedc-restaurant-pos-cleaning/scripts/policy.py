@@ -32,7 +32,9 @@ def role_for(row, roles):
         unicodedata.normalize("NFKC", name).strip()
         for name in (row.get("name"), row.get("menuName")) if name
     )
-    if set(names) & NON_PRODUCTS:
+    if (set(names) & NON_PRODUCTS or row.get("costStatus") == "excluded"
+            or (row.get("attribution") or {}).get("status") == "excluded"
+            or {row.get("kind"), row.get("itemType")} & {"服务费", "配送费", "餐盒费", "其他费用", "餐盒", "包装费", "差价"}):
         return {**entry, "role": "non_product"}
     return {"role": "core", **entry}
 
@@ -45,7 +47,8 @@ def rules_index(rules):
     ):
         raise ValueError("经营角色或判断来源无效")
     factors = keyed(rules.get("unitConversions", []), ("sku", "from", "to"), "单位换算")
-    if any(not row.get("evidence") or (number(row.get("factor")) or 0) <= 0 for row in factors.values()):
+    if any(not isinstance(row.get("evidence"), str) or not row["evidence"].strip()
+           or (number(row.get("factor")) or 0) <= 0 for row in factors.values()):
         raise ValueError("单位换算须有依据和正系数")
     people = rules.get("people", {})
     overrides = keyed(people.get("overrides", []), ("day", "number"), "人数核对")

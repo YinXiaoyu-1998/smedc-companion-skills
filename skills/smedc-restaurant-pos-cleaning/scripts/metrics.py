@@ -97,6 +97,56 @@ def one(rows, key):
     return next(iter(values)) if len(values) == 1 else None
 
 
+def add_net_sales(items, results):
+    """Bridge the positive menu basket to checked net receipts, without assuming stock returns."""
+    groups = defaultdict(list)
+    rows = [r for r in items if r.get("netEvent")]
+    for r in rows:
+        kind = r["netEvent"]
+        quantity = number(r["netQuantity"])
+        r["netQty"] = D(0) if kind == "赠送" else quantity
+        r["netRevenue"] = D(0) if kind == "赠送" else r["sales"]
+        r["netExpense"] = number(r.get("periodLineCost", r["lineCost"])) if r["cost"] is not None else None
+        if kind == "退款":  # A monetary refund alone establishes no physical return.
+            r.update(netQty=D(0), netExpense=D(0))
+        r["retainedExpense"] = D(0) if kind == "退菜" else r["netExpense"]
+        groups[r["spu"], r["sku"], r.get("unit")].append(r)
+
+    def bridge(batch):
+        def amount(field, selected):
+            return total(selected, field) if all(r[field] is not None for r in selected) else None
+
+        same_unit = len({r.get("unit") for r in batch}) == 1
+        sales = total(batch, "netRevenue")
+        income = total(batch, "income")
+        expense = amount("netExpense", batch)
+        retained = amount("retainedExpense", batch)
+        gifts = [r for r in batch if r["netEvent"] == "赠送"]
+        returns = [r for r in batch if r["netEvent"] == "退菜"]
+        returned = amount("netQty", returns)
+        gift_qty = [number(r.get("netQuantity")) for r in gifts]
+        return dict(
+            netQty=amount("netQty", batch) if same_unit else None,
+            netUnit=batch[0].get("unit") if same_unit else None,
+            returnQty=-returned if same_unit and returned is not None else None,
+            returnIncome=total(returns, "income"),
+            giftQty=sum(gift_qty, D(0)) if same_unit and None not in gift_qty else None,
+            giftIncome=total(gifts, "income"),
+            netRevenue=sales, netIncome=income, incomeAdjustment=income - sales,
+            netExpense=expense, netProfit=income - expense if expense is not None else None,
+            retainedExpense=retained, retainedProfit=income - retained if retained is not None else None,
+        )
+
+    for p in results["products"]:
+        batch = groups[p["spu"], p["sku"], p.get("unit")]
+        if batch:
+            p.update(bridge(batch))
+    summary = results["summary"]
+    summary.update(bridge(rows))
+    receipt = summary["orderIncome"]
+    summary["otherIncome"] = receipt - summary["netIncome"] if receipt is not None else None
+
+
 def aggregate(data, days):
     lines = [r for r in data["items"] if r["model"]]
     daily_days = days - len(data.get("closedDays", [])) if not data.get("missingDays") else None

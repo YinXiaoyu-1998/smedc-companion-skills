@@ -379,9 +379,12 @@ def _header(doc, first, requested_store, context, allow_legacy):
                  and z["status"] in {"active", "conflict"}, "零日覆盖身份或状态无效")
         _day(z["day"])
         _hash(z["hash"])
-        _require(_count(z["version"]) > 0
-                 and _day(z["day"]) < _time(z["observedAt"]).date()
-                 and _time(z["observedAt"]) <= cutoff, "零日覆盖观测无效")
+        observed = _time(z["observedAt"])
+        day = _day(z["day"])
+        partial = z["dataset"] == "coupon_redemptions_partial"
+        _require(_count(z["version"]) > 0 and z["day"] >= doc["startDate"]
+                 and (day == observed.date() if partial else day < observed.date())
+                 and observed <= cutoff, "零日覆盖观测无效")
         if z["dataset"] == "item_sales":
             _require(doc["startDate"] <= z["day"] <= doc["endDate"] and z["day"] not in zero_days,
                      "零日覆盖日期越界或重复")
@@ -476,18 +479,16 @@ def _check_day(day, records, deps, part, zero_events, schema, cutoff):
         "核销窗口缺失或越界",
     )
     for d in event_days:
-        if d["status"] == "conflict":
-            _require(any(z["day"] == d["day"] and z["status"] == "conflict" for z in zero_events.values()),
-                     "核销冲突缺少零日依据")
-        elif d["status"] != "unavailable":
-            choices = EVENTS if d["status"] == "partial" else {"coupon_redemptions"}
-            _require(
-                any(f["day"] == d["day"] for source in choices for f in deps[source])
-                or (
-                    zero_events.get(("coupon_redemptions", d["day"]), {}).get("status") == "active"
-                    and d["status"] == "complete"
-                ), "核销窗口无对应分区"
-            )
+        sources = {source for source in EVENTS if any(f["day"] == d["day"] for f in deps[source])}
+        zeros = [z for source in EVENTS if (z := zero_events.get((source, d["day"])))]
+        sources.update(z["dataset"] for z in zeros)
+        if any(z["status"] == "conflict" for z in zeros):
+            expected = "conflict"
+        elif "coupon_redemptions" in sources and _day(d["day"]) < _time(cutoff).date():
+            expected = "complete"
+        else:
+            expected = "partial" if sources else "unavailable"
+        _require(d["status"] == expected, "核销窗口与分区或零笔凭证不符")
     coverage["eventCoverage"] = event_days
     if coverage['schema'] < 3:
         menu = _check_snapshot(deps, coverage, "store_dish_catalog", "menu", "menuObservedAt", day)
@@ -598,6 +599,15 @@ def validate_sources(records, deps, part, coverage):
     _require(used == seen, "销售与资料引用不符")
 
 
+def same_recipe(name, spec, card_name, card_spec):
+    def norm(value):
+        return unicodedata.normalize("NFKC", value or "").strip()
+    standard = {"", "--", "标准", "标准规格"}
+    return (not name or norm(name) == norm(card_name)) and (
+        {spec or "", card_spec or ""} <= standard or norm(spec) == norm(card_spec)
+    )
+
+
 def resolve_line_sources(item: dict, sources: dict) -> dict:
     """Bind only the two source records selected for this exact sale."""
     def select(key, allowed):
@@ -635,10 +645,22 @@ def resolve_line_sources(item: dict, sources: dict) -> dict:
     card = {k: source[k] for k in metadata}
     if "sourceStoreName" in source:
         card["sourceStoreName"] = source["sourceStoreName"]
-    card.update(configured=True, portions=facts["portions"], total=facts["totalCostTaxIncluded"],
+    card.update(configured=True, dishName=facts.get("dishName"), spec=facts.get("spec"),
+                portions=facts["portions"], total=facts["totalCostTaxIncluded"],
                 unitCost=facts["unitCost"], sourceRow=rows[0] if rows else source["sourceRef"],
                 ingredients=ingredients, outputUnit=item.get("menuUnit"), recipe=facts.get("recipe"))
     result["storeCard"] = card
+    if menu:
+        dish = menu["facts"]
+        row = dish["row"]
+        dish_name = row.get("菜品名称") or row.get("dish_name")
+        _require(item.get("menuUnit") == dish.get("menuUnit") and item["spec"] == dish.get("spec"),
+                 "菜单规格或销售换算目标不符")
+        if not same_recipe(dish_name, dish.get("spec"), card["dishName"], card["spec"]):
+            # Older v3 producers could match recycled codes. Keep the sale and
+            # rejected source, never the incompatible cost or conversion.
+            result.update(lineCost=None, costStatus="recipe_identity_conflict")
+            return result
     if not item["conversion"] or item["lineCost"] is None:
         _require(item["lineCost"] is None and item["reason"], "成本缺少换算依据")
         return result
@@ -820,6 +842,9 @@ def _items(base, part, records, coverage, heads):
             "kind": row["菜品类型"],
             "event": row["销售方式"],
             "qty": row["销售数量"],
+            "rawQty": row["销售数量"],
+            "rawIncome": row["品项收入(元)"],
+            "rawSales": row["销售金额(元)"],
             "netQuantity": obj.get("quantity"),
             "sales": sales,
             "income": income,
@@ -959,6 +984,7 @@ def _load(directories, enterprise, store, start, end, context, allow_legacy):
         parts, deps, groups, coupons, relation_path, formal, zero, event_zero = _records(
             base, doc, store, context, allow_legacy
         )
+        _require(out.setdefault("formalStore", formal) == formal, "同一读取时刻的正式门店名称不一致")
         for day, row in zero.items():
             _require(start <= day <= end and day not in zero_days, "零日覆盖越界或跨批重叠")
             zero_days[day] = row
@@ -1042,6 +1068,8 @@ def _load(directories, enterprise, store, start, end, context, allow_legacy):
     _require(not (zeros & days), "跨批完整零日与品项分区冲突")
     _require(days or zeros or conflicts, "未取得该企业门店的品项关联资料，请核对权限和覆盖")
     out["zeroDays"] = sorted(zeros)
+    if store != out["formalStore"]:
+        out["warnings"].append("配置店名与正式记录不同，已按稳定门店标识更正为" + out["formalStore"] + "。")
     if not context:
         out["warnings"].append("旧清单没有稳定门店或授权作用域，仅用于隔离对照。")
     missing = [

@@ -742,6 +742,100 @@ class MixedInputTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     mixed_bundle(Path(root)/str(i), patch)
 
+    def test_v3_store_name_is_derived_from_authorized_source(self):
+        with TemporaryDirectory() as folder:
+            root = Path(folder)
+            mixed_bundle(root/"bundle", menu_name="旧名")
+            config = root/"store.json"
+            config.write_text(dump(dict(POS, store="错店", source="smedc", files=["bundle"], **CONTEXT)))
+            out = root/"result"
+            facts = run(config, out, excel=True)
+            self.assertEqual(facts["store"], STORE)
+            self.assertTrue(any("正式记录" in text for text in facts["warnings"]))
+            self.assertEqual(json.loads((out/"manifest.json").read_text())["scope"]["store"], STORE)
+            self.assertIn("<title>" + STORE, (out/"菜单数据核对.html").read_text())
+            book = load_workbook(out/"菜单分析数据.xlsx", read_only=True)
+            self.assertIn(STORE, book["SKU品项明细"]["B1"].value)
+            book.close()
+
+    def test_partial_zero_tail_is_an_observation_not_a_complete_day(self):
+        def read(folder, stamp, state, complete=False, conflict=False):
+            def patch(records):
+                header = records["manifest"]
+                tail = records["eventCoverage"]["days"][1]
+                tail["status"] = state
+                zero = dict(dataset="coupon_redemptions_partial", store=STORE, sourceStoreName=STORE,
+                            storeScope=CONTEXT["storeScope"], hash="0"*64, version=1, day=tail["day"],
+                            observedAt=stamp, status="conflict" if conflict else "active")
+                header["zeroCoverage"].append(zero)
+                if complete:
+                    header["asOf"] = "2026-04-15T05:00:00+08:00"
+                    header["zeroCoverage"].append(dict(zero, dataset="coupon_redemptions",
+                                                        observedAt=header["asOf"]))
+            base = bundle(Path(folder), patch, v2=True)
+            if complete:
+                doc = json.loads((base/"manifest.json").read_text())
+                doc["menuAnalysis"]["asOf"] = "2026-04-15T05:00:00+08:00"
+                (base/"manifest.json").write_text(dump(doc))
+            return read_smedc.load([base], *SCOPE, context=CONTEXT)
+
+        with TemporaryDirectory() as root:
+            partial = read(Path(root)/"ok", "2026-04-13T21:00:00Z", "partial")
+            self.assertIsNone(partial["orders"][0]["package"])
+            for i, (stamp, state) in enumerate([(AT, "complete"), ("2026-04-13T15:59:59Z","partial"),
+                                                  ("2026-04-13T21:00:01Z","partial")]):
+                with self.assertRaises(ValueError):
+                    read(Path(root)/str(i), stamp, state)
+            read(Path(root)/"full", AT, "complete", complete=True)
+            read(Path(root)/"conflict", AT, "conflict", conflict=True)
+
+    def test_v3_card_identity_status_and_unit_override(self):
+        scope = dict(POS,source="smedc")
+        factor = {"sku":"009","from":"份","to":"串","factor":"2","evidence":"已核每份两串"}
+        rules = {"unitConversions":[factor]}
+        def pending(menu,card,item):
+            menu["facts"].update(menuUnit="串")
+            item.update(menuUnit="串", conversion=None, lineCost=None, reason="unit_conflict")
+        def mismatch(menu,card,item):
+            pending(menu,card,item)
+            card["facts"].update(spec="大")
+        with TemporaryDirectory() as root:
+            data = mixed_bundle(Path(root)/"conflict",mismatch)
+            result = prepare(data,scope,rules=rules)
+            self.assertEqual(result["summary"]["revenue"],20)
+            self.assertIsNone(result["summary"]["netProfit"])
+            data = mixed_bundle(Path(root)/"local",pending)
+            data["orders"][0]["refund"] = "未退款"
+            result = prepare(data,scope,rules=rules)
+            self.assertEqual(result["summary"]["expense"],12)
+            self.assertEqual(result["summary"]["netProfit"],7)
+            self.assertIsNone(data["items"][0]["lineCost"])
+            self.assertEqual(data["items"][0]["unitConversion"]["basis"],"period")
+            def official(menu,card,item):
+                pending(menu,card,item)
+                item.update(conversion="3", lineCost="18", reason=None,
+                            attribution={"conversion":{"numerator":3,"denominator":1}})
+            data = mixed_bundle(Path(root)/"official",official)
+            self.assertEqual(prepare(data,scope,rules=rules)["summary"]["expense"],18)
+
+    def test_v3_discount_gift_and_fees(self):
+        with TemporaryDirectory() as folder:
+            data = mixed_bundle(Path(folder)/"input")
+            item = data["items"][0]
+            data["items"].extend([
+                dict(item, ref=item["ref"][:-1]+"5", event="赠送", sales="10", qty="0", giftQty="1",
+                     netQuantity="1", income="0", lineCost="3"),
+                dict(item, ref=item["ref"][:-1]+"6", name="环保袋", kind="包装费", sales="2",
+                     income="2", lineCost=None, costStatus="excluded", attribution={"status":"excluded"}),
+            ])
+            data["orders"][0]["dishIncome"] = "21"
+            facts = prepare(data, dict(POS,source="smedc"))
+            for r in (facts["summary"], facts["products"][0]):
+                self.assertEqual((r["revenue"],r["profit"],r["netQty"],r["giftQty"]),(20,14,2,1))
+                self.assertEqual((r["netIncome"],r["netExpense"],r["netProfit"]),(19,9,10))
+                self.assertEqual(r["incomeAdjustment"],-1)
+            self.assertEqual(facts["summary"]["otherIncome"],2)
+
     def test_v3_signed_return_once_and_legacy_income(self):
         for version, exported, expected in [(3, "20", 80), (3, "-20", 80), (2, "20", 120)]:
             with self.subTest(version=version, exported=exported), TemporaryDirectory() as folder:
@@ -782,6 +876,24 @@ class MixedInputTests(unittest.TestCase):
                     self.assertEqual(sum(Decimal(r[field]) for r in data["items"]), expected)
                 facts = prepare(data, dict(POS, source="smedc"))
                 self.assertEqual(facts["summary"]["orderIncome"], expected)
+                if version == 3:
+                    for row in (facts["summary"],facts["products"][0]):
+                        self.assertEqual((row["netQty"],row["netIncome"],row["netExpense"]),(1,80,3))
+                        self.assertEqual((row["netProfit"],row["retainedProfit"]),(77,74))
+                    config = base.parent/"config.json"
+                    config.write_text(dump(dict(POS,source="smedc",files=["input"],**CONTEXT)))
+                    out = base.parent/"ready"
+                    run(config,out,excel=True)
+                    html = (out/"菜单数据核对.html").read_text()
+                    self.assertIn("净收入 80.00 元",html)
+                    self.assertIn("退菜不退料时贡献 74.00 元",html)
+                    book = load_workbook(out/"菜单分析数据.xlsx",read_only=True)
+                    header,values = list(book["SKU索引"].values)[2:4]
+                    record = dict(zip(header,values))
+                    self.assertEqual(record["净销量"],1)
+                    self.assertEqual(record["退菜冲减成本时贡献"],77)
+                    self.assertEqual(book["净销售调节"]["L5"].value,-3)
+                    book.close()
                 self.assertEqual(Decimal(data["orders"][0]["difference"]), 0)
                 for field in ("sales", "income"):
                     self.assertEqual(sum(r[field] for r in data["items"]), expected)

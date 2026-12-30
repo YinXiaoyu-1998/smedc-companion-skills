@@ -131,6 +131,17 @@ def select_cost(row, mode, pos, conversions):
         row["outputUnit"] = card.get("outputUnit")
         if row.get("effectiveCost") and row.get("lineCost") is not None:
             return row["effectiveCost"], ""
+        sold, output = row.get("unit"), row.get("outputUnit")
+        local = conversions.get((row.get("sku"), sold, output))
+        if (local and sold and output and sold != output and row.get("costStatus") == "unit_conflict"
+                and row.get("conversion") is None and not (row.get("attribution") or {}).get("conversion")
+                and row.get("netQuantity") is not None and card.get("configured")):
+            amount, portions = dec(card.get("total")), dec(card.get("portions"))
+            if amount and amount > 0 and portions and portions > 0:
+                value = amount * dec(local["factor"]) / portions
+                row["unitConversion"] = dict(local, basis="period")
+                row["periodLineCost"] = dec(row["netQuantity"]) * amount * dec(local["factor"]) / portions
+                return value, ""
         return None, row.get("costStatus") or "无适用配方或单位待核"
     c = row.get("simulationCard" if mode == "simulation" else "storeCard")
     if not c:
@@ -156,11 +167,15 @@ def select_cost(row, mode, pos, conversions):
 
 
 def reject_head(o, parts, rules):
-    state = o.get("state")
-    if state and state not in ("已结账", "settled", "已结算", "已完成"):
-        return "未正常结账"
-    if o.get("refund") not in ("--", None, "", "正常", "未退", "否", "0", "未退单", 0):
-        return "退单或部分退单"
+    if parts and parts[0].get("nativeV3"):
+        if any(r.get("orderStatus") != "matched" for r in parts):
+            return "退单或部分退单" if any(r["orderMatch"].get("reason") == "refund" for r in parts) else "未正常结账"
+    else:
+        state = o.get("state")
+        if state and state not in ("已结账", "settled", "已结算", "已完成"):
+            return "未正常结账"
+        if o.get("refund") not in ("--", None, "", "正常", "未退", "否", "0", "未退单", "未退款", "无退单", "无", 0):
+            return "退单或部分退单"
     if o.get("status") in ("ambiguous", "difference", "missing_items"):
         return "订单重号、缺行或金额待核"
     if o.get("package") is True or any(
@@ -185,8 +200,6 @@ def reject_head(o, parts, rules):
 
 
 def reject_item(r, rules):
-    if r.get("event") in ("退菜", "退款", "退货", "return") or r["qty"] <= 0:
-        return "退菜或非正销量"
     if r.get("kind") in ("modifier", "加料", "做法") or r.get("itemType") in (
         "modifier",
         "加料",
@@ -208,15 +221,20 @@ def reject_item(r, rules):
         and not r.get("roleBasis")
     ):
         return "本次指定排除"
+    if r.get("event") in ("退菜", "退款", "退货", "return"):
+        return "退菜或非正销量"
     if (
         r.get("tag") == "赠"
         or r.get("event") in ("赠送", "赠菜")
         or r.get("kind") == "gift"
         or (
-            not r.get("quantityStatus") and (dec(r.get("giftQty")) or 0) >= r["qty"]
+            not r.get("quantityStatus") and (dec(r.get("giftQty")) or 0) > 0
+            and dec(r["giftQty"]) >= r["qty"]
         )
     ):
         return "赠送"
+    if r["qty"] <= 0:
+        return "退菜或非正销量"
     if r["income"] is not None and r["income"] <= 0:
         return "品项收入非正"
     if not r["price"] or r["price"] <= 0:
@@ -270,6 +288,8 @@ def apply_roster(data, scope, rules, roles):
 def prepare(data, scope, *, snapshot=None, hq=(), rules=None):
     rules = rules or {}
     roles, conversions, per_head, overrides, capacity = policy.rules_index(rules)
+    if data.get("formalStore"):
+        scope = dict(scope, store=data["formalStore"])
     pos = scope["source"] == "pos"
     mode = "simulation" if snapshot else data.get("costMode") or ("pos" if pos else "observed")
     if not pos and data.get("standard"):
@@ -293,7 +313,10 @@ def prepare(data, scope, *, snapshot=None, hq=(), rules=None):
             raise ValueError("没有可信的销售数量")
         if not standard:
             semantics = rules.get("quantitySemantics") or data.get("quantitySemantics")
-            if semantics or pos:
+            if r.get("nativeV3") and mode == "observed":
+                if r.get("netQuantity") is None:
+                    r["quantityStatus"] = "unknown"
+            elif semantics or pos:
                 policy.assess_quantities(r, semantics)
         if r.get("channel") == "店内销售":
             if apply:
@@ -332,6 +355,8 @@ def prepare(data, scope, *, snapshot=None, hq=(), rules=None):
             r["reason"] = "范围外渠道"
         elif r.get("nativeV3") and r["orderMatch"]["packageHeader"]:
             r["reason"] = "已按子菜核算的套餐头"
+        elif r.get("nativeV3") and r["orderMatch"].get("reason") == "refund":
+            r["reason"] = "退单或部分退单"
         elif not summary_only and (len(heads[key]) != 1 or r.get("orderStatus") != "matched"):
             r["reason"] = "无唯一订单"
         elif not summary_only and heads[key][0]["reason"]:
@@ -347,6 +372,13 @@ def prepare(data, scope, *, snapshot=None, hq=(), rules=None):
                          roleBasis=role.get("basis", "agent") if role.get("sku") else None,
                          roleEvidence=role.get("evidence"))
                 r["reason"] = reject_item(r, rules)
+                # These rows share the checked order and product scope, even
+                # when the positive-price basket excludes a return or gift.
+                if (r.get("nativeV3") and mode == "observed" and not identity_reason
+                        and r["reason"] in ("", "赠送", "退菜或非正销量", "品项收入非正", "无有效售价")):
+                    r["netEvent"] = ("赠送" if r["reason"] == "赠送" else r.get("event") or "销售")
+                    if r["reason"]:
+                        r["cost"], r["costReason"] = select_cost(r, mode, pos, conversions)
             r["reason"] = r["reason"] or identity_reason
         if not r["reason"] and not standard and (r["price"] is None or r["price"] <= 0 or r["qty"] <= 0):
             r["reason"] = "无有效单价或销量"
@@ -383,7 +415,7 @@ def prepare(data, scope, *, snapshot=None, hq=(), rules=None):
 
         r["expense"] = r["cost"] * r["qty"] if r["cost"] is not None else None
         if r.get("nativeV3") and mode == "observed" and r["cost"] is not None:
-            r["expense"] = dec(r["lineCost"])
+            r["expense"] = dec(r.get("periodLineCost", r["lineCost"]))
         r["model"] = True
         spec = r.get("spec")
         suffix = f" · {spec}" if spec not in (None, "--", "", "标准") else ""
@@ -439,6 +471,8 @@ def prepare(data, scope, *, snapshot=None, hq=(), rules=None):
     if conflicts:
         alerts.append(f"{conflicts} 行本店卡与其他成本口径不同。使用适用的门店配方，未将其他来源混入。")
     results = metrics.aggregate(data, days)
+    if data.get("schema") == 3 and mode == "observed":
+        metrics.add_net_sales(data["items"], results)
     # Reconcile the independent checks separately from the eligible sales ledger.
     included = [r for r in data["items"] if r["model"]]
     revenue = metrics.total(included, "revenue")
@@ -520,7 +554,7 @@ def prepare(data, scope, *, snapshot=None, hq=(), rules=None):
         menuDate=(snapshot or data).get("menuDate"),
         scope="已确认标准资料"
         if standard
-        else "堂食单点 · 含已证实套餐的订单整单排除 · 结构营业额按销售单价与份数计算",
+        else "正价堂食单点 · 含已证实套餐的订单整单排除 · 结构营业额及结构毛利按正向销售计算",
         fingerprint=hash_key([
             policy.RULES_VERSION, scope, data.get("authorizationScope"), data.get("storeScope"),
             data["sources"], data.get("sourceMapping"), data.get("coverage"),
@@ -607,6 +641,7 @@ def run(config, output, excel=False):
                 raise ValueError("请传入当前已核验的授权范围和稳定门店标识")
             scope.update(context)
         data = read_smedc.load(files, *args, context=context, allow_legacy=legacy)
+        scope["store"] = args[1] = data["formalStore"]
         if exp is not None:
             if set(exp) - {"confirmed", "date", "menu", "cards", "catalog"}:
                 raise ValueError("存在未知模拟参数")
