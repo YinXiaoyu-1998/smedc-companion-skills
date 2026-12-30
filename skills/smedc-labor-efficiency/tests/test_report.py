@@ -135,9 +135,10 @@ class ReportTests(unittest.TestCase):
         from hashlib import sha256
         import json
         from test_decisions import BATCH
-        facts = lunch(False)
-        current = facts["current"]
-        current["offline"]["costs"] = True
+        sale_row = dict(sale("0-A",100,"A",qty="10"), income="80")
+        current = v2([row(departmentId=HOT,sales=100,orders=1,hours=1)], {"group-0":[sale_row]})
+        current["offline"] = dict(sales=True, costs=True)
+        facts = dict(current=current, brief=lunch()["brief"])
         with TemporaryDirectory() as tmp:
             folder = Path(tmp)
             current["menus"] = [dict(storeScope="scope",storeId=STORE,resultRef=BATCH,directory=tmp,
@@ -154,8 +155,16 @@ class ReportTests(unittest.TestCase):
                             files={"items.jsonl":sha256(original).hexdigest()})
             (folder/"manifest.json").write_text(json.dumps(manifest))
             graph = build_evidence(facts, analyze(facts))
-            self.assertEqual(Decimal(graph["nodes"]["profit_per_hour"]["value"]),Decimal("42.5"))
+            self.assertEqual(Decimal(graph["nodes"]["profit_per_hour"]["value"]),Decimal("50"))
+            self.assertEqual(Decimal(graph["nodes"]["sales_per_hour"]["value"]),Decimal("100"))
             self.assertIn("原料甲",self.render(graph,analyze(facts)))
+            line = current["contributions"][0]["response"]["rows"][0]
+            line["income"] = None
+            graph = build_evidence(facts, analyze(facts))
+            self.assertNotIn("profit_per_hour", graph["nodes"])
+            self.assertEqual(Decimal(graph["nodes"]["sales_per_hour"]["value"]), Decimal("100"))
+            line["income"] = "0"
+            self.assertEqual(Decimal(build_evidence(facts,analyze(facts))["nodes"]["profit_per_hour"]["value"]), -30)
             (folder/"items.jsonl").write_bytes(original+b" ")
             with self.assertRaises(ValueError):
                 build_evidence(facts,analyze(facts))

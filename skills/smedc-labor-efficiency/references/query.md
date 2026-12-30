@@ -93,4 +93,4 @@
 
 facts 指定首页关键数字。正文中的数字用双大括号引用。可用名称包括 sales_per_hour、orders_per_hour、adjusted_per_hour（采用本期判断）、output.份_per_hour（单位跟随来源）、profit_per_hour 和 plan.0（首个建议参数）。建议参数标明作者、理由和对应依据。资料不足则只列可核实的部分，具体事实缺口可放在唯一的 gaps 数组中，文末默认收起。
 
-人时配方毛利只用有成本的销售行，分母取这些行所在组的实际工时。另行核实成本读取权限，按同一批正式门店和销售来源使用门店菜品准备程序生成的 v3 交接目录。每个期间可在 pages 同级加 menus 数组，每项写本批 resultRef、本次授权核验所得的 storeScope、正式 storeId、刚核对的 authorizationScope、fingerprint、asOf 和本地 directory。脚本校验授权范围、门店绑定、版本、文件摘要、原行引用和份量，不接受跨期模拟。缺相应授权时省略 menus 和 costs。不可将不完整的可计毛利视为全部经营利润。
+人时配方毛利只用同时有品项收入 income 和成本的销售行，按有符号的品项收入减对应行成本，分母取这些行所在组的实际工时。缺品项收入仍保留已核销售金额 amount 及相应销售人效。另行核实成本读取权限，按同一批正式门店和销售来源使用门店菜品准备程序生成的 v3 交接目录。每个期间可在 pages 同级加 menus 数组，每项写本批 resultRef、本次授权核验所得的 storeScope、正式 storeId、刚核对的 authorizationScope、fingerprint、asOf 和本地 directory。脚本校验授权范围、门店绑定、版本、文件摘要、原行引用和份量，不接受跨期模拟。缺相应授权时省略 menus 和 costs。不可将不完整的可计毛利视为全部经营利润。

@@ -220,11 +220,15 @@ def period_graph(g, block, analysis, prefix):
                         mean = Decimal(line["amount"]) / units
                         note.append(f'本行平均单价 · {units} × {mean} 元')
                     item = costs.get((store, day, reference))
-                    if item:
+                    if item and line.get("income") not in (None, "", "--"):
                         require(item["unit"] == line["unit"] and Decimal(item["netQuantity"]) == Decimal(line["quantity"]),
                                 "菜单与销售的计量不符")
                         expenses.append(recipe(g, sale_id, line, item))
-                        covered.append(sale)
+                        # Income is the signed item receipt. Sales amount stays
+                        # on the independent productivity chain above.
+                        covered.append(g.node(sale_id+".income", label+" · 品项收入", "元", "record",
+                                              value=line["income"], source=reference,
+                                              records=[states[line["status"]], line["orderRef"] or "未核单"]))
         fields = {}
         if r["sales"] is not None:
             fields["sales"] = g.total(key+".sales", "营业额" if not q["byDepartment"] and bucket=="day" else "品项销售额",
@@ -241,7 +245,7 @@ def period_graph(g, block, analysis, prefix):
             else:
                 fields["orders"] = g.total(key+".orders", "有效订单", "单", orders, r["orders"], source)
         if covered:
-            revenue = g.node(key+".covered", "可计成本的销售", "元", "sum", covered)
+            revenue = g.node(key+".covered", "有配方成本的品项收入", "元", "sum", covered)
             expense = g.node(key+".cost", "配方成本", "元", "sum", expenses)
             fields["profit"] = g.node(key+".profit", "可计配方毛利", "元", "subtract", [revenue, expense])
         for unit, items in quantities.items():
