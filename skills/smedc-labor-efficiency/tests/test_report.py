@@ -136,18 +136,25 @@ class ReportTests(unittest.TestCase):
         import json
         from test_decisions import BATCH
         reference = "b"*64+"#4"
-        sale_row = dict(sale(reference,100,"A",qty="10"), income="80")
+        identity = dict(sku="01", spu="001", menuRef="m"*64, costRef="c"*64,
+                        basis="standard", version="v"*64, conversion="1")
+        sale_row = dict(sale(reference,100,"A",qty="10"), income="80", menuEvidence=identity)
         current = v2([row(departmentId=HOT,sales=100,orders=1,hours=1)], {"group-0":[sale_row]})
+        current["pages"][0]["request"]["includeRecipeRefs"] = True
+        current["contributions"][0]["request"]["includeRecipeRefs"] = True
         current["offline"] = dict(sales=True, costs=True)
         facts = dict(current=current, brief=lunch()["brief"])
         with TemporaryDirectory() as tmp:
             folder = Path(tmp)
             current["menus"] = [dict(storeScope="scope",storeId=STORE,resultRef=BATCH,directory=tmp,
                                      fingerprint="fingerprint",authorizationScope="auth",asOf=DAY)]
-            card = dict(source="store",day=DAY,version="cost-v1",sourceRef="cost#1",total="6",portions="2",
+            card = dict(reference="c"*64,source="store",day=DAY,version="cost-v1",sourceRef="cost#1",total="6",portions="2",
                         ingredients=[dict(sourceRow=2,name="原料甲",quantity="35",unit="克")])
             item = dict(day=DAY, ref=reference, nativeV3=True, storeCard=card, unit="份", netQuantity="10",
-                        lineCost="30", conversion="1")
+                        lineCost="30", conversion="1", orderRef="A", sku="01", spu="001",
+                        orderMatch=dict(reference="A",channel="dine",status="matched"),
+                        menuSource=dict(reference="m"*64),
+                        attribution=dict(departmentId=HOT, status="assigned", basis="standard",version="v"*64))
             original = json.dumps(item).encode()
             (folder/"items.jsonl").write_bytes(original)
             manifest = dict(storeScope="scope", authorizationScope="auth",
@@ -170,6 +177,22 @@ class ReportTests(unittest.TestCase):
                     build_evidence(facts, analyze(facts))
             (folder/"manifest.json").write_text(json.dumps(manifest))
             line = current["contributions"][0]["response"]["rows"][0]
+            for update in (dict(orderRef="old"),dict(sku="02"),dict(spu="002"),
+                           dict(netQuantity="9"),dict(conversion="10"),
+                           dict(storeCard={**card,"reference":"x"*64}),
+                           dict(menuSource=dict(reference="x"*64)),
+                           dict(attribution={**item["attribution"],"version":"x"*64}),
+                           dict(attribution={**item["attribution"],"departmentId":"old"})):
+                stale = json.dumps({**item,**update}).encode()
+                (folder/"items.jsonl").write_bytes(stale)
+                changed=deepcopy(manifest)
+                changed["files"]["items.jsonl"]=sha256(stale).hexdigest()
+                (folder/"manifest.json").write_text(json.dumps(changed))
+                checked = build_evidence(facts,analyze(facts))
+                self.assertNotIn("profit_per_hour", checked["nodes"],update)
+                self.assertEqual(Decimal(checked["nodes"]["sales_per_hour"]["value"]),100)
+            (folder/"manifest.json").write_text(json.dumps(manifest))
+            (folder/"items.jsonl").write_bytes(original)
             line["income"] = None
             graph = build_evidence(facts, analyze(facts))
             self.assertNotIn("profit_per_hour", graph["nodes"])

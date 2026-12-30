@@ -136,9 +136,31 @@ def read_costs(block, q, rows):
     return costs
 
 
+def matches_recipe(line, item):
+    """Only the service can bind the current attribution, source and recipe."""
+    evidence = line.get("menuEvidence") or {}
+    binding = item.get("attribution") or {}
+    order = item.get("orderMatch") or {}
+    if not (line["status"] == "assigned" and line.get("orderRef")
+            and evidence.get("costRef") and evidence.get("sku") and evidence.get("conversion")):
+        return False
+    return (line["orderRef"] == item.get("orderRef") == order.get("reference")
+            and order.get("status") == "matched" and line["channel"] == order.get("channel")
+            and line["departmentId"] == binding.get("departmentId") and binding.get("status") == "assigned"
+            and binding.get("basis") == evidence.get("basis")
+            and binding.get("version") == evidence.get("version")
+            and all(item.get(k) == evidence.get(k) for k in ("spu", "sku", "conversion"))
+            and (item.get("menuSource") or {}).get("reference") == evidence.get("menuRef")
+            and (item.get("storeCard") or {}).get("reference") == evidence["costRef"]
+            and item.get("unit") == line["unit"] and item.get("netQuantity") is not None
+            and Decimal(item["netQuantity"]) == Decimal(line["quantity"]))
+
+
 def recipe(g, key, row, item):
     card = item["storeCard"]
     caption = " · ".join(str(v) for v in (card["source"], card.get("day") or "当前", card["version"], card["sourceRef"]))
+    if item.get("costDelta"):
+        caption += f' · 邻近配方估计，观测日相对销售日 {item["costDelta"]:+d} 天'
     ingredients = [" · ".join(filter(None, (i["name"], f'{i["quantity"]} {i["unit"]}' if i["quantity"] else "",
                     f'原行 {i["sourceRow"]}' if i["sourceRow"] else ""))) for i in card["ingredients"]]
     def leaf(field, name, unit, value):
@@ -220,6 +242,9 @@ def period_graph(g, block, analysis, prefix, focus):
                 states = {"assigned":"已归属", "unresolved":"待归属", "pending":"待核单", "excluded":"单列",
                           "conflict":"归属冲突"}
                 note = [states[line["status"]], line["orderRef"] or "未核单"]
+                if line.get("menuEvidence"):
+                    identity = line["menuEvidence"]
+                    note.extend(v for v in (identity["basis"], identity.get("version"), identity.get("sku")) if v)
                 sale = g.node(sale_id, label or "品项", "元", "record", value=line["amount"], source=reference, records=note)
                 money.append(sale)
                 if order_key(line):
@@ -237,9 +262,9 @@ def period_graph(g, block, analysis, prefix, focus):
                         mean = Decimal(line["amount"]) / units
                         note.append(f'本行平均单价 · {units} × {mean} 元')
                     item = costs.get((store, day, reference))
-                    if item and line.get("income") not in (None, "", "--"):
-                        require(item["unit"] == line["unit"] and Decimal(item["netQuantity"]) == Decimal(line["quantity"]),
-                                "菜单与销售的计量不符")
+                    if item and not matches_recipe(line, item):
+                        note.append("单头、归属、配方或换算未核齐，仅保留销售")
+                    elif item and line.get("income") not in (None, "", "--"):
                         expenses.append(recipe(g, sale_id, line, item))
                         # Income is the signed item receipt. Sales amount stays
                         # on the independent productivity chain above.
