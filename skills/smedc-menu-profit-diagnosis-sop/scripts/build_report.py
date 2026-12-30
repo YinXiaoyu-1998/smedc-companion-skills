@@ -172,6 +172,13 @@ def build(facts, answers):
     if facts.get("version") != 1:
         raise ValueError("不支持的事实版本")
     s, products, abc = facts["summary"], facts["products"], facts["abc"]
+    if (not products and s.get("skuCount")==0 and facts.get("_trace")
+            and facts.get("rulesVersion")=="menu-facts.v3" and s.get("netIncome") is not None):
+        # Keep the accounting trail, with no invented winners or ingredient mix.
+        body = note("请店长从净收入进入调节明细，核对原始品项、规格和退赠记录，确认后再评估毛利和备货。")
+        return document({**facts,"assessment":{}}, "菜单净收入核对",
+                        "本期没有可用于正价结构排名的规格，先核对收入归属。",
+                        [section(1,"本次核对",body)])
     if not products or not s.get("skuCount"):
         raise ValueError("没有可核验的菜单产品，请先检查门店、期间和剔除范围")
     if len(products) != s["skuCount"]:

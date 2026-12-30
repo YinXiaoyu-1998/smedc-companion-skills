@@ -50,7 +50,8 @@ const filters=[['revenue','结构营业额',yuan(s.revenue)],['profit','配方�
 function recipeEvidence(info){
  if(!info)return '';
  const c=info.rejectedCard;
- return (info.evidence ? line(info.period?'本期换算依据':'换算来源',info.evidence)+
+ return (info.candidateName?line('有冲突的菜单候选，仅备查',[info.candidateName,info.candidateSpec].filter(Boolean).join(' · ')):'')+
+ (info.evidence ? line(info.period?'本期换算依据':'换算来源',info.evidence)+
    line('适用范围',data.store+' · '+data.start+' 至 '+data.end)+line('计量', (info.fromUnit||'—')+' → '+(info.toUnit||'—')):'')+
    (c?line('已拒配方，仅备查',[c.dishName,c.spec,c.version,c.sourceRef].filter(Boolean).join(' · ')):'');
 }

@@ -40,7 +40,9 @@ def compact(data, facts):
         products[p["id"]] = i
     def provenance(r):
         conversion = r.get("unitConversion") or {}
-        return dict(conversion=conversion.get("factor"), evidence=conversion.get("evidence"),
+        candidate = (r.get("identityEvidence") or {}).get("menu") or {}
+        return dict(candidateName=candidate.get("name"), candidateSpec=candidate.get("spec"),
+                    conversion=conversion.get("factor"), evidence=conversion.get("evidence"),
                     fromUnit=conversion.get("from"), toUnit=conversion.get("to"),
                     period=conversion.get("basis")=="period", rejectedCard=r.get("rejectedCard"))
     orders, lines, excluded = [], [], []

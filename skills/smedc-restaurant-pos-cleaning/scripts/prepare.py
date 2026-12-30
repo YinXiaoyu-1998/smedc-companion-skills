@@ -76,6 +76,10 @@ def simulation_index(snapshot, hq):
         if r.get("status") in ("ambiguous", "conflict", "period_uncertain"):
             return "历史身份待核"
         menu = choices[0][2]
+        if menu.get("菜品名称") and not read_smedc.same_recipe(
+                menu["菜品名称"], menu.get("规格名称"), r.get("name"), spec):
+            r["costStatus"] = "identity_conflict"
+            return "销售与模拟菜单身份待核"
         r.update(
             sku=sku,
             estimate=menu.get("预估成本"),
@@ -447,6 +451,13 @@ def prepare(data, scope, *, snapshot=None, hq=(), rules=None):
             section=r.get("menuSection") or r.get("section") or "未分类",
         )
         index[pid].append(r)
+    for pid, lines in list(index.items()):
+        if lines[0].get("nativeV3") and len({metrics.menu_identity(r) for r in lines}) > 1:
+            del index[pid]
+            for r in lines:
+                key = hash_key([pid,metrics.menu_identity(r)])[:16]
+                r["product"] = key
+                index[key].append(r)
     for pid, lines in list(index.items()):
         units = {r.get("unit") for r in lines if r.get("unit") not in ("", None, "--")}
         if len(units) == 1 and not lines[0].get("nativeV3"):

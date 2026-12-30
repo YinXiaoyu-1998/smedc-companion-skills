@@ -1,6 +1,7 @@
 """One deterministic ledger for products, structural margin, checks and baskets."""
 
 import hashlib
+import unicodedata
 from collections import Counter, defaultdict
 from decimal import ROUND_CEILING
 from decimal import Decimal as D
@@ -97,12 +98,21 @@ def one(rows, key):
     return next(iter(values)) if len(values) == 1 else None
 
 
+def menu_identity(row):
+    """Compare menu identities without folding case or losing code prefixes."""
+    def label(v):
+        return " ".join(unicodedata.normalize("NFKC", v or "").split())
+    spec = label(row.get("spec"))
+    return (row.get("spu") or "", row.get("sku"), label(row.get("menuName") or row.get("name")),
+            "" if spec in ("标准","标准规格","--") else spec)
+
+
 def add_net_sales(data, results):
     """One place per receipt line. Identity controls assignment, units control quantities."""
     groups = defaultdict(list)
     by_sku = defaultdict(list)
     for product in results["products"]:
-        by_sku[product["spu"], product["sku"]].append(product)
+        by_sku[menu_identity(product)].append(product)
     ledger = [r for r in data["items"] if r.get("netCategory")]
     seen = set()
     by_order = defaultdict(lambda: D(0))
@@ -126,7 +136,7 @@ def add_net_sales(data, results):
         r["retainedExpense"] = D(0) if kind == "退菜" else r["netExpense"]
         if r["netCategory"] == "pending":
             continue
-        candidates = by_sku[r["spu"], r["sku"]]
+        candidates = by_sku[menu_identity(r)]
         exact = [p for p in candidates if p.get("unit") == r.get("unit")]
         match = exact or candidates
         # A missing unit cannot erase a known SKU amount. If the positive
@@ -134,7 +144,7 @@ def add_net_sales(data, results):
         if len(match) == 1:
             key = match[0]["id"]
         else:
-            key = ("adjustment",r["spu"],r["sku"],r.get("unit"))
+            key = ("adjustment",menu_identity(r),r.get("unit"))
         groups[key].append(r)
 
     def bridge(batch):

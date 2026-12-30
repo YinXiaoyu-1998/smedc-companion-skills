@@ -878,6 +878,20 @@ class MixedInputTests(unittest.TestCase):
                 self.assertEqual(list(book["净销售调节"].values)[-1][10],-20)
                 book.close()
 
+    def test_same_code_return_from_another_product_is_separate(self):
+        for name,spec in [("甲","大"),("乙","小")]:
+            with self.subTest(name=name,spec=spec), TemporaryDirectory() as root:
+                data=mixed_bundle(Path(root)/"one")
+                sold=data["items"][0]
+                refund=dict(sold,name=name,menuName=name,spec=spec,ref=sold["ref"][:-1]+"5",
+                            event="退菜",qty="1",netQuantity="-1",sales="-5",income="-5",lineCost="-3")
+                data["items"].append(refund)
+                data["orders"][0]["dishIncome"]="14"
+                facts=prepare(data,dict(POS,source="smedc"))
+                self.assertEqual(facts["products"][0]["netIncome"],19)
+                self.assertEqual(facts["netOnlyProducts"][0]["netIncome"],-5)
+                self.assertEqual(facts["summary"]["netIncome"],14)
+
     def test_order_difference_never_disappears_from_reconciliation(self):
         with TemporaryDirectory() as root:
             data = mixed_bundle(Path(root)/"diff")
@@ -907,6 +921,13 @@ class MixedInputTests(unittest.TestCase):
         simulation_index(snap,[])(sale)
         self.assertIsNone(sale["ingredient"])
         self.assertFalse(sale.get("simulationCard"))
+        # A consistent replacement menu and card still cannot rename the original sale.
+        snap["menus"][0]["菜品名称"]="羊肉"
+        snap["cards"][0]["菜品规格"]="小"
+        prior=dict(spu="01",sku="S",spec="小",name="黄瓜",unit="份",status="matched")
+        self.assertEqual(simulation_index(snap,[])(prior),"销售与模拟菜单身份待核")
+        self.assertIsNone(prior.get("menuName"))
+        self.assertIsNone(prior.get("simulationCard"))
 
     def test_rejected_recipe_supplies_no_ingredient(self):
         import trace_graph
