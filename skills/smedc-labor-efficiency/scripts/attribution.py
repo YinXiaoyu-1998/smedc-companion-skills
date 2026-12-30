@@ -39,8 +39,17 @@ def platform(sale):
     return sale["channel"], sale.get("attributionEvidence", {}).get("shopId")
 
 
+def station_name(value):
+    name = field(value)
+    return "" if name in {"未设置出品部门", "未设置", "未指定", "未分配"} else name
+
+
 def fee(sale):
     proof = sale.get("attributionEvidence", {})
+    # A standalone container can be sold as a normal item. Only flag a full
+    # packaging label, never a prepared dish mentioning how it is packed.
+    if re.fullmatch(r"(?:打包盒|包装盒|外卖盒)(?:[（(]?[大中小](?:号)?[）)]?)?", field(sale.get("item"))):
+        return True
     return any(re.search(r"服务费|配送费|餐盒|餐具|包装费|打包费|其他费用|差价|运费|袋费", text)
                for text in names(sale, "itemType", "item") | names(proof, "dishType"))
 
@@ -125,7 +134,7 @@ def index_evidence(block):
             variants = [sorted((k, v) for k, v in c.items() if k != "ref") for c in proof.get("candidates", [])]
             gid = digest([version, subject, variants])[:24]
             if gid not in groups:
-                groups[gid] = dict(subject, groupId=gid, blockers=blocks(line), members=[])
+                groups[gid] = dict(subject, groupId=gid, blockers=blocks(line), feeReview=fee(line), members=[])
             group = groups[gid]
             if proof.get("sourceIdentityRef"):
                 identities[identity(group)].add(field(line["item"]))
@@ -161,7 +170,7 @@ def prepare_options(ctx):
             origin = platform(line)
             subject = (origin, line.get("sourceDepartment"), p["kind"], p["departmentId"], p["label"], p["version"])
             catalog[scope].setdefault(subject, (p, name_set))
-            if line.get("sourceDepartment"):
+            if station_name(line.get("sourceDepartment")):
                 kitchens[scope, origin, line["sourceDepartment"]].setdefault(p["departmentId"], p)
             for name in name_set:
                 for token in {name} | pairs(name):
@@ -205,7 +214,7 @@ def prepare_options(ctx):
                         continue
                     same = bool(own_names & other_names)
                     # Similarity is only a search key. Require independent preparation evidence.
-                    kitchen = bool(group["sourceDepartment"] and subject[1] == group["sourceDepartment"])
+                    kitchen = bool(station_name(group["sourceDepartment"]) and subject[1] == group["sourceDepartment"])
                     if same or kitchen:
                         target = exact if same else similar
                         target.setdefault((p["departmentId"], p["kind"], p["label"]), p)
@@ -214,7 +223,7 @@ def prepare_options(ctx):
                 for p in similar.values():
                     add(p, "similar")
                 station = {}
-                if group["sourceDepartment"]:
+                if station_name(group["sourceDepartment"]):
                     for origin in sorted(origins_allowed, key=str):
                         station.update(kitchens.get((scope, origin, group["sourceDepartment"]), {}))
                 if ctx["complete"] and len(station) == 1:

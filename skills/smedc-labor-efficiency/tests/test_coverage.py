@@ -58,6 +58,34 @@ def choice(data, proof=None, **options):
 
 
 class CoverageTests(unittest.TestCase):
+    def test_review_standalone_packaging_without_removing_boxed_food(self):
+        from attribution import investigate
+        def item(label):
+            return supported("pack", "assigned", departmentId=HOT, status="assigned",
+                             itemType="普通菜", sourceDepartment="包装", item=label)
+        for label, ok in (("打包盒（中号）", True), ("打包盒装炒饭", False)):
+            data = batch([], assigned=[item(label)])
+            group, = investigate(data)["groups"]
+            self.assertIs(group["feeReview"], ok)
+            entry = dict(groupId=group["groupId"], resultRef=BATCH, match="exclude",
+                         reason="独立包装耗材", counterexample="核实并非带包装的主菜")
+            if ok:
+                result = apply_decisions(data, [entry])
+                self.assertEqual(result["coverage"]["formal"]["sales"], 18)
+                self.assertEqual(result["coverage"]["excluded"]["sales"], 18)
+                self.assertEqual(result["coverage"]["verified"]["sales"], 0)
+            else:
+                with self.assertRaises(ValueError):
+                    apply_decisions(data, [entry])
+
+    def test_unset_station_does_not_supply_a_kitchen_witness(self):
+        from attribution import investigate
+        missing = dict(sourceDepartment="未设置出品部门", proofs=[])
+        data = batch([supported(item="新饼", channel="外卖甲", **missing)],
+                     assigned=[supported("base", "assigned", status="assigned", departmentId=HOT, **missing)])
+        group = next(g for g in investigate(data)["groups"] if g["channel"] == "外卖甲")
+        self.assertFalse(any(p["method"] == "kitchen" for p in group["options"]))
+
     def test_no_formal_sale_or_labor_row(self):
         data = batch([supported()], target=False)
         result = apply_decisions(data, [choice(data)])

@@ -91,6 +91,8 @@ python3 -B scripts/attribution.py "$PRIVATE/input.json" > "$PRIVATE/investigatio
 
 检查 `complete`，缺页或金额未知不能报全店覆盖。逐项核对 `groups`，按金额、频次和决策影响调查 [反例](methods.md#调查顺序与反例)。`options` 的 method 是搜索方式，direct 为本品菜单、目录或关系，exact 为同名，similar 为相近商品，kitchen 为同日单向档口。它们均需独立判断。查 `blockers`、`relationState`、`orderState` 与原行，不按第一个选项或最高覆盖机械选择。一个组若存在不同情况，回到逐行证据，不能整组照搬。
 
+逐组复核 `feeReview:true`，包括已正式归属但作为普通菜销售的包装耗材。核实原品项是独立包装、餐具或费用后，用 `exclude` 仅在试算中单列，保留正式归属。含盒装说明的菜品不可仅凭包装字样剔除。档口为空或显示未设置时，继续查授权菜单和同名商品，不能把缺省值当作同一个出品档口。
+
 在输入的 current 内增加 decisions 数组，以下仅示范结构。复制本批 resultRef、选定组的 groupId、选项的 departmentId 和成对的 kind、ref。引用同组每条可验证的支撑，不填金额、等级或资格。脚本会按各营业日还原引用，独立核查每行。同一部门的重复判断不重计，异向冲突留待核。
 
 ```json
