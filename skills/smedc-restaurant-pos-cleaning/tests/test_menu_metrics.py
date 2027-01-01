@@ -180,7 +180,7 @@ class MenuFacts(unittest.TestCase):
             snap["cards"].append(
                 {
                     "菜品SPU编码": "甲",
-                    "菜品SKU编码": sku,
+                    "菜品SKU编码": sku, "菜品名称": "甲", "菜品规格": spec,
                     "是否配置成本卡": "是",
                     "菜品是否删除": "否",
                     "合计成本(含税)": cost,

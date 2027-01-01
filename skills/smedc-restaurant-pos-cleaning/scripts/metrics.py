@@ -1,6 +1,7 @@
 """One deterministic ledger for products, structural margin, checks and baskets."""
 
 import hashlib
+import unicodedata
 from collections import Counter, defaultdict
 from decimal import ROUND_CEILING
 from decimal import Decimal as D
@@ -95,6 +96,132 @@ def summarize(rows):
 def one(rows, key):
     values = {r.get(key) for r in rows if r.get(key) not in ("", None, "--", "待确认", "未分类")}
     return next(iter(values)) if len(values) == 1 else None
+
+
+def menu_identity(row):
+    """Compare menu identities without folding case or losing code prefixes."""
+    def label(v):
+        return " ".join(unicodedata.normalize("NFKC", v or "").split())
+    spec = label(row.get("spec"))
+    return (row.get("spu") or "", row.get("sku"), label(row.get("menuName") or row.get("name")),
+            "" if spec in ("标准","标准规格","--") else spec)
+
+
+def add_net_sales(data, results):
+    """One place per receipt line. Identity controls assignment, units control quantities."""
+    groups = defaultdict(list)
+    by_sku = defaultdict(list)
+    for product in results["products"]:
+        by_sku[menu_identity(product)].append(product)
+    ledger = [r for r in data["items"] if r.get("netCategory")]
+    seen = set()
+    by_order = defaultdict(lambda: D(0))
+    rows = []
+    for r in ledger:
+        if r["ref"] in seen:
+            raise ValueError("净额明细重复")
+        seen.add(r["ref"])
+        by_order[order_key(r)] += r["income"]
+        if r["netCategory"] in ("fee", "other"):
+            continue
+        rows.append(r)
+        kind = r["netEvent"]
+        quantity = number(r["netQuantity"]) if r.get("unit") not in (None,"","--") else None
+        r["netQty"] = D(0) if kind == "赠送" else quantity
+        r["netRevenue"] = D(0) if kind == "赠送" else r["sales"]
+        r["netExpense"] = (number(r.get("periodLineCost", r["lineCost"]))
+                           if r["netCategory"] == "sku" and r["cost"] is not None else None)
+        if kind == "退款":
+            r.update(netQty=D(0), netExpense=D(0))
+        r["retainedExpense"] = D(0) if kind == "退菜" else r["netExpense"]
+        if r["netCategory"] == "pending":
+            continue
+        candidates = by_sku[menu_identity(r)]
+        exact = [p for p in candidates if p.get("unit") == r.get("unit")]
+        match = exact or candidates
+        # A missing unit cannot erase a known SKU amount. If the positive
+        # basket split that SKU, give the adjustment its own signed row.
+        if len(match) == 1:
+            key = match[0]["id"]
+        else:
+            key = ("adjustment",menu_identity(r),r.get("unit"))
+        groups[key].append(r)
+
+    def bridge(batch):
+        def amount(field, selected):
+            return total(selected, field) if all(r[field] is not None for r in selected) else None
+
+        same_unit = len({r.get("unit") for r in batch}) == 1 and batch[0].get("unit") not in ("","--",None)
+        sales = total(batch, "netRevenue")
+        income = total(batch, "income")
+        expense = amount("netExpense", batch)
+        retained = amount("retainedExpense", batch)
+        gifts = [r for r in batch if r["netEvent"] == "赠送"]
+        returns = [r for r in batch if r["netEvent"] == "退菜"]
+        returned = amount("netQty", returns)
+        gift_qty = [number(r.get("netQuantity")) for r in gifts]
+        return dict(
+            netQty=amount("netQty", batch) if same_unit else None,
+            netUnit=batch[0].get("unit") if same_unit else None,
+            returnQty=-returned if same_unit and returned is not None else None,
+            returnIncome=total(returns, "income"),
+            giftQty=sum(gift_qty, D(0)) if same_unit and None not in gift_qty else None,
+            giftIncome=total(gifts, "income"),
+            netRevenue=sales, netIncome=income, incomeAdjustment=income - sales,
+            netExpense=expense, netProfit=income - expense if expense is not None else None,
+            retainedExpense=retained, retainedProfit=income - retained if retained is not None else None,
+        )
+
+    results["netOnlyProducts"] = []
+    for p in results["products"]:
+        batch = groups.pop(p["id"], [])
+        if batch:
+            p.update(bridge(batch))
+            for r in batch:
+                r["netProduct"] = p["id"]
+    for key,batch in groups.items():
+        r = batch[0]
+        pid = "net:" + hashlib.sha256(repr(key).encode()).hexdigest()[:16]
+        results["netOnlyProducts"].append(dict(id=pid, label=r.get("menuName") or r["name"],
+            spu=r["spu"], sku=r["sku"], spec=r["spec"], unit=r.get("unit"), **bridge(batch)))
+        for entry in batch:
+            entry["netProduct"] = pid
+
+    summary = results["summary"]
+    summary.update(bridge(rows))
+    pending = [r for r in rows if r["netCategory"] == "pending"]
+    refunds = ("退菜","退款","退货","return")
+    summary["unassignedReturnIncome"] = total([r for r in pending if r["netEvent"] in refunds], "income")
+    summary["unassignedSaleIncome"] = total([r for r in pending if r["netEvent"] not in refunds], "income")
+    linked = sum((p.get("netIncome",D(0)) for p in results["products"]+results["netOnlyProducts"]),D(0))
+    if linked + summary["unassignedReturnIncome"] + summary["unassignedSaleIncome"] != summary["netIncome"]:
+        raise ValueError("商品与待归属品项净额不守恒")
+    summary["assignedIncome"] = linked
+    summary["feeIncome"] = total([r for r in ledger if r["netCategory"] == "fee"], "income")
+    summary["classifiedIncome"] = total([r for r in ledger if r["netCategory"] == "other"], "income")
+    summary["otherIncome"] = summary["feeIncome"] + summary["classifiedIncome"]
+    net_heads = [o for o in data["orders"] if o.get("netHead")]
+    receipt = (sum((number(o["dishIncome"]) for o in net_heads), D(0))
+               if net_heads and all(number(o.get("dishIncome")) is not None for o in net_heads) else None)
+    summary["orderIncome"] = receipt
+    summary["reconciliationDifference"] = (receipt - summary["netIncome"] - summary["otherIncome"]
+                                            if receipt is not None else None)
+    results["unreconciledOrders"] = []
+    for o in net_heads:
+        income = number(o.get("dishIncome"))
+        delta = income - by_order[order_key(o)] if income is not None else None
+        if delta != 0:
+            results["unreconciledOrders"].append(dict(day=o["day"],ref=o.get("ref"),difference=delta))
+    bad_refs = {item["ref"] for item in results["unreconciledOrders"]}
+    for r in ledger:
+        if r.get("orderRef") in bad_refs:
+            r["orderReconciliationGap"] = True
+    if not ledger:
+        for key in ("netIncome","netRevenue","netExpense","retainedExpense","incomeAdjustment"):
+            summary[key] = None
+    if results["unreconciledOrders"] or not ledger:
+        for product in [summary,*results["products"],*results["netOnlyProducts"]]:
+            product["netProfit"] = product["retainedProfit"] = None
 
 
 def aggregate(data, days):

@@ -171,7 +171,7 @@ def load_inputs(facts_path, answers_path=None, archive_control=False):
     if (
         not isinstance(scope, dict)
         or f.get("source") not in ("smedc", "pos")
-        or f.get("rulesVersion") != "menu-facts.v2"
+        or f.get("rulesVersion") not in {"menu-facts.v2", "menu-facts.v3"}
         or not f.get("fingerprint")
         or any(not f.get(k) or scope.get(k) != f[k] for k in fields)
         or any(receipt.get(k) != f.get(k) for k in (
@@ -296,7 +296,9 @@ def segment_actions(facts):
 def audit_card(facts, notes):
     s = facts["summary"]
     desc = (f"按 {facts.get('costDate') or '指定日期'} 的门店配方模拟历史销售" if facts.get("mode")=="simulation"
-            else "本轮 POS 资料" if facts.get("mode")=="pos" else "按营业日选取历史观测")
+            else "本轮 POS 资料" if facts.get("mode")=="pos"
+            else "按行分别选取最近的菜单和适用配方" if facts.get("menuAnalysisVersion")==3
+            else "按营业日选取历史观测")
     info = [
         facts.get("scope"), desc,
         f"原始品项 {num(s.get('rawRows'),0)} 行，入选 {num(s.get('rows'),0)} 行。"

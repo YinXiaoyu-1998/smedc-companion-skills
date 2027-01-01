@@ -249,10 +249,10 @@ Do not delete durable evidence before the user has the report. Do not use broad 
 
 ## 本地人效与驾驶舱
 
-用户要求人效时，先按当前登录调用 `query_workforce` 的 `{request:{action:"context"}}`，核对业务企业、正式门店及经营范围。单独分析用 `{request:{action:"labor_efficiency",enterpriseKey,storeIds,startDate,endDate,grain:"day",byDepartment:false}}`，按需要改用 `half_hour`、`hour`、`meal` 及部门分组。多页只沿服务返回的 nextCursor 继续，无权数据不推算。使用服务的 totals 与 rows 原值。人日、订单跨部门或时间段不能累加。整店营业额与报告的订单营业收入分开。比较前先核对版本、覆盖、未归属销售和工时、缺卡及订单差额。部分覆盖不做完整排名，空值不补零。工时全未知时人数与工时均显示“—”。部分已知时注明“已核实小计”，按 unknownPeople 列出未知人数及汇总人日。确认零值才显示 0。unassigned 为真时单列待归属，筛选部门时保留此行，沿用服务端合计和比率。
+用户要求人效时，先按当前登录调用 `query_workforce` 的 `{request:{action:"context"}}`，核对业务企业、正式门店及经营范围。官方 launcher 0.41.0 及以上兼容版、服务和工具发现均支持时，周月报与专项均用 `{request:{action:"labor_efficiency",version:2,enterpriseKey,storeIds,startDate,endDate,grain:"day",byDepartment:false}}`。仅支持旧汇总时省略 version，标明兼容版并单独解读，不与新版直接比较。按需要改用 `half_hour`、`hour`、`meal` 及部门分组。多页只沿服务返回的 nextCursor 继续，无权数据不推算。使用服务的 totals 与 rows 原值。比率的纳入范围分别取 rateBases.sales、rateBases.orders 中的 numerator 与 seconds 或 people。原始合计可含零工时销售，不能据此重算。人日、订单跨部门或时间段不能累加。整店营业额与报告的订单营业收入分开。比较前先核对版本、覆盖、未归属销售和工时、缺卡及订单差额。部分覆盖不做完整排名，空值不补零。工时全未知时人数与工时均显示“—”。部分已知时注明“已核实小计”，按 unknownPeople 列出未知人数及汇总人日。确认零值才显示 0。unassigned 为真时单列待归属，筛选部门时保留此行，沿用服务端合计和比率。
 
 仅在明确需要本机查看时为周、月驾驶舱增加此部分。
 
-1. 原 `build_query_plan.py` 传精确 `--store-names` 和 `--local-workforce-context CONTEXT_JSON`，可另传 `--labor-grain hour --labor-departments`。只取本期和人事、经营授权交集。未安装兼容 launcher、无权限或仅需原报告时省略这些人效选项。
+1. 原 `build_query_plan.py` 传精确 `--store-names` 和 `--local-workforce-context CONTEXT_JSON`，默认生成新版请求。只有发现仅支持旧汇总时才传 `--legacy-labor`，查询失败不自动降级。可另传 `--labor-grain hour --labor-departments`。只取本期和人事、经营授权交集。未安装兼容 launcher、无权限或仅需原报告时省略这些人效选项。
 2. 将计划 `labor.requests` 中每项的 input 原样交给官方 query_workforce。按 outputFile 保存 JSON 数组，每页为 `{"request":本页的input.request,"response":该页结果}`。后续页 request 加 cursor。每批至多 31 日、93 店日，批间不得平均比率或累加人日。调用失败不复用旧结果，保留缺项说明，使用新的私有目录生成原报告。
 3. 沿用原组装、周月生成及建议流程。在汇总和门店页展开「人效」核对来源、版本和缺口。交付本机用户前复核同一身份、企业、门店与原查询版本，收权或换账号后丢弃本次私有产物并按新范围重做。带人效的 HTML 仅本地查看。既有定时周报、群发、邮件和附件流程须从无此选项的原计划另行生成，正文与建议也不能带入人事内容。

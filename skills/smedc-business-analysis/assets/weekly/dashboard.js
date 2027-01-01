@@ -978,11 +978,11 @@
     const coverage = { complete: '完整', partial: '部分覆盖', unavailable: '不可算' };
     const warnings = {
       incomplete_punches: '缺卡', unassigned_hours: '工时待归属', unassigned_sales: '销售待归属',
-      unknown_hours: '实勤时长未知', missing_order_time: '订单缺时间', missing_business: '缺营业数据',
+      unknown_hours: '实勤时长未知', missing_order_time: '订单时段待核', missing_business: '缺营业数据',
       sales_mismatch: '销售未对平', unknown_meal_period: '餐段待核', zero_hours: '无有效工时',
       unverified_order: '订单待核', unmatched_delivery: '外卖未匹配', overlapping_meals: '餐段重叠',
       outside_business_window: '营业窗外', overlapping_window: '营业窗重叠', missing_amount: '金额缺失',
-      unknown_order: '订单未知', missing_attendance: '考勤缺失', missing_items: '缺品项销售',
+      excluded_sales: '销售已排除', pending_sales: '销售待核', unknown_order: '订单未知', missing_attendance: '考勤缺失', missing_items: '缺品项销售',
       no_located_activity: '无可定位时段', order_heads_unavailable: '无法核对订单范围',
       unknown_channel: '未知渠道', identity_pending: '员工身份待核', department_conflict: '部门冲突',
       allocation_conflict: '实际工作店待核', duration_difference: '核定与区间时长不一致',
@@ -998,24 +998,98 @@
       groups[0].byDepartment ? (r.departmentName ?? '待归属') :
       groups[0].filteredDepartments ? '所选部门小计' : '整店';
     const records = groups.flatMap((g) => g.rows.filter((r) => !store || r.store === store));
+    // Only summary rows enter this local dashboard. Drill to the service
+    // numerator and denominator without including an employee data cache.
+    const evidence = [];
+    const value = (row, field, label, text, scope) => {
+      if (!measured(row[field])) return '—';
+      const key = evidence.push({row, field, label, scope}) - 1;
+      return `<button class="px-labor-value" data-labor="${key}">${esc(text)}</button>`;
+    };
+    function rateInputs(row, n, field) {
+      const basis = row.rateBases?.[n];
+      const inputs = basis ? {[n]:basis.numerator, seconds:basis.seconds, people:basis.people, version:row.version} : row;
+      const byHour = field.endsWith('PerHour');
+      const divisor = byHour ? inputs.seconds : inputs.people;
+      // Older saved summaries may lack the subset used for a published rate.
+      if (!measured(inputs[n]) || !(divisor > 0) ||
+          Math.abs(inputs[n] * (byHour ? 3600 : 1) / divisor - row[field]) > 0.00500001) return null;
+      return inputs;
+    }
+    function explain(entry) {
+      const {row, field, label, scope} = entry;
+      const dialog = document.createElement('dialog');
+      dialog.className = 'px-dining-dialog';
+      dialog.setAttribute('aria-label', label);
+      const isHours = field === 'seconds' || field.endsWith('Seconds');
+      const byHour = field.endsWith('PerHour');
+      const byPerson = field.endsWith('PerPerson');
+      const n = field.startsWith('sales') ? 'sales' : 'orders';
+      const d = byHour ? 'seconds' : 'people';
+      const basis = row.rateBases?.[n];
+      const rate = byHour || byPerson;
+      const inputs = rate && rateInputs(row, n, field);
+      const cohort = rate && basis ? ' · 纳入 ' + basis.units + ' 项，排除 ' + basis.excludedUnits + ' 项' +
+        (basis.excludedReasons?.length ? '（' + basis.excludedReasons.map(k=>warnings[k] || k).join('、') + '）' : '') : '';
+      const formula = rate && !inputs ? '服务未提供可复算的纳入范围' : rate ?
+        value(inputs, n, n === 'sales' ? '纳入销售额（元）' : '纳入订单', inputs[n], scope+cohort) +
+        (byHour ? ' × 3,600 ÷ ' : ' ÷ ') +
+        value(inputs, d, byHour ? '纳入工时（秒）' : '纳入人数或人日', inputs[d], scope+cohort) + ' = ' + esc(row[field]) :
+        esc(row[field]) + (isHours ? ' 秒 ÷ 3,600 = ' + hours(row[field]) + ' 工时' : '');
+      dialog.innerHTML = `<div class="px-dining-header"><h2>${esc(label)}</h2><form method="dialog"><button type="submit" autofocus>返回</button></form></div>
+        <p>${esc(scope+cohort)}</p><p>${formula}</p><p class="px-small-note">${esc(row.version || '服务按完整查询单独汇总，同日跨店人次和涉及单量按原范围去重')}</p>`;
+      dialog.onclick = (event) => {
+        const button = event.target.closest('[data-labor]');
+        if (button) explain(evidence[Number(button.dataset.labor)]);
+      };
+      dialog.addEventListener('close', () => dialog.remove(), {once:true});
+      document.body.append(dialog);
+      dialog.showModal();
+    }
     const totals = groups.filter((g) => !store || g.stores.length === 1).map((g) => {
       const t = g.totals;
-      const label = g.stores.join('、') + ' · ' + coverage[t.coverage] + ' · 可用 ' + t.availableStoreDays + '/' + t.storeDays + ' 店日';
+      const range = g.startDate ? g.startDate + ' 至 ' + g.endDate + ' · ' : '';
+      const label = range + g.stores.join('、') + ' · ' + coverage[t.coverage] + ' · 可用 ' + t.availableStoreDays + '/' + t.storeDays + ' 店日';
       const note = attendanceLabel(t, g.warnings, '人日');
-      return `<h2>${esc(label)}${note ? ' · ' + note : ''}</h2>` + kpis([
-        ['每工时销售额', num(t.salesPerHour) + ' 元', num(t.sales) + ' 元销售额'],
-        ['每工时订单量', num(t.ordersPerHour) + ' 单', num(t.orders, 0) + ' 单'],
-        ['人均销售额', num(t.salesPerPerson) + ' 元', hours(t.seconds) + ' 工时'],
-        ['人均订单量', num(t.ordersPerPerson) + ' 单', num(t.people, 0) + ' 人日'],
-      ]) + (g.warnings.length ? `<p class="px-small-note">${issues(g.warnings)}</p>` : '');
+      const cards = [
+        ['每工时销售额', 'salesPerHour', '元', 'sales'],
+        ['每工时订单量', 'ordersPerHour', '单', 'orders'],
+        ['人均销售额', 'salesPerPerson', '元', 'sales'],
+        ['人均订单量', 'ordersPerPerson', '单', 'orders'],
+      ].map(([title, field, unit, n]) => {
+        const input = rateInputs(t, n, field);
+        const byHour = field.endsWith('PerHour');
+        const d = byHour ? 'seconds' : 'people';
+        const count = byHour ? hours(input?.seconds)+' 工时' : num(input?.people,0)+' 人日';
+        const base = input && measured(t[field]) ? '纳入 ' +
+          value(input,n,n==='sales'?'纳入销售额（元）':'纳入订单',num(input[n],n==='sales'?2:0)+' '+unit,label) + ' ÷ ' +
+          value(input,d,byHour?'纳入工时':'纳入人日',count,label) : '';
+        return `<div class="px-kpi"><span class="px-kpi-label">${title}</span>
+          <strong>${value(t,field,title,num(t[field])+' '+unit,label)}</strong>
+          <small>${base}</small></div>`;
+      });
+      const raw = t.rateBases ? ['sales','orders','seconds','people'].map((field, i) => {
+        const unit = ['元销售额','单','工时','人日'][i];
+        const amount = field === 'seconds' ? hours(t.seconds) : num(t[field],field==='sales'?2:0);
+        return value(t,field,'全日原始合计 · '+unit,amount+' '+unit,label);
+      }).join(' · ') : '';
+      return `<h2>${esc(label)}${note ? ' · ' + note : ''}</h2><div class="px-kpis">${cards.join('')}</div>
+        ${raw ? '<p class="px-small-note">全日原始合计 · '+raw+'</p>' : ''}`;
     }).join('');
     const path = store ? storeCrumbs(Number(index), ['人效']) : crumbs([['人效']]);
-    const hint = '整店日按营业额和核定工时统计，分时只计可定位的有效区间。部门和时段销售取品项明细。跨部门同单不可相加。“—”表示缺失或不可算。明细筛选不改变全日合计。';
+    const attribution = groups[0].version === 2 ? '新版独立归属。' : '兼容版汇总，归属口径取决于服务版本，请勿跨版本比较。';
+    const hint = attribution + '整店日按营业额和核定工时统计，分时只计可定位的有效区间。部门和时段销售取品项明细。跨部门同单不可相加。“—”表示缺失或不可算。明细筛选不改变全日合计。同一笔待定位销售可能涉及多个时段，提示金额与单数不可相加。';
     shell(`${path}${heading('人效 · 仅本地查看', (store || '授权门店') + ' · ' + dateRange('current', true))}
       ${totals}<p class="px-small-note">${hint}</p><div class="px-tools">
       <input id="labor-filter" aria-label="筛选人效明细" placeholder="门店、日期、部门或时段">
       <button type="button" id="labor-reset">清除筛选</button></div>
-      <div id="labor-cards"></div><div class="px-tools" id="labor-pages"></div>`);
+      <div id="labor-cards"></div><div class="px-tools" id="labor-pages"></div>
+      ${groups.some(g=>g.warnings.length) ? detail('待核事实',issues([...new Set(groups.flatMap(g=>g.warnings))])) : ''}`);
+    const fixedEntries = evidence.length;
+    document.getElementById('labor-cards').parentElement.addEventListener('click', event => {
+      const button = event.target.closest('[data-labor]');
+      if (button) explain(evidence[Number(button.dataset.labor)]);
+    });
     const memory = listStates.get(lastRoute) || { page: 0, query: '' };
     const input = document.getElementById('labor-filter');
     const pages = document.getElementById('labor-pages');
@@ -1025,21 +1099,39 @@
       listStates.set(lastRoute, { page, query: input.value });
       const matching = records.filter((r) => [r.store, r.day, department(r), r.bucket].some(
         (v) => String(v ?? '').includes(input.value.trim())));
-      const cards = matching.slice(page * 12, page * 12 + 12).map((r) => [
+      evidence.length = fixedEntries;
+      const cards = matching.slice(page * 12, page * 12 + 12).map((r) => {
+        const scope = [r.store, r.day, department(r), r.bucket === 'day' ? '全天' : r.bucket].join(' · ');
+        const cell = (field, name, text) => value(r, field, name, text, scope);
+        const gaps = ['sales', 'orders'].map(field => {
+          const status = r.metricCoverage?.[field];
+          if (!status || status.state === 'complete' || status.unlocated === 0) return '';
+          const label = (status.reasons.includes('missing_order_time') ? '待定位' : '待核') +
+            (field === 'sales' ? '销售额' : '单量');
+          const amount = status.unlocated;
+          if (amount == null) return label + '未知';
+          const text = num(amount,field === 'sales' ? 2 : 0) + (field === 'sales' ? ' 元' : ' 单');
+          return label + ' ' + value({amount,version:r.version}, 'amount', label, text, scope);
+        });
+        return [
         [esc(r.store), esc(r.day), esc(department(r)),
          r.bucket === 'day' ? '全天' : esc(r.bucket)].join(' · '),
-        [coverage[r.coverage], attendanceLabel(r, r.warnings)].filter(Boolean).join(' · '),
-        r.source === 'native' ? '自有' : '乐才', num(r.salesPerHour), num(r.ordersPerHour),
-        num(r.salesPerPerson), num(r.ordersPerPerson), num(r.sales), num(r.orders, 0),
+        [coverage[r.coverage], attendanceLabel(r, r.warnings), ...gaps].filter(Boolean).join(' · '),
+        r.source === 'native' ? '自有' : '乐才', cell('salesPerHour','元/工时',num(r.salesPerHour)), cell('ordersPerHour','单/工时',num(r.ordersPerHour)),
+        cell('salesPerPerson','元/人',num(r.salesPerPerson)), cell('ordersPerPerson','单/人',num(r.ordersPerPerson)),
+        cell('sales','销售额（元）',num(r.sales)), cell('orders','有效订单',num(r.orders, 0)),
         ...(r.warnings.includes('missing_attendance') ? Array(8).fill('—') : [
-          hours(r.seconds), num(r.people, 0), hours(r.plannedSeconds), hours(r.dueSeconds), hours(r.locatedSeconds),
-          hours(r.unlocatedSeconds), num(r.completePeople, 0), hours(r.unassignedSeconds)]),
-        num(r.unassignedSales), num(r.salesDifference),
-        num(r.orderDifference, 0), num(r.missingTimeOrders, 0), issues(r.warnings) || '—', esc(r.version)]);
+          cell('seconds','核实工时',hours(r.seconds)), cell('people','人数',num(r.people,0)), cell('plannedSeconds','计划工时',hours(r.plannedSeconds)),
+          cell('dueSeconds','应勤工时',hours(r.dueSeconds)), cell('locatedSeconds','已定位工时',hours(r.locatedSeconds)),
+          cell('unlocatedSeconds','未定位工时',hours(r.unlocatedSeconds)), cell('completePeople','完整卡对人数',num(r.completePeople,0)),
+          cell('unassignedSeconds','待归属工时',hours(r.unassignedSeconds))]),
+        cell('unassignedSales','待归属销售',num(r.unassignedSales)), cell('salesDifference','销售差额',num(r.salesDifference)),
+        cell('orderDifference','订单差额',num(r.orderDifference,0)), cell('missingTimeOrders','缺时刻订单',num(r.missingTimeOrders,0)), esc(r.version)];
+      });
       document.getElementById('labor-cards').innerHTML = !cards.length ? '<p role="status">没有匹配的明细</p>' :
         table(['营业日与范围', '覆盖', '来源', '元/工时', '单/工时', '元/人', '单/人', '销售额（元）', '有效订单',
           '工时', '人数', '计划工时', '应勤工时', '已定位工时', '未定位工时', '完整卡对人数', '待归属工时',
-          '待归属销售（元）', '销售差额（元）', '订单差额', '缺时刻订单', '待核项', '版本'], cards);
+          '待归属销售（元）', '销售差额（元）', '订单差额', '缺时刻订单', '版本'], cards);
       pages.hidden = matching.length <= 12;
       pages.innerHTML = `<button type="button" ${page ? '' : 'disabled'}>上一页</button>
         <span role="status">${page + 1} / ${Math.ceil(matching.length / 12)}</span>

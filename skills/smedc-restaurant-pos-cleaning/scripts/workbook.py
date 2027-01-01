@@ -208,7 +208,7 @@ def _write(book, data, facts):
         ["分析范围", facts.get("scope"), "每个业务日期与文本单号只计一次"],
         [
             "成本口径",
-            {"simulation": "按当前配方模拟", "observed": "按历史观测", "pos": "用户提供的资料"}.get(
+            {"simulation": "按当前配方模拟", "observed": "按逐行来源", "pos": "用户提供的资料"}.get(
                 facts["mode"], facts["mode"]
             ),
             "空白代表资料缺失或未核实，未按零成本计算",
@@ -604,7 +604,7 @@ def _write(book, data, facts):
     mode_value = facts.get("mode")
     cost_mode = {
         "simulation": "按当前配方模拟",
-        "observed": "按历史观测",
+        "observed": "按逐行来源",
         "pos": "用户提供的资料",
     }.get(mode_value, mode_value)
 
@@ -633,6 +633,7 @@ def _write(book, data, facts):
             item["product"],
             str(card.get("version") or _version(item) or ""),
             str(card.get("sourceRow") or ""),
+            card.get("reference"),
         )
         group = card_groups.setdefault(
             group_key, {"product": item["product"], "card": card, "items": []}
@@ -767,6 +768,12 @@ def _write(book, data, facts):
         "订单分类", "订单引用", "来源引用", "出品部门", "桌台区域", "用餐人数", "订单金额(元)",
         "用餐方式", "订单状态", "退单标识", "对账状态",
     ]
+    show_sources = mode_value == "observed" and data.get("schema") == 3
+    if show_sources:
+        sku_item_headers += [
+            "菜单来源", "菜单观测日", "菜单版本", "菜单引用", "配方来源", "配方观测日", "配方引用",
+            "含税合计", "加工份数", "销售换算", "行成本原值", "换算来源", "换算依据", "菜单菜名", "卡片菜名", "卡片规格",
+        ]
     sku_item_numeric = {
         "点菜行号", "销量", "单价", "成本", "销售金额(元)", "品项收入(元)", "退菜数量",
         "赠送数量", "用餐人数", "订单金额(元)",
@@ -775,6 +782,8 @@ def _write(book, data, facts):
     sku_item_rows = []
     for line_no, r in ordered_items:
         order = active[(r["day"], r["number"])]
+        card = _card_for(r) or {}
+        menu = (r.get("menuSource") or {}) if mode_value == "observed" else {}
         sku_item_rows.append([
             line_no,
             r["day"],
@@ -810,6 +819,14 @@ def _write(book, data, facts):
             order.get("refund"),
             order.get("status"),
         ])
+        if show_sources:
+            sku_item_rows[-1].extend([
+                menu.get("source"), menu.get("day"), menu.get("version"), menu.get("sourceRef"),
+                card.get("source"), card.get("day"), card.get("sourceRef"), card.get("total"), card.get("portions"),
+                (r.get("unitConversion") or {}).get("factor"), r.get("periodLineCost", r.get("lineCost")),
+                "本期换算" if "periodLineCost" in r else "正式换算" if r.get("conversion") else None,
+                (r.get("unitConversion") or {}).get("evidence"), r.get("menuName"), card.get("dishName"), card.get("spec"),
+            ])
     _trace_table(
         book, SKU_ITEMS, sku_item_headers, sku_item_rows, facts,
         numbers=sku_item_numbers,
@@ -857,6 +874,38 @@ def _write(book, data, facts):
         "来源入口",
     ]
     sku_numeric = {"销量", "售价（元）", "成本（元）", "品项行数", "关联订单数", "原料行数"}
+    net_fields = [
+        ("netQty", "净销量", "按原始单位"), ("returnQty", "退菜数量", "按原始单位"),
+        ("giftQty", "赠送数量", "按原始单位"), ("netRevenue", "净销售额", "元"),
+        ("incomeAdjustment", "折扣等收入调节", "元"), ("netIncome", "净收入", "元"),
+        ("netExpense", "退菜冲减后成本", "元"), ("netProfit", "退菜冲减成本时贡献", "元"),
+        ("retainedExpense", "退菜不退料时成本", "元"), ("retainedProfit", "退菜不退料时贡献", "元"),
+    ] if show_sources else []
+    net_anchors = {}
+    if net_fields:
+        net_headers = ["日期", "标准显示名", "菜品编码", "菜品SKU编码", "规格", "单位", "销售方式", "净销量",
+                       "实物数量（退菜负数）", "净销售额", "品项收入", "退菜冲减后成本", "退菜不退料时成本",
+                       "来源引用", "订单引用", "配方引用", "加工份数", "含税合计", "销售换算", "换算依据", "金额归类", "配方待核原因", "被拒候选引用"]
+        def net_details():
+            for r in items:
+                if r.get("netEvent"):
+                    card, conversion = r.get("storeCard") or {}, r.get("unitConversion") or {}
+                    net_anchors.setdefault(r.get("netProduct") or r["netCategory"], sheet_count[0])
+                    sheet_count[0] += 1
+                    yield [r["day"], r.get("label") or r["name"], r["spu"], r["sku"], r["spec"],
+                           r.get("unit"), r["netEvent"], r.get("netQty"), r["netQuantity"], r.get("netRevenue"),
+                           r["income"], r.get("netExpense"), r.get("retainedExpense"), r["ref"], r["orderRef"],
+                           card.get("sourceRef"), card.get("portions"), card.get("total"),
+                           conversion.get("factor"), conversion.get("evidence"),
+                           {"sku":"已核商品","pending":"待归属","fee":"明确费用","other":"其他已分类"}[r["netCategory"]],
+                           r.get("costStatus"), (r.get("rejectedCard") or {}).get("sourceRef")]
+        sheet_count = [4]
+        _trace_table(book, "净销售调节", net_headers, net_details(), facts,
+                     numbers={7,8,9,10,11,12,16,17,18}, widths=[16,32],
+                     note="净收入减对应配方成本为试算贡献。两种退菜假设均含赠品成本，实际退料需另核。")
+        for _, label, _ in net_fields:
+            sku_numeric.add(label)
+            sku_headers.append(label)
     sku_numbers = {i for i, h in enumerate(sku_headers) if h in sku_numeric}
     sku_rows = []
     for i, p in enumerate(products):
@@ -866,6 +915,7 @@ def _write(book, data, facts):
         order_row = order_first.get(pid)
         ing_row = ingredient_first.get(pid)
         src_row = source_first.get(pid)
+        net_row = net_anchors.get(pid)
         versions = sorted({str(_version(item)) for _, item in product_items if _version(item)})
         reasons = sorted({item.get("costReason") for _, item in product_items if item.get("costReason")})
         if summary_only:
@@ -904,6 +954,14 @@ def _write(book, data, facts):
             _Link("SKU订单", _loc(SKU_ORDERS, f"A{order_row}"), "该 SKU 的订单") if order_row else None,
             _Link("成本原料", _loc(INGREDIENTS, f"A{ing_row}"), "该 SKU 的成本原料") if ing_row else None,
             _Link("来源", _loc("来源版本", f"A{src_row}"), "该 SKU 的原始来源版本") if src_row else None,
+            *[_linked(p.get(k), "净销售调节", f"A{net_row}", label) if net_row else None for k,label,_ in net_fields],
+        ])
+    for p in facts.get("netOnlyProducts", []):
+        anchor = net_anchors[p["id"]]
+        sku_rows.append([
+            len(sku_rows)+1, p["label"], p["id"], p["spu"], p["sku"], p["spec"], p["unit"],
+            *([None]*7), "本期仅有调节行", *([None]*6),
+            *[_linked(p.get(k), "净销售调节", f"A{anchor}", label) for k,label,_ in net_fields],
         ])
     _trace_table(
         book, SKU_INDEX, sku_headers, sku_rows, facts,
@@ -949,6 +1007,13 @@ def _write(book, data, facts):
         ("avgTicket", "客单价", "元"),
         ("perPerson", "人均", "元"),
     ]
+    if net_fields:
+        summary_specs.extend([*net_fields, ("assignedIncome","已归属商品净收入","元"),
+            ("unassignedSaleIncome","待归属销售","元"), ("unassignedReturnIncome","待归属退菜及退款","元"),
+            ("feeIncome","明确费用","元"), ("classifiedIncome","其他已分类项目","元"),
+            ("reconciliationDifference","未解释差额","元"), ("orderIncome","订单菜品收入","元")])
+        summary_specs = [(k, "正价" + label if k in {"units","profit","itemIncome","cost"} else label, unit)
+                         for k,label,unit in summary_specs]
     shown_summary = False
     for key, label, unit in summary_specs:
         if key not in summary:
@@ -956,7 +1021,12 @@ def _write(book, data, facts):
         shown_summary = True
         value = summary.get(key)
         target = None
-        if key in {"orders", "people", "avgTicket", "perPerson"} and active:
+        if key in {"assignedIncome","unassignedSaleIncome","unassignedReturnIncome","feeIncome","classifiedIncome","reconciliationDifference"} and net_anchors:
+            group = {"unassignedSaleIncome":"pending","unassignedReturnIncome":"pending","feeIncome":"fee","classifiedIncome":"other"}.get(key)
+            target = ("净销售调节",f"A{net_anchors.get(group,4)}")
+        elif key in {k for k, _, _ in net_fields} and net_anchors:
+            target = ("净销售调节", "A4")
+        elif key in {"orders", "people", "avgTicket", "perPerson", "orderIncome", "otherIncome"} and active:
             target = ("订单事实", "A2")
         elif key in {"rows", "units"} and included_items:
             target = (SKU_ITEMS, "A4")
@@ -987,6 +1057,8 @@ def _write(book, data, facts):
             value = Decimal(format(_decimal(value), ".15g"))
         cell_value = _linked(value, *target, tooltip) if target else value
         hint = f"查看「{target[0]}」" if target else ("缺少计算依据" if value is None else "仅提供汇总")
+        if key in {"netProfit", "retainedProfit"} and value is not None:
+            hint = "净收入减对应假设下的配方成本，退料情况待核"
         if key == "profit" and value is not None:
             hint = "有成本的营业额减去覆盖成本"
         if key == "coverage" and value is not None:
