@@ -2944,6 +2944,7 @@ test("explicit same-window attendance retry preserves only confirmed business ev
   const resumed=await native.recoverRun(upgrade);
   assert.equal(resumed.runId,"next");
   assert.deepEqual(resumed.snapshot.window,window);
+  assert.equal(resumed.attendanceRetry.sourceRunId,"day");
   assert.deepEqual(calls,["start","resume","resume"]);
   running=false;
   summary.unresolved[0].nextStep="[attendance:file] retained";
@@ -3078,7 +3079,10 @@ test("daily selection ignores unsupported plans, deduplicates terminal windows a
   await create().finishDailyRun(step.session,{...dailySummary(0),status:"failed",
     unresolved:[{code:"WORKFLOW_SOURCE_UNAVAILABLE",nextStep:"核对原件"}]});
   status.expectedWindow={startDate:"2027-01-04",endDate:"2027-01-04"};
-  assert.equal((await create().nextDailyRun(input,step.batch)).done,true);
+  const stopped=await create().nextDailyRun(input,step.batch);
+  assert.equal(stopped.done,true);
+  assert.equal(stopped.windowChanged,true);
+  assert.equal(stopped.remainingDates.join(","),"2027-01-02,2027-01-03");
 });
 test("daily control, permission, binding, uncertain finish and lease failures stop the invocation",async()=>{
   const {input,create,status,calls,tools}=dailyInvocationFixture();
@@ -3114,4 +3118,135 @@ test("daily zero conflicts retain the incomplete evidence, never consent, and al
   assert.equal(result.zeroConflicts[0].conflictHash,"b".repeat(64));
   assert.equal(calls.filter(([kind])=>kind==="finish").length,2);
   assert.equal((await create().nextDailyRun(input,step.batch)).session.snapshot.window.endDate,"2027-01-02");
+});
+
+test("the server can prioritize yesterday, reuse all terminal outcomes and isolate part of a history date", async () => {
+  for (const result of ["partial", "failed", "needs_attention", "unknown", "succeeded"]) {
+    const {input,create,status,open,calls}=dailyInvocationFixture();
+    const day = status.dailyCatchUp.targetDate;
+    const target = open(day);
+    Object.assign(target, {finishedAt:new Date().toISOString(), status:result, summary:{...dailySummary(1),status:result}});
+    const old = open("2027-01-01");
+    Object.assign(old, {finishedAt:new Date().toISOString(), status:"succeeded", summary:dailySummary(0)});
+    Object.assign(status.dailyCatchUp, {prioritizeTarget:true, targetRunId:target.id, deferredDates:["2027-01-01"]});
+    const step = await create().nextDailyRun(input);
+    assert.ok(step.session.alreadyCompleted);
+    assert.equal(step.session.status, result);
+    assert.equal((await create().recoverRun({...input, window:status.expectedWindow})).runId,target.id);
+    assert.deepEqual(calls, []);
+    const next = await create().nextDailyRun(input,step.batch);
+    assert.equal(next.deferredDates[0],"2027-01-01");
+    assert.equal(next.session.snapshot.catchUp.remaining[0].storeNames.join(","),"B");
+    assert.deepEqual(calls,[["start","2027-01-01"]]);
+  }
+});
+
+test("yielded runs reconcile original jobs, keep observations and unknowns and release yesterday", async () => {
+  const {input,status,create,open,calls,actions,tools}=dailyInvocationFixture();
+  status.dailyCatchUp.prioritizeTarget=true;
+  const old = open("2027-01-01");
+  const observation = {dataset:"business",storeName:"B",date:"2027-01-01",status:"confirmed"};
+  old.summary={...dailySummary(0),phase:"running",status:"running",observations:[observation]};
+  old.yieldDaily=true;
+  for (const actionId of ["missing","done"])
+    actions.push({actionId,state:"unknown",runId:old.id,identity:{kind:"upload",dataset:"business"}});
+  const get=tools.mcp__smedc__record_workflow_action;
+  tools.mcp__smedc__record_workflow_action=async arg=>{
+    if (arg.operation.kind==="get") return get(arg);
+    assert.equal(arg.operation.kind,"resolve_unknown");
+    const {receipt}=arg.operation;
+    assert.equal(receipt.actionId,"done");
+    assert.equal(receipt.jobId,"original");
+    assert.equal(receipt.state,"confirmed");
+    Object.assign(actions[1],{state:"confirmed",receipt});
+    return {actions:[actions[1]]};
+  };
+  tools.mcp__smedc__query_jobs=async ({query})=>({jobs:query.actionId==="done" ?
+    [{result:"accepted",actionId:"done",job:{kind:"partition_import",id:"original",status:"published"}}] : [], nextCursor:null});
+  const step = await create().nextDailyRun(input);
+  assert.deepEqual(calls,[["resume",old.id]]);
+  const session=JSON.parse(JSON.stringify(step.session));
+  await assert.rejects(create().claim(session,{identity:{kind:"upload"}}),/stalled/);
+  await assert.rejects(create().deferStalledDaily({...session,yieldDaily:undefined}),/authority/);
+  const closed=await create().deferStalledDaily(session);
+  assert.equal(closed.status,"needs_attention");
+  assert.equal(closed.summary.cleanup,"retained");
+  assert.equal(closed.summary.unresolved[1].actionId,"missing");
+  assert.deepEqual(closed.summary.observations,[observation]);
+  assert.ok(closed.finishedAt);
+  assert.equal((await create().deferStalledDaily(session)).finishedAt,closed.finishedAt);
+  assert.equal((await create().nextDailyRun(input,step.batch)).session.snapshot.window.endDate,status.dailyCatchUp.targetDate);
+  assert.deepEqual(calls,[["resume",old.id],["finish",old.id],["start","2027-01-03"]]);
+});
+
+test("attendance retries resume before yesterday with or without legacy local state", async()=>{
+  for (const marked of [true,false]) {
+    const {input,status,create,open,calls,tools,actions}=dailyInvocationFixture();
+    status.configuration.lecai={stores:[{storeName:"A"}]};
+    tools.mcp__smedc__manage_workforce=async()=>assert.fail("no attendance write");
+    const original=open(status.dailyCatchUp.targetDate);
+    // get_workflow_status pages by random ID. Earlier runs can be on the first page.
+    original.startedAt="2027-01-04T02:00:00Z";
+    Object.assign(open(status.dailyCatchUp.targetDate), {startedAt:"2027-01-04T00:00:00Z",
+      finishedAt:"2027-01-04T01:00:00Z",status:"failed"});
+    const summary={...dailySummary(1),status:"partial",unresolved:[
+      {code:"WORKFLOW_SOURCE_UNAVAILABLE",nextStep:"[attendance:not_closed] 未收档"}]};
+    Object.assign(original,{finishedAt:new Date().toISOString(),userAccountId:"u",status:"partial",summary});
+    const retry=open(status.dailyCatchUp.targetDate);
+    retry.userAccountId="u";
+    if (marked) retry.snapshot.attendanceRetrySourceRunId=original.id;
+    status.expectedWindow={startDate:"2027-01-04",endDate:"2027-01-04"};
+    status.dailyCatchUp.targetDate="2027-01-04";
+    const step=await create().nextDailyRun(input);
+    assert.equal(step.session.attendanceRetry.sourceRunId,original.id);
+    assert.deepEqual(step.session.attendanceRetry.observations,summary.observations);
+    assert.deepEqual(calls,[["resume",retry.id]]);
+    await assert.rejects(create().claim(step.session,{identity:{kind:"upload"}}),/Attendance-only/);
+    const resumed=await create().nextDailyRun({...input,resume:step.session},step.batch);
+    assert.equal(resumed.session.attendanceRetry.sourceRunId,original.id);
+    actions.push({actionId:"alien",runId:retry.id,state:"unknown",identity:{kind:"upload"}});
+    await assert.rejects(create().nextDailyRun(input),/repurpose/);
+  }
+});
+
+test("persisted conflict after a lost response never resends the conflicting zero", async () => {
+  for (const restart of [false,true]) {
+    const {input,create,tools,calls,runs}=dailyInvocationFixture();
+    const step=await create().nextDailyRun(input);
+    const zero={dataset:"business",date:"2027-01-01",storeName:"B",status:"observed_zero",evidenceHash:"a".repeat(64)};
+    const summary={...dailySummary(0),observations:[zero]};
+    const manage=tools.mcp__smedc__manage_workflow_run;
+    let attempts=0;
+    tools.mcp__smedc__manage_workflow_run=async arg=>{
+      const result=await manage(arg);
+      if (arg.operation.summary?.observations[0]?.status==="observed_zero") {
+        attempts++;
+        runs[0].zeroConflicts=result.zeroConflicts;
+        throw new Error("transport lost after conflict");
+      }
+      return result;
+    };
+    if (restart) {
+      await assert.rejects(create().closeRun(step.session,summary),/transport lost/);
+      step.session=(await create().nextDailyRun(input,step.batch)).session;
+    }
+    const result=await create().finishDailyRun(step.session,restart ? step.session.summary : summary);
+    assert.equal(result.summary.observations[0].status,"incomplete");
+    assert.equal(result.summary.observations[0].evidenceHash,zero.evidenceHash);
+    assert.equal(result.status,"needs_attention");
+    assert.equal(attempts,1);
+    assert.equal(calls.filter(([kind])=>kind==="finish").length,2);
+  }
+});
+
+test("a rejected success closes as needs_attention only after verifying the original run",async()=>{
+  const {input,create,tools}=dailyInvocationFixture();
+  const step=await create().nextDailyRun(input);
+  const manage=tools.mcp__smedc__manage_workflow_run;
+  tools.mcp__smedc__manage_workflow_run=async arg=>arg.operation.summary?.status==="succeeded"
+    ? {ok:false,error:{code:"WORKFLOW_ACTION_UNKNOWN"}} : manage(arg);
+  const saved=await create().finishDailyRun(step.session,dailySummary(0));
+  assert.equal(saved.status,"needs_attention");
+  assert.equal(saved.summary.unresolved[0].code,"WORKFLOW_ACTION_UNKNOWN");
+  assert.ok(saved.finishedAt);
 });

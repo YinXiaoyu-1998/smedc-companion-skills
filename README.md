@@ -143,7 +143,7 @@ The core Skill has its own [replacement procedure](https://github.com/YinXiaoyu-
 
 ## Menu ingestion
 
-Workflow 1.5.0 supports standalone Goals and current-chat execution, including Persistent mode. With service capability 1.4.0 or later, the Codex [daily task](skills/smedc-workflows/references/invocation.md#每日定时逐轮追赶) resumes unfinished work, catches up missing days and processes yesterday. Update the existing task prompt and installation lock on the assigned computer.
+Workflow 1.5.0 supports standalone Goals and current-chat execution, including Persistent mode. With service capability 1.4.0 or later, the Codex [daily task](skills/smedc-workflows/references/invocation.md#每日定时逐轮追赶) resumes unfinished work and follows the central plan for yesterday and missing days. If recovery repeatedly stalls, it retains the evidence and gaps and prioritizes yesterday. Update the existing task prompt and installation lock on the assigned computer.
 
 The workflow uses LeCai service capability 1.3.2 or later and the approved launcher (0.40.0 or newer) against the manifest.
 Enable new datasets explicitly in the [existing daily workflow](skills/smedc-workflows/references/execution.md).

@@ -55,7 +55,12 @@ def plan(value):
     if kind == "meituan-daily-ingestion":
         from menu import daily_scopes, weekly_index, weekly_state
 
+        if run.get("yieldDaily"):
+            raise ValueError("Reconcile and defer this stalled daily run before planning work")
         retry = run.get("attendanceRetry")
+        if "attendanceRetrySourceRunId" in snapshot and (
+                not retry or retry.get("sourceRunId") != snapshot["attendanceRetrySourceRunId"]):
+            raise ValueError("Recover the original attendance-only session before planning work")
         if retry is not None:
             from attendance import scope_for
             if (not scope_for(snapshot) or not retry.get("sourceRunId") or retry["sourceRunId"] == run_id

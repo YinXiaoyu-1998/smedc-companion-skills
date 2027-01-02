@@ -74,6 +74,11 @@ class AttendanceWorkflow(unittest.TestCase):
         self.run["mode"] = "scheduled"
         self.run["snapshot"]["configuration"]["lecai"]["stores"][0]["fromDay"] = "2026-12-29"
         observations = [{"status": "confirmed", "dataset": "business", "storeName": "甲店", "date": "2027-01-03"}]
+        self.run["snapshot"]["attendanceRetrySourceRunId"] = "original"
+        with self.assertRaisesRegex(ValueError, "attendance-only"):
+            plan({"run": self.run, **self.live})
+        with self.assertRaisesRegex(ValueError, "stalled"):
+            plan({"run": {**self.run, "yieldDaily": True}, **self.live})
         self.run["attendanceRetry"] = {"sourceRunId": "original", "observations": observations,
                                        "observationsHash": digest(observations)}
         self.live["lecaiDiscovery"]["stores"][0]["departments"] = ["集团/甲店/小时工"]

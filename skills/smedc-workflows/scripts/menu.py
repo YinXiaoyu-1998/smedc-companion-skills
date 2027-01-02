@@ -69,6 +69,12 @@ def daily_scopes(snapshot):
     if (end < start or end >= execution or (refresh and not week)
             or (week and (week != monday(execution) or start != end or end != execution - timedelta(days=1)))):
         raise ValueError("Inconsistent frozen menu window")
+    reused = snapshot.get("reusedCouponStores", [])
+    if "reusedCouponStores" in snapshot and (
+            not week or refresh or "catchUp" in snapshot or "coupon_redemptions" not in selected
+            or not isinstance(reused, list) or not all(isinstance(store, str) for store in reused)
+            or len(set(reused)) != len(reused) or not set(reused).issubset(selected["coupon_redemptions"])):
+        raise ValueError("Invalid previous-day coupon receipts")
     integration = snapshot["integration"]
     accounts = {a["accountRef"]: a.get("sourceGroupName", a["sourceEnterpriseName"]) for a in integration["sourceAccounts"]
                 if a["product"] == "meituan_erp"}
@@ -93,7 +99,7 @@ def daily_scopes(snapshot):
             if dataset in WEEKLY:
                 scopes = [{**base, "weekStart": week, **({"refreshId": refresh} if refresh else {})}]
             else:
-                first = start - timedelta(days=1) if dataset == "coupon_redemptions" and week else start
+                first = start - timedelta(days=1) if dataset == "coupon_redemptions" and week and store not in reused else start
                 last = execution if dataset == "coupon_redemptions" and week else end
                 scopes = []
                 for offset in range((last - first).days + 1):
@@ -165,7 +171,9 @@ def intent(value, *, zero=False):
         if (dataset in WEEKLY or source["scope"] != expected or source.get("status") != "observed_zero"
                 or type(source.get("rowCount")) is not int or source["rowCount"] != 0
                 or source.get("filePath") or not re.fullmatch("[0-9a-f]{64}", source.get("evidenceHash",""))
-                or observed.date().isoformat() != run["snapshot"]["executionDate"]):
+                or observed.date().isoformat() < run["snapshot"]["executionDate"]
+                or (observed.date().isoformat() > run["snapshot"]["executionDate"]
+                    and (dataset not in {"item_sales", "coupon_redemptions"} or run.get("mode") != "scheduled"))):
             raise ValueError("A complete, matching zero-result query is required")
         proof = {"version":1, "rowCount":0, "complete":True, "accountRef":scope["accountRef"],
                  "sourceStoreName":scope["sourceStoreNames"][0], "observedAt":source["observedAt"],

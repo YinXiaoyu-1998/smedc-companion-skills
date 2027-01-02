@@ -140,7 +140,7 @@ cp -R /tmp/smedc-companion-skills/skills/smedc-reply-meituan-reviews ~/.agents/s
 
 ## 菜单来源验证
 
-工作流包 1.5.0 在 Codex 上支持独立 Goal 及当前聊天（含 Persistent）。服务能力 1.4.0 及以上时，[每日入库](skills/smedc-workflows/references/invocation.md#每日定时逐轮追赶)先恢复旧轮，再分日期补缺，最后处理昨日。请在指定电脑原地更新安装锁和定时提示词。
+工作流包 1.5.0 在 Codex 上支持独立 Goal 及当前聊天（含 Persistent）。服务能力 1.4.0 及以上时，[每日入库](skills/smedc-workflows/references/invocation.md#每日定时逐轮追赶)先恢复旧轮，再按中央计划处理昨日和历史缺日。旧轮反复没有进展时，保留证据和缺口，优先执行昨日。请在指定电脑原地更新安装锁和定时提示词。
 
 工作流包的乐才采集需要服务能力 1.3.2 或更新兼容版，以及已批准、满足最低版本的 launcher（0.40.0 或更新）。六项来源仅按明确配置加入[同一每日任务](skills/smedc-workflows/references/execution.md#菜单来源与每周检查)，旧任务不自动采集。升级前保留原安装锁和未决动作。回退时先暂停并核对在途回执，关闭新来源后再使用旧包。独立下载只取得原件。
 
