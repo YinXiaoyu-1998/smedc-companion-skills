@@ -84,7 +84,7 @@ pythonExecutable 先从实际 load_workspace_dependencies 取得并检查版本�
 ### 临时文件清理
 
 1. 新文件在采集或生成时按 [每日](execution.md#每日原件留存)、[评价](execution.md#评价原件留存) 或 [驾驶舱](execution.md#驾驶舱文件留存) 的规则分流。本轮可丢弃文件放进 `runRoot/temporary/`，逐项登记绝对路径和 SHA-256 至 temporary 外的本轮 `temporary-manifest.json`。原件、文件夹和报告的归属以实际工具返回及本轮登记为准。保留内容放在 temporary 外，执行进度只引用长期保留且已经核对的证据。
-2. 核验各业务的清理条件，完成原执行计划，再执行 `native.closeRun`。关轮后使用 `native.finishedCleanupProof(session)` 核对中央已结束、succeeded 且无本轮未解决动作，获取 30 秒有效的确认。partial、failed、unknown 或证据不足时保留临时文件，记录原因。此步骤使用完成轮的读取接口，无需续租或重开。
+2. 核验各业务的清理条件，按本轮实际结果收尾，每日定时调用 `native.finishDailyRun`，其余调用 `native.closeRun`。关轮后使用 `native.finishedCleanupProof(session)` 核对中央已结束、succeeded 且无本轮未解决动作，获取 30 秒有效的确认。partial、failed、unknown 或证据不足时保留临时文件，记录原因。此步骤使用完成轮的读取接口，无需续租或重开。
 3. 持本轮本机锁，将 `{runRoot,runId,workflowId,lockOwnerPath,centralProof,files}` 交给 `workflow.py cleanup-temporary --input INPUT`，其中 files 是关轮前确认仍存在的已登记项 `[{path,sha256}]`，保存为固定清理清单以便接续。脚本核对中央确认、归属、路径、摘要和进度引用，逐项删除并更新 `runRoot/temporary-cleanup-result.json`。成功后可移除本轮登记的空临时目录。中断后用原清单和新的中央读回接续本地清理，沿用同一轮 ID 并核对本地锁。清理失败不重放已完成的外部动作。
 
 可选聊天归档仅完全成功后使用原生 set_thread_archived；失败保留提示，不删除聊天文件或重跑业务。失败仍有宿主可见反馈。

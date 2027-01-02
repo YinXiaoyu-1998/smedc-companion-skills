@@ -309,6 +309,7 @@
     scheduledPreflight,
     "使用下方绑定的 workflowId，先调用 native.beginGoal({ workflowId, goalRequested: true })。本定时任务明确授权由该入口在提供独立 Goal 的宿主中创建或复用 Goal。",
     "不要直接调用 create_goal。返回 mode=current_chat 时在当前任务聊天继续，保存中央运行与本地执行检查点，不另建调度，也不声称已开启 Persistent。其他错误按实际原因处理。",
+    "仅每日入库按 references/invocation.md 的每日定时逐轮追赶执行。重复调用 native.nextDailyRun，落盘 batch，恢复未结束轮，再按中央计划逐日补缺，最后核对昨日。单日业务失败用 native.finishDailyRun 如实收尾，释放原锁后继续，直到 done 或全局阻塞。",
     scheduledMailPolicy,
   ].join("\n") + "\n\n";
 

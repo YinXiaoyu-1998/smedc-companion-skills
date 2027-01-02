@@ -10,7 +10,7 @@
 
 1. 核验安装锁和所选依赖，按 [runtime](runtime.md) 加载 native adapter。定时任务或已明确授权创建独立 Goal 的手动任务先调用 `native.beginGoal({ workflowId, goalRequested: true })`。返回 `mode: "goal"` 时复用或创建当前工作流的独立 Goal。宿主完全没有独立 Goal 工具时返回 `mode: "current_chat"`，直接在当前聊天按下列步骤执行。当前已由宿主启动 Persistent 的手动任务，以及普通手动任务，按用户授权直接执行。所有路径共用中央回执、本地原子检查点和恢复流程；中断后由当前宿主或用户在同一任务上下文接续。独立 Goal 的冲突、暂停、工具拒绝等错误保留并处理，新增调度须另有授权。
 2. 读取当前身份、配置、指定安装及当前权限。state.json 是本地缓存；缺失时用已核验安装锁、prompt 绑定和中央 installation/hostSnapshot 重建，先核对实际任务 ID、日程、模型和目录归属，不导入旧机路径。迁移回执和 unknown 动作仍从中央恢复；清空本地记录不等于清空业务历史。
-3. 调用 `native.recoverRun(input)`，先查中央未结束轮或已完成窗口，再决定是否开新轮。新轮由 `native.openRun` 在 `start` 前检查中央必需项。若返回 `WORKFLOW_READINESS_REFRESH_REQUIRED`，按错误的 `capabilities` 清单和 [安装检查定义](installation.md) 实做每一项，持久保存实际结果，再传 `input.refreshChecks = async (capabilities) => /* 读取这些项目的真实检查结果数组 */` 重试。检查记录按 `capability/status/checkedAt/nextStep` 保存，时间取实际验证时刻。适配器合并仍可复用的记录、登记 `record_checks` 并核对响应，再发送 `start`；失败或未验证项目保留准确缺项，不刷新旧结果的时间。美团历史补跑先对同一绑定调用 `native.ensureRunReadiness(input)`，再走 `prepare_backfill`，开轮仍会复核。传旧 state 的 resume 时会交叉核对中央归属，发现冲突先协调。保存返回的完整 session 和 snapshot，再按原规则持锁。
+3. Codex 每日定时和用户明确要求立即运行同一定时任务时执行[每日定时逐轮追赶](#每日定时逐轮追赶)。其他任务调用 `native.recoverRun(input)`，先查中央未结束轮或已完成窗口，再决定是否开新轮。新轮由 `native.openRun` 在 `start` 前检查中央必需项。若返回 `WORKFLOW_READINESS_REFRESH_REQUIRED`，按错误的 `capabilities` 清单和 [安装检查定义](installation.md) 实做每一项，持久保存实际结果，再传 `input.refreshChecks = async (capabilities) => /* 读取这些项目的真实检查结果数组 */` 重试。检查记录按 `capability/status/checkedAt/nextStep` 保存，时间取实际验证时刻。适配器合并仍可复用的记录、登记 `record_checks` 并核对响应，再发送 `start`；失败或未验证项目保留准确缺项，不刷新旧结果的时间。用户指定日期的手动美团历史补跑先对同一绑定调用 `native.ensureRunReadiness(input)`，再走 `prepare_backfill`，开轮仍会复核。传旧 state 的 resume 时会交叉核对中央归属，发现冲突先协调。保存返回的完整 session 和 snapshot，再按原规则持锁。
 4. 本地动作记录缺失时，先调用 `native.recoverActions(session, savePage)`。savePage 将每页保存到本轮专属 recovery-actions/page-N.json；helper 按中央 runActionRefs 分页发现全部状态的动作 ID，再用现有 get 读取完整最小回执，拒绝跨轮结果和缺页，仅返回计数摘要。用新包接续切换前的旧轮时，即使本机有缓存，也先核对原回执及动作标记。旧服务缺少该索引时明确停止依赖历史的写入，保留原轮，不把缺能力当成零历史。另按原流程核对全工作流的未知动作。已确认的动作复用回执，旧邮件只核对中央历史，其余 unknown/intent 先核对原 provider/job；恢复回执不会恢复已丢失的原件或报告，也不伪造采集覆盖。
 5. 从返回 session 生成本轮执行队列。`workflow.py execution-plan --input INPUT --output PLAN` 的 INPUT 是 `{run: session, progress: savedProgress}`；首次省略 progress。有 lecaiWindow 时按[同轮乐才规则](execution.md#每日任务中的乐才考勤)另传 attendanceActions、[新近读回](lecai.md)的 lecaiReady 与 lecaiDiscovery，以及可用的 attendanceManifest。每日菜单任务另传 `status`，取 `native.status({workflowId,runId})` 实际读回，按[菜单来源与每周检查](execution.md#菜单来源与每周检查)逐项处理。队列按冻结配置生成各数据集的独立入库阶段、每个评价来源身份和驾驶舱阶段。准备样本不会自动完成 collect。当前 `next` 是可执行的待办；某类来源阻塞时其他独立类／来源仍能出现。用已恢复回执及各业务技能的完整性检查重建可证明的阶段，证据不足的来源范围仍需重新只读采集；不因进度文件缺失重放已确认或未知的写入。
 
@@ -20,11 +20,11 @@
 
 ## 每日定时逐轮追赶
 
-仅 Codex 的每日定时入口用本节替代启动步骤 3 中的单次 `recoverRun`。一次触发共用一个 Goal，每个营业日独立开轮和收尾。用户明确授权的手动补跑、周刷新和[当天只补乐才](#当天只补乐才)仍走各自的入口。
+每次触发只用一个任务聊天。宿主提供独立 Goal 时各日共用它。每个营业日独立开轮和收尾。用户明确授权的手动补跑、周刷新和[当天只补乐才](#当天只补乐才)仍走各自的入口。
 
 1. 核对当天实际指定任务、官方绑定、原锁与归属。工作流包需 ≥1.5.0，实测 launcher 需 ≥0.40.0。用 `native.nextDailyRun(input, batch)` 取一步。input 传原有 workflowId、enterpriseKey、workflowType、installationId、packageVersion 及必要的 refreshChecks。首次省略 batch，接续时从本次触发的检查点读回。每步都把返回的 `{batch,session,done,deferredDates}` 原子保存到本次触发的专属路径，不能只存在宿主内存。不要带入已结束轮的 resume、手动 backfill 或乐才重试参数。
 2. 适配器每步先查中央完整历史，有未结束的定时轮就恢复其原 runId、窗口和快照。服务能力 ≥1.4.0 时允许同一绑定的 1.4.2 及后续兼容定时轮升级续跑。随后按最新 `get_workflow_status` 首页的 `dailyCatchUp.dates` 从早到晚逐日处理，最后正常处理 `expectedWindow` 的昨日。服务未给计划或版本不足只按原逻辑处理原轮及昨日，不从本地历史推算缺日。已尝试日期本次不再新开，跨上海午夜只收完原轮。单列 `deferredDates`，当日不再尝试这些历史日期。
-3. `done:true` 时交付各日结果与未决日期。否则先看 session。若 `alreadyCompleted:true`，核对并复用原回执，直接带返回的 batch 取下一步。其余轮次使用本轮独立目录、原有锁路径和 `workflow.py lock` 的 acquire，按启动步骤 4、5 核对原动作并生成执行队列。跨浏览器对话轮次继续当前 session，需恢复租约时带原 batch 和本轮 resume。仅在当前轮结束并释放本机锁后才切换日期。
+3. `done:true` 时交付各日结果与未决日期。先对照批次目标，跨午夜只收尾且仍有遗漏时明确列出未完成日期，交下一次触发重新核对。自动范围只限同一绑定和业务版本、连续启用的每日计划、最近 90 天的保留期。未覆盖的更早历史需明确授权。乐才按正常七日滚动复查，滑出七日的缺口单列。否则先看 session。若 `alreadyCompleted:true`，核对并复用原回执，直接带返回的 batch 取下一步。其余轮次使用本轮独立目录、原有锁路径和 `workflow.py lock` 的 acquire，按启动步骤 4、5 核对原动作并生成执行队列。跨浏览器对话轮次继续当前 session，需恢复租约时带原 batch 和本轮 resume。仅在当前轮结束并释放本机锁后才切换日期。
 4. 逐项核实原 Job 与动作，执行其余独立范围。单日来源失败、文件不全、零条冲突或结果未知时，保留原件和实际观测。已核实成功和有证据的零条照实登记。其余用准确的 incomplete、unreadable 或 no_source，不补造零值。未决动作列明原 actionId 和下一步。查不到可信终态时保留 intent／unknown，不能换键重发。失败和未知按实际结果选 failed、partial、needs_attention 或 unknown，使用 `phase:"finished"`、`cleanup:"retained"` 及非空 unresolved，不能以队列尚有阻塞为由遗留整轮。只剩乐才延期时使用下文的 partialSummary 和原 observations。
 5. 持久保存真实完整摘要，调用 `native.finishDailyRun(session, summary)`。它先核对原轮、动作回执和未决上传，再提交并读回。零条冲突按[菜单规则](execution.md#菜单来源与每周检查)保留已有分区和冲突证据，以待核对关轮。完成后保存返回的实际状态、摘要和 finishedAt，按[收尾](#收尾与下一轮)登记首轮验证、清理或保留文件、用原 runId 释放锁，带同一 batch 回到第 1 步。失败日期也必须完成这一步。不要每结束一个日期就完成 Goal。
 6. 暂停、收权、安装或绑定变化、丢失租约、锁归属不明、中央不可用时停止新增操作。开轮、关轮响应不明先查中央原 runId，不能证明已结束时保留原锁和检查点。没有可信回执不继续下一日。中央确认已关轮但本机中断，按下文原锁恢复流程完成收尾，不重发 finish。
@@ -68,13 +68,13 @@
 
 ## 收尾与下一轮
 
-`readyToSummarize=true` 只表示已保存本轮全部阶段证据。再核对中央动作及各业务技能的完成门槛，调用 closeRun 并读回 finishedAt/summary；随后登记真实 firstRunVerification，按 [临时文件清理](runtime.md#临时文件清理) 完成本地收尾，再释放本轮锁。清理受阻时保存待清理清单和原因，交付中央业务结果与清理状态。遇到无法继续的真实阻塞，保存原轮证据和剩余队列。
+`readyToSummarize=true` 只表示已保存本轮全部阶段证据。再核对中央动作及各业务技能的完成门槛，每日定时调用 finishDailyRun，其他任务调用 closeRun，读回 finishedAt/summary；随后登记真实 firstRunVerification，按 [临时文件清理](runtime.md#临时文件清理) 完成本地收尾，再释放本轮锁。清理受阻时保存待清理清单和原因，交付中央业务结果与清理状态。遇到无法继续的真实阻塞，保存原轮证据和剩余队列。
 
 本次目标范围内各轮均已核对、收尾和交付后，独立 Goal 通过 `native.completeGoal({ workflowId, goalRequested: true })` 核对当前 Goal 归属并设置 `complete`。仍需执行或核对的事项继续保留。阻塞或暂停时遵循宿主 `update_goal` 的条件，恢复由用户或宿主控制。当前聊天路径直接交付实际结果和接续位置，Persistent 的继续或结束由宿主管理。宿主中断后先读回中央和本地保存的状态。
 
 文件错误先按[原件复核步骤](execution.md#每日任务中的乐才考勤)处理。缺列需重导时只按下载技能的授权和防重条件办理。确认原件可恢复后，表头、合计、条数等确定性错误可按计划延期。缺文件、损坏、传输中、结果未知不适用。保留每个 fileGap 的本机原因、范围与原件。下一轮比对日期，单列滑出七天窗口仍未处理的店日，不能擅自扩大范围。
 
-每日任务已核完其他来源、只剩明确未收档、归属、日结覆盖或确定性文件校验待核的店日、关联组和待清理文件时，计划会给出 `readyForPartial:true`，此时 `readyToSummarize` 仍为 false。先重新读完中央动作，确认没有其他失败、待核或结果未知。保留本轮美团 observations，使用 `native.closeRun(session, {...plan.partialSummary, observations})`。不要更改返回的未决原因、partial 或 retained，不填不存在的 actionId。适配器核对已结束的同一轮与完整摘要。读回失败时保留本地锁，按原 runId 查回执，禁止重放 finish。
+每日任务已核完其他来源、只剩明确未收档、归属、日结覆盖或确定性文件校验待核的店日、关联组和待清理文件时，计划会给出 `readyForPartial:true`，此时 `readyToSummarize` 仍为 false。先重新读完中央动作，确认没有其他失败、待核或结果未知。保留本轮美团 observations，每日定时用 `native.finishDailyRun(session, {...plan.partialSummary, observations})`，当天只补乐才用原 closeRun。不要更改返回的未决原因、partial 或 retained，不填不存在的 actionId。适配器核对已结束的同一轮与完整摘要。读回失败时保留本地锁，按原 runId 查回执，禁止重放 finish。
 
 确认 finishedAt、partial、未决项和原安装一致后，保存摘要和待清理清单，登记实际首轮验证结果。保留原件及规范文件，不运行成功清理。用原 runId 和原锁路径执行 `workflow.py lock` 的 release，结束此轮。若关轮后本机中断仍有旧锁，启动下一轮前用锁中原 workflowId、runId 核对旧轮，确认原安装、本地持有者及已结束回执一致后，按原轮收尾并释放旧锁。没有证明时保留原锁。相同窗口恢复时复用已结束的部分结果。下一次正常定时触发按新冻结窗口复查仍在范围内的延期店日，不把上一轮的清单、完成记录或动作带入新轮。若有其他阻塞，沿用该阻塞原有的核对流程，不能套用收档延期。
 

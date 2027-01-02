@@ -143,7 +143,9 @@ The core Skill has its own [replacement procedure](https://github.com/YinXiaoyu-
 
 ## Menu ingestion
 
-Workflow 1.4.2 uses LeCai service capability 1.3.2 or later and the approved launcher (0.40.0 or newer) against the manifest.
+Workflow 1.5.0 supports standalone Goals and current-chat execution, including Persistent mode. With service capability 1.4.0 or later, the Codex [daily task](skills/smedc-workflows/references/invocation.md#每日定时逐轮追赶) resumes unfinished work, catches up missing days and processes yesterday. Update the existing task prompt and installation lock on the assigned computer.
+
+The workflow uses LeCai service capability 1.3.2 or later and the approved launcher (0.40.0 or newer) against the manifest.
 Enable new datasets explicitly in the [existing daily workflow](skills/smedc-workflows/references/execution.md).
 Standalone exports only download and verify files. Run `python3 tests/menu_fixture.py OUTPUT_DIR`
 in a fresh temporary directory to build the S0 originals and checksum manifest, then run

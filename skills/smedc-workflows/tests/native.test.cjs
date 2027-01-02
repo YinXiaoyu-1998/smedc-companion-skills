@@ -588,6 +588,7 @@ async function checkScheduledGoalMaintenance(workflowType) {
   );
   assert.match(actual.prompt, /不要直接调用 create_goal/);
   assert.match(actual.prompt, /mode=current_chat/);
+  assert.match(actual.prompt, /仅每日入库.*native\.nextDailyRun.*native\.finishDailyRun/);
   assert.equal(actual.prompt.match(/native\.beginGoal/g).length, 1);
   assert.match(actual.prompt, /自动任务禁用邮件/);
   assert.match(actual.prompt, /Use updated versioned workflow$/);

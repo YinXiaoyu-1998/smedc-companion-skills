@@ -11,7 +11,7 @@ description: 安装、检查、恢复、更新或换机迁移企业智脑（SMED
 
 1. 从本次请求和已有配置识别任务与操作。已选定任务不再要求重选，只在范围不清时询问。读 [manifest.json](manifest.json) 的版本、依赖与能力；仅安装选择的闭包。官方 launcher 的安装、更新和登录使用 `smedc-mcp`。新组织按核心技能的官方注册指引办理，已有组织的员工按开户流程接入。登录和设密由本人在官方页面完成。
 2. 安装或新电脑读 [安装与 Codex](references/installation.md)。以当前官方登录的 admin 读取中央现有配置和服务返回的设置入口，用户在“自动任务”页配置。整套升级或更新已安装的工作流走 [升级本机定时任务](references/installation.md#升级本机定时任务)，把同一原生任务更新到新版本锁，并回读宿主与中央登记。
-3. 定时运行与恢复先读 [定时运行入口](references/invocation.md)，由宿主 Goal、中央未结束轮恢复和本地执行队列推进；按 [运行封装](references/runtime.md) 与版本固定的 [业务执行](references/execution.md) 调用已有技能。实际工具适配在 `scripts/native-adapters.js`，本地确定性操作在 `scripts/workflow.py`；不要另写 HTTP、JSON-RPC、SMEDC 凭据或私有调度客户端。
+3. 定时运行与恢复先读 [定时运行入口](references/invocation.md)，按宿主能力使用独立 Goal 或当前聊天（含 Persistent）。每日定时及用户明确要求的同任务立即运行，按[逐轮追赶](references/invocation.md#每日定时逐轮追赶)保存批次、恢复旧轮、补齐缺日，最后核对昨日，不能只跑第一轮。按 [运行封装](references/runtime.md) 与版本固定的 [业务执行](references/execution.md) 调用已有技能。实际工具适配在 `scripts/native-adapters.js`，本地确定性操作在 `scripts/workflow.py`；不要另写 HTTP、JSON-RPC、SMEDC 凭据或私有调度客户端。
 4. 评价新稿、每日入库和驾驶舱的企微投递读 [企业微信](references/wecom.md)。自动任务按管理台保存的业务配置执行。评价按采集范围入库。仅开启自动回复的白名单门店可拟稿、按独立企微开关通知及自动发布，其他门店不提醒审批。独立人工发布仍按稿件版本和行范围审批。
 5. 三任务迁移、旧机丢失或接管读 [迁移](references/migration.md)。使用完整显式来源清单、哈希、来源字段去向和全部必要回执；不得只复制 prompt、扫描客户原件或省略超过 100 条的历史。
 

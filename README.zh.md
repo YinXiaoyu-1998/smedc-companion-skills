@@ -140,7 +140,9 @@ cp -R /tmp/smedc-companion-skills/skills/smedc-reply-meituan-reviews ~/.agents/s
 
 ## 菜单来源验证
 
-工作流包 1.4.2 的乐才采集需要服务能力 1.3.2 或更新兼容版，以及已批准、满足最低版本的 launcher（0.40.0 或更新）。六项来源仅按明确配置加入[同一每日任务](skills/smedc-workflows/references/execution.md#菜单来源与每周检查)，旧任务不自动采集。升级前保留原安装锁和未决动作。回退时先暂停并核对在途回执，关闭新来源后再使用旧包。独立下载只取得原件。
+工作流包 1.5.0 在 Codex 上支持独立 Goal 及当前聊天（含 Persistent）。服务能力 1.4.0 及以上时，[每日入库](skills/smedc-workflows/references/invocation.md#每日定时逐轮追赶)先恢复旧轮，再分日期补缺，最后处理昨日。请在指定电脑原地更新安装锁和定时提示词。
+
+工作流包的乐才采集需要服务能力 1.3.2 或更新兼容版，以及已批准、满足最低版本的 launcher（0.40.0 或更新）。六项来源仅按明确配置加入[同一每日任务](skills/smedc-workflows/references/execution.md#菜单来源与每周检查)，旧任务不自动采集。升级前保留原安装锁和未决动作。回退时先暂停并核对在途回执，关闭新来源后再使用旧包。独立下载只取得原件。
 
 用 `python3 tests/menu_fixture.py OUTPUT_DIR` 在空临时目录生成 S0 三份合成原件和带 SHA-256、独立期望值的 manifest.json。两单共 5 行、6 份、100 元，核销单独使用 009。时间和 ZIP 成员顺序固定，使用 Python 3.11+ 与 openpyxl 3.1.5。用 `python3 -m unittest discover -s tests -p test_menu_exports.py -v` 在临时安装中重放。五个独立下载目录各带同一份 scripts/workbook.py，修改时同步五份，回归检查逐字节一致。合成回放不代表真实美团或宿主登录验收。
 
