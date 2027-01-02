@@ -1,12 +1,14 @@
 # 定时运行入口
 
-安装／更新与业务运行分开。定时提示词明确授权由 native.beginGoal 创建或复用持久 Goal，并携带工作流绑定、固定包版本／源码修订、安装锁路径和专属 workspaceRoot。Goal 使用宿主 `get_goal/create_goal/update_goal` 生命周期；普通技能调用不自动创建 Goal。它让未完成工作能在同一聊天接续，不扩大权限，也不替代业务核验。宿主没有这些工具时，将该执行模式记为 unavailable，不创建另一个调度器。
+定时提示词保存工作流绑定、固定包版本／源码修订、安装锁路径和专属 workspaceRoot，并授权原生 Goal 生命周期。手动执行按用户明确授权的工作流和范围开始，只有用户明确要求独立 Goal 时才授权该生命周期。
 
-一次调度触发是一次 invocation，对应一个任务聊天及 Goal；同一 Goal 的后续对话轮次不是新的业务运行。中央 runId、窗口、动作身份及执行队列在这些轮次间保持不变。首次触发／换机／更新时执行准备检查。每次开新轮前对照中央状态检查有效期；同一 invocation 续轮重新核对身份、控制、指定安装和浏览器来源，复用仍适用的检查。
+一次调度触发对应一个任务聊天。旧版 Goal 使用宿主的 `get_goal/create_goal/update_goal` 或 `goals__` 前缀工具。在支持 Persistent 的 Codex 桌面模型上，用户输入 `/goal` 或 `/persistent` 可在当前对话启动 Persistent，工作在同一轮接续。以宿主显示的模式为准。[Codex 长任务文档](https://learn.chatgpt.com/docs/long-running-work)
+
+每次开业务轮前对照中央状态检查准备项有效期。续跑同一业务轮时保留中央 runId、冻结窗口、动作身份、本地锁及执行队列，重新核对身份、控制、指定安装和浏览器来源，复用仍适用的检查。首次触发、换机或更新时实际完成准备检查。
 
 ## 启动和恢复
 
-1. 核验安装锁和所选依赖，按 [runtime](runtime.md) 加载 native adapter。先调用 `native.beginGoal({ workflowId, goalRequested: true })`，由入口创建或复用 Goal。不要直接调用 create_goal。同一聊天续轮复用属于该工作流的 Goal。
+1. 核验安装锁和所选依赖，按 [runtime](runtime.md) 加载 native adapter。定时任务或已明确授权创建独立 Goal 的手动任务先调用 `native.beginGoal({ workflowId, goalRequested: true })`。返回 `mode: "goal"` 时复用或创建当前工作流的独立 Goal。宿主完全没有独立 Goal 工具时返回 `mode: "current_chat"`，直接在当前聊天按下列步骤执行。当前已由宿主启动 Persistent 的手动任务，以及普通手动任务，按用户授权直接执行。所有路径共用中央回执、本地原子检查点和恢复流程；中断后由当前宿主或用户在同一任务上下文接续。独立 Goal 的冲突、暂停、工具拒绝等错误保留并处理，新增调度须另有授权。
 2. 读取当前身份、配置、指定安装及当前权限。state.json 是本地缓存；缺失时用已核验安装锁、prompt 绑定和中央 installation/hostSnapshot 重建，先核对实际任务 ID、日程、模型和目录归属，不导入旧机路径。迁移回执和 unknown 动作仍从中央恢复；清空本地记录不等于清空业务历史。
 3. 调用 `native.recoverRun(input)`，先查中央未结束轮或已完成窗口，再决定是否开新轮。新轮由 `native.openRun` 在 `start` 前检查中央必需项。若返回 `WORKFLOW_READINESS_REFRESH_REQUIRED`，按错误的 `capabilities` 清单和 [安装检查定义](installation.md) 实做每一项，持久保存实际结果，再传 `input.refreshChecks = async (capabilities) => /* 读取这些项目的真实检查结果数组 */` 重试。检查记录按 `capability/status/checkedAt/nextStep` 保存，时间取实际验证时刻。适配器合并仍可复用的记录、登记 `record_checks` 并核对响应，再发送 `start`；失败或未验证项目保留准确缺项，不刷新旧结果的时间。美团历史补跑先对同一绑定调用 `native.ensureRunReadiness(input)`，再走 `prepare_backfill`，开轮仍会复核。传旧 state 的 resume 时会交叉核对中央归属，发现冲突先协调。保存返回的完整 session 和 snapshot，再按原规则持锁。
 4. 本地动作记录缺失时，先调用 `native.recoverActions(session, savePage)`。savePage 将每页保存到本轮专属 recovery-actions/page-N.json；helper 按中央 runActionRefs 分页发现全部状态的动作 ID，再用现有 get 读取完整最小回执，拒绝跨轮结果和缺页，仅返回计数摘要。用新包接续切换前的旧轮时，即使本机有缓存，也先核对原回执及动作标记。旧服务缺少该索引时明确停止依赖历史的写入，保留原轮，不把缺能力当成零历史。另按原流程核对全工作流的未知动作。已确认的动作复用回执，旧邮件只核对中央历史，其余 unknown/intent 先核对原 provider/job；恢复回执不会恢复已丢失的原件或报告，也不伪造采集覆盖。
@@ -55,7 +57,9 @@
 
 ## 收尾与下一轮
 
-`readyToSummarize=true` 只表示已保存全部阶段证据。再核对中央动作及各业务技能的完成门槛，调用 closeRun 并读回 finishedAt/summary；随后登记真实 firstRunVerification，按 [临时文件清理](runtime.md#临时文件清理) 完成本地收尾，再释放本轮锁。清理受阻时保存待清理清单和原因，交付中央业务结果与清理状态。遇到无法继续的真实阻塞，保存证据和剩余队列，按宿主 Goal 的阻塞规则处理；不要以另开新日期轮消解原轮。
+`readyToSummarize=true` 只表示已保存本轮全部阶段证据。再核对中央动作及各业务技能的完成门槛，调用 closeRun 并读回 finishedAt/summary；随后登记真实 firstRunVerification，按 [临时文件清理](runtime.md#临时文件清理) 完成本地收尾，再释放本轮锁。清理受阻时保存待清理清单和原因，交付中央业务结果与清理状态。遇到无法继续的真实阻塞，保存原轮证据和剩余队列。
+
+本次目标范围内各轮均已核对、收尾和交付后，独立 Goal 通过 `native.completeGoal({ workflowId, goalRequested: true })` 核对当前 Goal 归属并设置 `complete`。仍需执行或核对的事项继续保留。阻塞或暂停时遵循宿主 `update_goal` 的条件，恢复由用户或宿主控制。当前聊天路径直接交付实际结果和接续位置，Persistent 的继续或结束由宿主管理。宿主中断后先读回中央和本地保存的状态。
 
 文件错误先按[原件复核步骤](execution.md#每日任务中的乐才考勤)处理。缺列需重导时只按下载技能的授权和防重条件办理。确认原件可恢复后，表头、合计、条数等确定性错误可按计划延期。缺文件、损坏、传输中、结果未知不适用。保留每个 fileGap 的本机原因、范围与原件。下一轮比对日期，单列滑出七天窗口仍未处理的店日，不能擅自扩大范围。
 

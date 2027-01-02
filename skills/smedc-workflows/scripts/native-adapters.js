@@ -297,14 +297,27 @@
       });
     return JSON.parse(result.output);
   }
-  const scheduledGoalStartup = [
-    "核验安装锁和依赖，加载锁定版本的 smedc-workflows 定时运行入口及 native adapter。",
+  const scheduledPreflight = "核验安装锁和依赖，加载锁定版本的 smedc-workflows 定时运行入口及 native adapter。";
+  const scheduledMailPolicy = "自动任务禁用邮件，旧邮件动作只读核对中央历史。不检查或调用邮箱工具。按已保存的企微配置交接。";
+  const legacyScheduledGoalStartup = [
+    scheduledPreflight,
     "使用下方绑定的 workflowId，先调用 native.beginGoal({ workflowId, goalRequested: true })。本定时任务明确授权由该入口创建或复用持久 Goal。",
     "不要直接调用 create_goal。入口成功后再按定时运行流程核对中央运行并开始业务。",
-    "自动任务禁用邮件，旧邮件动作只读核对中央历史。不检查或调用邮箱工具。按已保存的企微配置交接。",
-    "",
-    "",
-  ].join("\n");
+    scheduledMailPolicy,
+  ].join("\n") + "\n\n";
+  const scheduledGoalStartup = [
+    scheduledPreflight,
+    "使用下方绑定的 workflowId，先调用 native.beginGoal({ workflowId, goalRequested: true })。本定时任务明确授权由该入口在提供独立 Goal 的宿主中创建或复用 Goal。",
+    "不要直接调用 create_goal。返回 mode=current_chat 时在当前任务聊天继续，保存中央运行与本地执行检查点，不另建调度，也不声称已开启 Persistent。其他错误按实际原因处理。",
+    scheduledMailPolicy,
+  ].join("\n") + "\n\n";
+
+  function scheduledPrompt(prompt) {
+    if (prompt.startsWith(scheduledGoalStartup)) return prompt;
+    if (prompt.startsWith(legacyScheduledGoalStartup))
+      prompt = prompt.slice(legacyScheduledGoalStartup.length);
+    return scheduledGoalStartup + prompt;
+  }
 
   async function install(input, journal, save) {
     if (input.platform !== "macos" || input.timezone !== "Asia/Shanghai")
@@ -348,9 +361,7 @@
       model: input.model,
       reasoningEffort: input.reasoningEffort,
       name: input.name,
-      prompt: input.prompt.startsWith(scheduledGoalStartup)
-        ? input.prompt
-        : scheduledGoalStartup + input.prompt,
+      prompt: scheduledPrompt(input.prompt),
       rrule: input.rrule,
       notificationPolicy: "failed_runs_only",
       status: "PAUSED",
@@ -1105,32 +1116,75 @@
       };
     return session;
   }
-  async function beginGoal(input) {
-    // The saved scheduled prompt must explicitly request a Goal. A skill invocation
-    // alone is not user authorization to create one.
+  function goalMarker(input) {
+    // A scheduled prompt or the user must explicitly authorize the Goal lifecycle.
     if (input.goalRequested !== true)
-      throw new Error("Explicit scheduled Goal request required");
-    if (!/^[A-Za-z0-9_-]{1,64}$/.test(input.workflowId))
+      throw new Error("Explicit Goal authorization required");
+    if (typeof input.workflowId !== "string" ||
+        !/^[A-Za-z0-9_-]{1,64}$/.test(input.workflowId))
       throw new Error("Stable workflow ID required");
-    const marker = "SMEDC workflow " + input.workflowId;
-    const current = await call("get_goal", {});
+    return "SMEDC workflow " + input.workflowId + ":";
+  }
+  function goalTool(name) {
+    return ["goals__" + name, name].find((candidate) =>
+      typeof tools[candidate] === "function");
+  }
+  async function callGoal(tool, input) {
+    if (!tool) throw new Error("Incomplete native Goal tool capability");
+    const result = await call(tool, input);
+    if (!Object.hasOwn(result, "goal") ||
+        (result.goal !== null &&
+          (typeof result.goal?.objective !== "string" ||
+            typeof result.goal?.status !== "string")))
+      throw new Error("Invalid native Goal response");
+    return result;
+  }
+  function requireGoalOwner(goal, marker) {
+    if (!goal?.objective.startsWith(marker))
+      throw new Error("A different Goal owns this chat or the original Goal is missing");
+  }
+  async function beginGoal(input) {
+    const marker = goalMarker(input);
+    const get = goalTool("get_goal");
+    const create = goalTool("create_goal");
+    const update = goalTool("update_goal");
+    if (!get && !create && !update) return { mode: "current_chat" };
+    const current = await callGoal(get, {});
     if (current.goal && current.goal.status !== "complete") {
-      if (!current.goal.objective.includes(marker + ":"))
-        throw new Error("A different active Goal already owns this chat");
+      requireGoalOwner(current.goal, marker);
       if (current.goal.status !== "active")
         throw new Error("Existing Goal requires user resumption");
-      return current;
+      return { ...current, mode: "goal" };
     }
-    return call("create_goal", {
+    if (!update) throw new Error("Incomplete native Goal tool capability");
+    const created = await callGoal(create, {
       objective:
         marker +
-        ": execute the installed workflow for its frozen window, " +
-        "resuming the central unfinished run if present. Complete the required source scopes, " +
+        " execute the installed workflow for this invocation. Resume any central unfinished " +
+        "run before new work and verify all authorized windows. For daily ingestion, " +
+        "include any catch-up dates authorized by the daily workflow policy. " +
+        "Complete the required source scopes, " +
         "verify SMEDC uploads/synchronization and authorized publication, verify any enabled " +
-        "WeCom handoff or delivery. Workflow email is disabled. Finish the " +
-        "central run with its actual outcome. Use the execution plan and original provider " +
+        "WeCom handoff or delivery. Workflow email is disabled. Read back the actual outcome " +
+        "of each central run and save the local end-of-run evidence. Use the execution plan and original provider " +
         "receipts to choose remaining work. Follow current workflow settings and reconcile unknown actions.",
     });
+    requireGoalOwner(created.goal, marker);
+    if (created.goal.status !== "active") throw new Error("New native Goal is not active");
+    return { ...created, mode: "goal" };
+  }
+  async function completeGoal(input) {
+    const marker = goalMarker(input);
+    const current = await callGoal(goalTool("get_goal"), {});
+    requireGoalOwner(current.goal, marker);
+    if (current.goal.status === "complete") return current;
+    if (current.goal.status !== "active")
+      throw new Error("Existing Goal requires user resumption");
+    const completed = await callGoal(goalTool("update_goal"), { status: "complete" });
+    requireGoalOwner(completed.goal, marker);
+    if (completed.goal.status !== "complete")
+      throw new Error("Native Goal completion unverified");
+    return completed;
   }
   async function recoverActions(session, savePage) {
     if (!session.workflowId || !session.runId || typeof savePage !== "function")
@@ -2909,6 +2963,7 @@
     openRun,
     recoverRun,
     beginGoal,
+    completeGoal,
     recoverActions,
     withLease,
     check,

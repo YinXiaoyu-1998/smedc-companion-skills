@@ -566,8 +566,17 @@ async function checkScheduledGoalMaintenance(workflowType) {
     timezone: "Asia/Shanghai",
   };
   await native.install(input, journal, async () => {});
+  const legacyPrompt = [
+    "核验安装锁和依赖，加载锁定版本的 smedc-workflows 定时运行入口及 native adapter。",
+    "使用下方绑定的 workflowId，先调用 native.beginGoal({ workflowId, goalRequested: true })。本定时任务明确授权由该入口创建或复用持久 Goal。",
+    "不要直接调用 create_goal。入口成功后再按定时运行流程核对中央运行并开始业务。",
+    "自动任务禁用邮件，旧邮件动作只读核对中央历史。不检查或调用邮箱工具。按已保存的企微配置交接。",
+    "",
+    "Use updated versioned workflow",
+  ].join("\n");
+  actual.prompt = legacyPrompt;
   await native.install(
-    { ...input, prompt: "Use updated versioned workflow", update: true },
+    { ...input, prompt: legacyPrompt, update: true },
     journal,
     async () => {},
   );
@@ -578,6 +587,8 @@ async function checkScheduledGoalMaintenance(workflowType) {
     actual.prompt.includes("native.beginGoal({ workflowId, goalRequested: true })"),
   );
   assert.match(actual.prompt, /不要直接调用 create_goal/);
+  assert.match(actual.prompt, /mode=current_chat/);
+  assert.equal(actual.prompt.match(/native\.beginGoal/g).length, 1);
   assert.match(actual.prompt, /自动任务禁用邮件/);
   assert.match(actual.prompt, /Use updated versioned workflow$/);
   const installedPrompt = actual.prompt;
@@ -589,6 +600,7 @@ async function checkScheduledGoalMaintenance(workflowType) {
   assert.equal(actual.prompt, installedPrompt);
   assert.equal(actual.rrule, hostTask.rrule);
   assert.equal(actual.model, hostTask.model);
+  assert.equal(actual.reasoningEffort, hostTask.reasoningEffort);
   assert.equal(journal.taskId, "task-new");
 }
 
@@ -976,26 +988,90 @@ test("cold recovery discovers an unfinished run on a later page instead of start
   assert.equal(operations.length, 2);
 });
 
-test("scheduled Goal uses the host lifecycle and reuses the active Goal after continuation", async () => {
-  let goal = null,
-    created = 0;
-  const native = factory()({
-    get_goal: async () => ({ goal }),
-    create_goal: async ({ objective }) => {
-      created++;
-      goal = { objective, status: "active" };
-      return { goal };
-    },
+const authorizedGoal = { workflowId: "flow", goalRequested: true };
+
+for (const prefix of ["", "goals__"]) {
+  test(`Goal uses ${prefix || "flat"} tools to start, resume and complete the original Goal`, async () => {
+    let goal = null;
+    let created = 0;
+    const updated = [];
+    const native = factory()({
+      [prefix + "get_goal"]: async () => ({ goal }),
+      [prefix + "create_goal"]: async ({ objective }) => {
+        created++;
+        goal = { objective, status: "active" };
+        return { goal };
+      },
+      [prefix + "update_goal"]: async ({ status }) => {
+        updated.push(status);
+        goal = { ...goal, status };
+        return { goal };
+      },
+    });
+    await assert.rejects(native.beginGoal({ workflowId: "flow" }), /Explicit/);
+    await assert.rejects(native.completeGoal({ workflowId: "flow" }), /Explicit/);
+    assert.equal((await native.beginGoal(authorizedGoal)).mode, "goal");
+    assert.equal((await native.beginGoal(authorizedGoal)).goal, goal);
+    assert.equal(created, 1);
+    assert.match(goal.objective, /For daily ingestion, include any catch-up dates authorized/);
+    assert.match(goal.objective, /Workflow email is disabled/);
+
+    const mismatched = { ...authorizedGoal, workflowId: "other" };
+    await assert.rejects(native.beginGoal(mismatched), /different Goal/);
+    await assert.rejects(native.completeGoal(mismatched), /different Goal/);
+    goal.status = "paused";
+    await assert.rejects(native.beginGoal(authorizedGoal), /user resumption/);
+    await assert.rejects(native.completeGoal(authorizedGoal), /user resumption/);
+    assert.equal(created, 1);
+    assert.deepEqual(updated, []);
+
+    goal.status = "active";
+    assert.equal((await native.completeGoal(authorizedGoal)).goal.status, "complete");
+    assert.equal((await native.completeGoal(authorizedGoal)).goal.status, "complete");
+    assert.deepEqual(updated, ["complete"]);
   });
+}
+
+test("Codex without independent Goal tools uses the current chat without creating an automation", async () => {
+  const native = factory()({
+    mcp__codex_app__automation_update: async () => assert.fail("unexpected automation"),
+  });
+  const current = await native.beginGoal(authorizedGoal);
+  assert.equal(current.mode, "current_chat");
+  assert.equal(current.goal, undefined);
   await assert.rejects(native.beginGoal({ workflowId: "flow" }), /Explicit/);
-  await native.beginGoal({ workflowId: "flow", goalRequested: true });
-  await native.beginGoal({ workflowId: "flow", goalRequested: true });
-  assert.equal(created, 1);
-  assert.match(goal.objective, /Workflow email is disabled/);
-  await assert.rejects(
-    native.beginGoal({ workflowId: "other", goalRequested: true }),
-    /different active/,
-  );
+  await assert.rejects(native.beginGoal({ goalRequested: true }), /Stable workflow ID/);
+  await assert.rejects(native.completeGoal(authorizedGoal), /Incomplete native Goal/);
+});
+
+test("a partially exposed or failing Goal toolset cannot fall back to current chat", async () => {
+  const incomplete = factory()({ create_goal: async () => assert.fail("unexpected Goal creation") });
+  await assert.rejects(incomplete.beginGoal(authorizedGoal), /Incomplete native Goal/);
+  const malformed = factory()({ goals__get_goal: async () => ({}) });
+  await assert.rejects(malformed.beginGoal(authorizedGoal), /Invalid native Goal response/);
+
+  const denied = factory()({
+    goals__get_goal: async () => ({ isError: true, structuredContent: { error: { code: "AUTH_REQUIRED" } } }),
+    get_goal: async () => assert.fail("unexpected Goal read through another alias"),
+  });
+  await assert.rejects(denied.beginGoal(authorizedGoal), /AUTH_REQUIRED/);
+
+  const timeout = factory()({
+    get_goal: async () => ({ goal: null }),
+    create_goal: async () => { throw new Error("Goal creation response timed out"); },
+    update_goal: async () => assert.fail("unexpected Goal update"),
+  });
+  await assert.rejects(timeout.beginGoal(authorizedGoal), /timed out/);
+});
+
+test("a workflow mention inside another Goal does not give it ownership", async () => {
+  const native = factory()({
+    get_goal: async () => ({
+      goal: { objective: "Another task. Mention SMEDC workflow flow: for reference", status: "active" },
+    }),
+  });
+  await assert.rejects(native.beginGoal(authorizedGoal), /different Goal/);
+  await assert.rejects(native.completeGoal(authorizedGoal), /different Goal/);
 });
 
 test("cold action recovery discovers terminal receipts without local action IDs and saves every page", async () => {

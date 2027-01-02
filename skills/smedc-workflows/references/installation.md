@@ -48,9 +48,11 @@ SMEDC 基础接入的专属 Node 运行时、批准的 Launcher 版本和启动�
 
 `input` 为 `workflowId/name/prompt/rrule/model/reasoningEffort/timezone/platform/projectId`。本地 projectId 来自 `list_projects`，不得沿用旧机项目 ID。新机也可传 `projectId:null`，但须先实际验证隔离工作目录并传 `workspace/workspaceVerified:true`；prompt 明确该绝对目录。回读必须是 `target.type:projectless`。中央快照 projectRef 的 `projectless` 只是描述，绝不把它传给实际 projectId。若宿主拒绝 projectless，选择现有本地项目或请用户在 Codex 添加目录。
 
+选择模型和推理档位时，以当前宿主的模型列表和原生 cron 接口共同支持的值为准。桌面聊天可选择的 Persistent 档位需由实际 cron 接口支持后才能用于定时任务。更新原任务时保留实际读回的模型和档位；运行模式以当前任务聊天中宿主实际提供的能力为准。
+
 一个工作流一个实际任务。分发包不提供全企业统一的默认运行时间。新安装按这台电脑通常保持开机的时段提出建议，取得用户对具体时间表的确认后再安装；未确认时保持待配置，不创建猜测日程。迁移和更新从原宿主实际读回日程，原样保留 RRULE，并核对预期发生时间；多个非整点时刻须正确保留组合，不扩成额外次数。时间只在 Codex 修改，修改后读回并 record_host；不另建中央调度。
 
-传给 native.install 的提示词提供工作流 ID、enterpriseKey、installationId、锁定包版本／Git commit、安装锁路径和本机专属工作路径。安装器给每日入库、评价处理和企业全景驾驶舱统一加上启动顺序，并读回完整提示词。agent 先核验安装锁和依赖，再调用 native.beginGoal，由该入口创建或复用持久 Goal。驾驶舱定时任务的展示名使用「企业全景驾驶舱（自然周）」。实际执行及完成后的临时文件清理由锁定版本的 [invocation](invocation.md) 接管。门店、品牌策略和历史记录从工作流配置与回执读取。安装锁保存在专属安装目录，避免引用一次性修复目录；清空运行缓存仍须保留包／依赖锁。
+传给 native.install 的提示词提供工作流 ID、enterpriseKey、installationId、锁定包版本／Git commit、安装锁路径和本机专属工作路径。安装器给每日入库、评价处理和企业全景驾驶舱统一加上启动顺序，并读回完整提示词。agent 先核验安装锁和依赖，再调用 native.beginGoal，由该入口使用宿主提供的独立 Goal 生命周期或在当前任务聊天继续。驾驶舱定时任务的展示名使用「企业全景驾驶舱（自然周）」。实际执行及完成后的临时文件清理由锁定版本的 [invocation](invocation.md) 接管。门店、品牌策略和历史记录从工作流配置与回执读取。安装锁保存在专属安装目录，避免引用一次性修复目录；清空运行缓存仍须保留包／依赖锁。
 
 `journal` 在首次创建前经 `save` 原子落盘。未知创建结果留 createPending；按本轮返回 ID 精确恢复，或在用户可见宿主中定位本次创建记录，不能重试制造重复。保存 readback hostSnapshot 到中央 `record_host`。缺项继续保存 PAUSED 任务；准备就绪后按中央配置确认、指定安装／接管、启用状态及宿主原生 update 的顺序激活。实际激活仍需读回，不把 register 当启用。
 
