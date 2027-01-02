@@ -992,7 +992,7 @@
     const marker = session.snapshot.attendanceRetrySourceRunId;
     // Before the marker was persisted, only a matching attendance deferral
     // followed by a run with no business actions can be a retry.
-    if (marker && !source && session.yieldDaily === true) return session;
+    if (marker && session.yieldDaily === true) return session;
     if (!source?.finishedAt || source.status !== "partial" || source.mode !== "scheduled" ||
         !source.snapshot?.lecaiWindow || !source.snapshot.configuration?.lecai?.stores?.length ||
         !sameAttendanceBinding(source, current) || !sameAttendanceBinding(session, current) ||
@@ -1240,6 +1240,10 @@
       throw new Error(
         "Resume requires original package version " + pinnedVersion,
       );
+    // The service revalidates readiness on a cross-version resume too.
+    // The original checks can be stale after a multi-day interruption.
+    if (resumeDaily && pinnedVersion !== input.packageVersion)
+      await ensureRunReadiness({ ...input, minimumLauncherVersion: current.capability.minimumLauncherVersion });
     const session = await openRun({
       ...input,
       ...(run
@@ -2818,9 +2822,9 @@
         !Array.isArray(outcome.unresolved) ||
         !["succeeded", "failed", "partial", "needs_attention", "unknown"].includes(outcome.status) ||
         (outcome.status !== "succeeded" && (!outcome.unresolved.length || outcome.cleanup !== "retained")) ||
-        outcome.unresolved.some(issue => !["WORKFLOW_ACTION_UNKNOWN", "WORKFLOW_SOURCE_UNAVAILABLE",
-          "WORKFLOW_SOURCE_MAPPING_CONFLICT", "ORDER_SCOPE_CONFLICT", "ORDER_SCOPE_REQUIRED"].includes(issue.code)) ||
-        outcome.observations.some(item => item.zeroSource?.confirmConflictHash))
+        (!stalled && outcome.unresolved.some(issue => !["WORKFLOW_ACTION_UNKNOWN", "WORKFLOW_SOURCE_UNAVAILABLE",
+          "WORKFLOW_SOURCE_MAPPING_CONFLICT", "ORDER_SCOPE_CONFLICT", "ORDER_SCOPE_REQUIRED"].includes(issue.code))) ||
+        (!stalled && outcome.observations.some(item => item.zeroSource?.confirmConflictHash)))
       throw new Error("Reconcile daily outcome, lease and authority before finishing");
     const { catchUp, window } = session.snapshot;
     if (catchUp && outcome.observations.some(o => o.date !== window.endDate ||
@@ -2836,7 +2840,10 @@
         if (identity?.kind === "upload" && identity.dataset !== "dish_catalog") {
           const link = await findUploadJob(session, actionId);
           const job = link?.job;
-          if (["published", "applied", "failed", "rejected", "cancelled", "expired"].includes(job?.status)) {
+          // A receipt conflict refers to a different, previously applied ledger
+          // import. Never attest it as this upload and never hold later days.
+          if (link?.result !== "receipt_conflict" &&
+              ["published", "applied", "failed", "rejected", "cancelled", "expired"].includes(job?.status)) {
             if (!stalled || link.result !== "accepted" || !job.id ||
                 !["partition_import", "row_import"].includes(job.kind))
               throw new Error("Record the original terminal upload receipt before finishing");

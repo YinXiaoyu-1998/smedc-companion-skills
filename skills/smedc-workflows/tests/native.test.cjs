@@ -3148,7 +3148,7 @@ test("yielded runs reconcile original jobs, keep observations and unknowns and r
   const observation = {dataset:"business",storeName:"B",date:"2027-01-01",status:"confirmed"};
   old.summary={...dailySummary(0),phase:"running",status:"running",observations:[observation]};
   old.yieldDaily=true;
-  for (const actionId of ["missing","done"])
+  for (const actionId of ["missing","done","conflicting"])
     actions.push({actionId,state:"unknown",runId:old.id,identity:{kind:"upload",dataset:"business"}});
   const get=tools.mcp__smedc__record_workflow_action;
   tools.mcp__smedc__record_workflow_action=async arg=>{
@@ -3162,7 +3162,9 @@ test("yielded runs reconcile original jobs, keep observations and unknowns and r
     return {actions:[actions[1]]};
   };
   tools.mcp__smedc__query_jobs=async ({query})=>({jobs:query.actionId==="done" ?
-    [{result:"accepted",actionId:"done",job:{kind:"partition_import",id:"original",status:"published"}}] : [], nextCursor:null});
+    [{result:"accepted",actionId:"done",job:{kind:"partition_import",id:"original",status:"published"}}] :
+    query.actionId==="conflicting"?[{result:"receipt_conflict",actionId:"conflicting",
+      job:{kind:"row_import",id:"previous",status:"applied"}}]:[], nextCursor:null});
   const step = await create().nextDailyRun(input);
   assert.deepEqual(calls,[["resume",old.id]]);
   const session=JSON.parse(JSON.stringify(step.session));
@@ -3172,6 +3174,7 @@ test("yielded runs reconcile original jobs, keep observations and unknowns and r
   assert.equal(closed.status,"needs_attention");
   assert.equal(closed.summary.cleanup,"retained");
   assert.equal(closed.summary.unresolved[1].actionId,"missing");
+  assert.equal(closed.summary.unresolved[2].actionId,"conflicting");
   assert.deepEqual(closed.summary.observations,[observation]);
   assert.ok(closed.finishedAt);
   assert.equal((await create().deferStalledDaily(session)).finishedAt,closed.finishedAt);
@@ -3249,4 +3252,17 @@ test("a rejected success closes as needs_attention only after verifying the orig
   assert.equal(saved.status,"needs_attention");
   assert.equal(saved.summary.unresolved[0].code,"WORKFLOW_ACTION_UNKNOWN");
   assert.ok(saved.finishedAt);
+});
+
+test("upgrading a stranded daily run requests fresh checks before the old lease", async () => {
+  const {input,open,tools,create,calls}=dailyInvocationFixture();
+  open("2027-01-01","1.4.2");
+  const read=tools.mcp__smedc__get_workflow_status;
+  tools.mcp__smedc__get_workflow_status=async args=>{
+    const result=await read(args);
+    result.installations[0].readinessChecks[0].checkedAt="2020-01-01T00:00:00Z";
+    return result;
+  };
+  await assert.rejects(create().nextDailyRun(input),/WORKFLOW_READINESS_REFRESH_REQUIRED/);
+  assert.deepEqual(calls,[]);
 });
