@@ -4,6 +4,10 @@
 
 ## 每日美团入库
 
+历史定时轮有 `snapshot.catchUp` 时，只按 `catchUp.remaining` 的数据集及各自的门店清单执行。队列、浏览器筛选、原件核验、上传意图及摘要使用同一份缩小后的 scope。配置中已完成的门店不再采集，不把子集替换成全店。仅取冻结单日的完整数据，券核销不前推、不采当日尾段，跳过周资料、刷新和乐才。昨日正常轮仍按原计划处理周检和滚动七日乐才。`snapshot.reusedCouponStores` 内的门店已在本执行日完成前日全天券核销，队列仅略过该项，昨日全天、当日尾段、其他门店及隔日复查照常核对。
+
+定时旧轮跨日恢复时，仅完整日品项销售、全天券核销允许使用原执行日之后的真实观测（含 observed_zero）。绑定原运行、来源账号、门店和业务日，保留实际 observedAt。临时核销和周资料沿用原时刻限制，证据缺失记入缺口。按逐店逐日已发布范围核实成功，上传声明的门店名单不能证明所有门店都已入库。
+
 仅处理 snapshot.configuration.datasets 中明确启用的报表，各类独立检查／恢复。来源产品为 meituan_erp，核对 sourceAccounts 中账号、集团／品牌与企业的显式对应，以及每个来源店稳定 ID／精确全名。只读匹配和排除原因；新增未映射店列为 needs_configuration，不自动扩大范围。
 
 - business：`smedc-download-meituan-business-data`。
@@ -51,7 +55,7 @@ ID 时，可用已知导入类型与原 ID 重建同一引用。仅有当前工�
 | cost_cards | `smedc-download-meituan-cost-cards` | 每周按 hqAccountRef 对应总部取完整配方，行导入 applied 后核对周检 |
 
 1. 先恢复未结束轮及原动作。用 `get_workflow_status({workflowId,runId})` 的新读回作为 `workflow.py execution-plan` 的 `status` 输入，和 `run`、可选 `progress` 一起传入。按上海实际执行日 executionDate 与本周周一 weekStart 检查 weeklyUpdates。周一优先，漏跑在本周下次运行补做。总部不按门店数展开。换机、新店或配置变化后仍按来源、账号、范围和周一核对。confirmed 不重做，pending 仅核对原动作，due 和明确 failed 才采集。缺少读回不新增周动作。旧轮跨日后不得把今天的菜单或当前尾段补到昨天，未决先查回执。保留遗漏范围，结束原轮后新轮按真实时刻检查。
-2. 查询和下载执行各入口 SKILL.md。从任务的 sourceStoreNames 取来源店名，正式店名 storeNames 用于中央动作；若映射后不同，保留原件里的来源名。每份运行 `scripts/verify.py`，保存原件、筛选和 JSON。observed_zero 使用同一轮的 `{run,status,scopeId,verified}` 运行 `workflow.py menu-zero`，把返回的 observation 原样放入本轮摘要，不上传空表。zeroSource 绑定实际账号、来源店、筛选、上海查询时刻和零行证据。尾段只覆盖当日截止前。若返回 needs_attention 与 zeroConflicts，保留原件和查询证据，不关轮、不清理。先复核原正数来源、日期与查询。只有负责人明确核定完整零条可替代该版本时，才在原 observation.zeroSource 增加对应的 confirmConflictHash，值来自同范围冲突回执，原 evidenceHash 和查询信息不变。禁止自动回填冲突摘要。历史补采仅按原授权的完整日期，不额外前推或收集周资料。用户明确要求单次周刷新时，用 `manage_workflow_run` 的 prepare_backfill、昨日窗口与 refreshWeekly=true，确认预览后启动 backfill；保留返回的 refreshId，只检查该刷新范围，不抵消普通周检。
+2. 查询和下载执行各入口 SKILL.md。从任务的 sourceStoreNames 取来源店名，正式店名 storeNames 用于中央动作；若映射后不同，保留原件里的来源名。每份运行 `scripts/verify.py`，保存原件、筛选和 JSON。observed_zero 使用同一轮的 `{run,status,scopeId,verified}` 运行 `workflow.py menu-zero`，把返回的 observation 原样放入本轮摘要，不上传空表。zeroSource 绑定实际账号、来源店、筛选、上海查询时刻和零行证据。尾段只覆盖当日截止前。若返回 needs_attention 与 zeroConflicts，保留原件和查询证据。丢回包先通过 native.readSummary 读原轮及其 zeroConflicts，复用中央保存的整份 observations，禁止重发原冲突零条。Codex 每日定时通过 `native.finishDailyRun` 核对中央 incomplete 观测、保留 evidenceHash 和未决原因，以 needs_attention 结束，继续无关日期。服务明确拒绝零观测但未指明冲突行时，保留本次未提交的零观测为 incomplete。不能自动确认冲突。其他入口按原流程保留待核对轮，不清理。先复核原正数来源、日期与查询。只有负责人明确核定完整零条可替代该版本时，才在原 observation.zeroSource 增加对应的 confirmConflictHash，值来自同范围冲突回执，原 evidenceHash 和查询信息不变。禁止自动回填冲突摘要。历史补采仅按原授权的完整日期，不额外前推或收集周资料。用户明确要求单次周刷新时，用 `manage_workflow_run` 的 prepare_backfill、昨日窗口与 refreshWeekly=true，确认预览后启动 backfill；保留返回的 refreshId，只检查该刷新范围，不抵消普通周检。
 3. 对核验成功的非空原件调用 `workflow.py menu-intent`。输入 `{run,status,scopeId,verified}`，scopeId 取任务 id 去掉末尾斜线及阶段名，verified 是本份校验 JSON。重新核对原件哈希与周状态后保存返回的 prepared。Codex 调用 `native.submitMenu(session,enterpriseName,prepared)`，仅传已核验的业务企业名。该入口执行 claim、租约和派发前复查。WorkBuddy 用相同 prepared.intent，经原生工具按相同步骤取得许可，将 enterpriseName 和当前 workflowAction 绑定加到 prepared.args 后提交。目录只用 `upsert_dish_catalog` 的 workbookPath，禁止删除与任意行写入；其余只用 `upload_structured_dataset`。集团成本卡 `cost_cards` 不传日期。门店成本卡 `store_cost_cards` 单独勾选，用一个来源店名、实际观测日、含明确未配置行的全部明细数和 `all_store_cost_cards` 提交。原文件名必须保留完整店名和观测月日，不用集团原件替代。日期分区原件的 menuSource 绑定真实检查时刻、行数、范围及筛选，不按页面日期推测采集时刻。
 4. 持久保存 jobRef 和 actionId。Codex 使用 `native.reconcileMenu(session,prepared.intent)`。两宿主均先通过 `record_workflow_action` 的 get 读原动作，结果未知、失租、超时或接管时不重发。分区与成本卡按原动作查关联 Job，若已带 published 或 applied 的发布证明则直接登记 service_status，其他情况再核对 import_receipt 终态。目录由服务核对分批并确认。仅当原轮目录仍为 intent 或 unknown，且当天仍获准续传时，复核原件哈希后用 `native.resumeCatalog(session,enterpriseName,prepared)` 沿用同一动作与原件；已处理批次仅核对摘要，不能另建动作或重传其他未决来源。明确失败的周检沿用原 actionId，重新 claim 后只续传服务允许的部分。工作流控制、权限、指定设备或租约不符时停止新派发。每次重新读取 weeklyUpdates，检查成功与内容变化分别报告。
 5. 按逐文件哈希和本轮 confirmed 回执清理，换机后只处理有本机归属证据的文件。保留无法核对的原件。失败只阻塞该项，其他来源继续。资料首次观察前、漏周、归档冲突与生效时间不明单列，不把当前版本复制到过去。来源成功不代表关联数据已齐。

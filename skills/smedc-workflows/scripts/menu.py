@@ -26,12 +26,38 @@ def monday(day):
     return (day - timedelta(days=day.weekday())).isoformat()
 
 
+def daily_selection(snapshot):
+    """Use only the server's frozen missing store sets. Never widen malformed input."""
+    config = snapshot["configuration"]
+    if "catchUp" not in snapshot:
+        return {dataset: config["storeNames"] for dataset in config["datasets"]}
+    from attendance import compatible
+    plan = snapshot["catchUp"]
+    target = date.fromisoformat(plan["targetDate"])
+    window = snapshot["window"]
+    if (not compatible(snapshot.get("workflowPackageVersion"), (1, 5, 0))
+            or window["startDate"] != window["endDate"] or date.fromisoformat(window["endDate"]) >= target
+            or any(key in snapshot for key in ("weekStart", "refreshId", "lecaiWindow"))
+            or ("executionDate" in snapshot and date.fromisoformat(snapshot["executionDate"]) != target + timedelta(days=1))
+            or not isinstance(plan["remaining"], list) or not plan["remaining"]):
+        raise ValueError("Invalid daily catch-up window")
+    selected = {}
+    for entry in plan["remaining"]:
+        dataset, stores = entry["dataset"], entry["storeNames"]
+        if (dataset not in config["datasets"] or dataset in WEEKLY or dataset in selected
+                or not isinstance(stores, list) or not stores or len(stores) != len(set(stores))
+                or not set(stores).issubset(config["storeNames"])):
+            raise ValueError("Invalid daily catch-up scope")
+        selected[dataset] = stores
+    return selected
+
+
 def daily_scopes(snapshot):
     config = snapshot["configuration"]
-    selected = config["datasets"]
+    selected = daily_selection(snapshot)
     if not MENU.intersection(selected):
-        for dataset in selected:
-            yield dataset, {"dataset": dataset, "storeNames": config["storeNames"], "window": snapshot["window"]}
+        for dataset, stores in selected.items():
+            yield dataset, {"dataset": dataset, "storeNames": stores, "window": snapshot["window"]}
         return
     from attendance import compatible
     if config.get("menuVersion") != 1 or not compatible(snapshot["workflowPackageVersion"], (1, 1, 0)):
@@ -43,6 +69,12 @@ def daily_scopes(snapshot):
     if (end < start or end >= execution or (refresh and not week)
             or (week and (week != monday(execution) or start != end or end != execution - timedelta(days=1)))):
         raise ValueError("Inconsistent frozen menu window")
+    reused = snapshot.get("reusedCouponStores", [])
+    if "reusedCouponStores" in snapshot and (
+            not week or refresh or "catchUp" in snapshot or "coupon_redemptions" not in selected
+            or not isinstance(reused, list) or not all(isinstance(store, str) for store in reused)
+            or len(set(reused)) != len(reused) or not set(reused).issubset(selected["coupon_redemptions"])):
+        raise ValueError("Invalid previous-day coupon receipts")
     integration = snapshot["integration"]
     accounts = {a["accountRef"]: a.get("sourceGroupName", a["sourceEnterpriseName"]) for a in integration["sourceAccounts"]
                 if a["product"] == "meituan_erp"}
@@ -50,13 +82,13 @@ def daily_scopes(snapshot):
     for mapping in integration["storeMappings"]:
         if mapping["source"]["product"] == "meituan_erp":
             mappings[mapping["storeName"]].append(mapping["source"])
-    for dataset in selected:
+    for dataset, stores in selected.items():
         if (refresh and dataset not in WEEKLY) or (not week and dataset in WEEKLY):
             continue
         if dataset not in MENU:
-            yield dataset, {"dataset": dataset, "storeNames": config["storeNames"], "window": snapshot["window"]}
+            yield dataset, {"dataset": dataset, "storeNames": stores, "window": snapshot["window"]}
             continue
-        for store in ([None] if dataset in HQ else config["storeNames"]):
+        for store in ([None] if dataset in HQ else stores):
             if store is not None and len(mappings[store]) != 1:
                 raise ValueError("Exact and unique ERP store mapping required")
             source = mappings[store][0] if store is not None else None
@@ -67,7 +99,7 @@ def daily_scopes(snapshot):
             if dataset in WEEKLY:
                 scopes = [{**base, "weekStart": week, **({"refreshId": refresh} if refresh else {})}]
             else:
-                first = start - timedelta(days=1) if dataset == "coupon_redemptions" and week else start
+                first = start - timedelta(days=1) if dataset == "coupon_redemptions" and week and store not in reused else start
                 last = execution if dataset == "coupon_redemptions" and week else end
                 scopes = []
                 for offset in range((last - first).days + 1):
@@ -139,7 +171,9 @@ def intent(value, *, zero=False):
         if (dataset in WEEKLY or source["scope"] != expected or source.get("status") != "observed_zero"
                 or type(source.get("rowCount")) is not int or source["rowCount"] != 0
                 or source.get("filePath") or not re.fullmatch("[0-9a-f]{64}", source.get("evidenceHash",""))
-                or observed.date().isoformat() != run["snapshot"]["executionDate"]):
+                or observed.date().isoformat() < run["snapshot"]["executionDate"]
+                or (observed.date().isoformat() > run["snapshot"]["executionDate"]
+                    and (dataset not in {"item_sales", "coupon_redemptions"} or run.get("mode") != "scheduled"))):
             raise ValueError("A complete, matching zero-result query is required")
         proof = {"version":1, "rowCount":0, "complete":True, "accountRef":scope["accountRef"],
                  "sourceStoreName":scope["sourceStoreNames"][0], "observedAt":source["observedAt"],

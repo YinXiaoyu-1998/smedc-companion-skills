@@ -43,6 +43,78 @@ def collect(value):
 
 
 class MenuTests(unittest.TestCase):
+    def test_daily_catch_up_uses_only_missing_store_dataset_pairs_and_single_full_day(self):
+        value = frozen(("A", "B"), yesterday="2026-12-11")
+        snapshot = value["run"]["snapshot"]
+        del snapshot["weekStart"]
+        snapshot["workflowPackageVersion"] = "1.5.0"
+        snapshot["configuration"]["datasets"].extend(["business", "dishes"])
+        snapshot["configuration"]["lecai"] = {"stores": [{"storeName": "A"}]}
+        catch_up = snapshot["catchUp"] = {"targetDate": "2026-12-14", "remaining": [
+            {"dataset": "business", "storeNames": ["A"]},
+            {"dataset": "coupon_redemptions", "storeNames": ["B"]},
+        ]}
+        scopes = collect(value)
+        self.assertEqual([(s["dataset"], s["storeNames"]) for s in scopes], [
+            ("business", ["A"]), ("coupon_redemptions", ["B"])])
+        self.assertTrue(all(s["window"] == snapshot["window"] for s in scopes))
+        self.assertEqual(scopes[1]["sourceStoreNames"], ["B"])
+        self.assertFalse(any(t["id"].startswith("attendance/") for t in plan(value)["tasks"]))
+        self.assertEqual(snapshot["configuration"]["storeNames"], ["A", "B"])
+        for bad in [[], [{"dataset": "business", "storeNames": ["C"]}],
+                    [{"dataset": "dish_catalog", "storeNames": ["A"]}],
+                    [{"dataset": "takeaway_orders", "storeNames": ["A"]}]]:
+            catch_up["remaining"] = bad
+            with self.assertRaisesRegex(ValueError, "daily catch-up"):
+                plan(value)
+        catch_up["remaining"] = [{"dataset": "business", "storeNames": ["B"]}]
+        self.assertEqual(collect(value), [{"dataset": "business", "storeNames": ["B"], "window": snapshot["window"]}])
+        snapshot["lecaiWindow"] = snapshot["window"]
+        with self.assertRaisesRegex(ValueError, "daily catch-up"):
+            plan(value)
+
+    def test_same_execution_reuses_only_received_previous_day_coupons(self):
+        value = frozen(("A", "B"))
+        snapshot = value["run"]["snapshot"]
+        snapshot.update(workflowPackageVersion="1.5.0", reusedCouponStores=["A"])
+        def coupons():
+            return [(s["storeNames"][0], s["window"]["endDate"]) for s in collect(value)
+                    if s["dataset"].startswith("coupon_redemptions")]
+        self.assertEqual(coupons(), [("A", "2026-12-14"), ("A", "2026-12-15"),
+                                     ("B", "2026-12-13"), ("B", "2026-12-14"), ("B", "2026-12-15")])
+        for bad in (["C"], ["A", "A"], "A"):
+            snapshot["reusedCouponStores"] = bad
+            with self.assertRaisesRegex(ValueError, "coupon receipts"):
+                collect(value)
+        del snapshot["reusedCouponStores"]
+        self.assertIn(("A", "2026-12-13"), coupons())
+
+    def test_late_zero_only_for_scheduled_full_days(self):
+        value = frozen()
+        value["run"]["mode"] = "scheduled"
+        for dataset, filters in [("item_sales", "all_items_sales_and_returns_unsplit"),
+                                 ("coupon_redemptions", "all_coupon_events"),
+                                 ("coupon_redemptions_partial", "all_coupon_events")]:
+            task = next(t for t in plan(value)["tasks"] if t["scope"]["dataset"] == dataset)
+            scope = task["scope"]
+            expected = {"storeNames": ["A"], "accountRef": "erp", "group": "Demo",
+                        "date": scope["window"]["endDate"], "dataset": dataset.removesuffix("_partial"),
+                        "filters": filters}
+            if dataset.startswith("coupon"):
+                expected["partial"] = dataset.endswith("_partial")
+            source = {"observedAt": "2026-12-17T06:00:00+08:00", "evidenceHash": "f" * 64,
+                      "rowCount": 0, "status": "observed_zero", "scope": expected}
+            value.update(verified=source, scopeId=task["id"].rsplit("/", 1)[0])
+            if dataset.endswith("_partial"):
+                with self.assertRaisesRegex(ValueError, "cutoff"):
+                    intent(value, zero=True)
+            else:
+                result = intent(value, zero=True)
+                self.assertEqual(result["zeroSource"]["observedAt"], source["observedAt"])
+                self.assertEqual(result["date"], expected["date"])
+                with self.assertRaises(ValueError):
+                    intent({**value, "run": {**value["run"], "mode": "backfill"}}, zero=True)
+
     def test_zero_is_bound_to_actual_scope_without_acknowledging_conflicts(self):
         value=frozen()
         mapping=value["run"]["snapshot"]["integration"]["storeMappings"][0]
