@@ -18,6 +18,17 @@
 
 若原轮尚未结束，恢复的 session 带回已接管的 `wecomHandoff` 和 `weeklyArtifactHash`。只核对原件、企微交接和本机留存，不重新生成或重复提交。当前窗口已结束且有有效服务端接管回执的轮次，即使配置版本发生变化也不重开。仍在投递或待核对时返回 `alreadyCompleted:true`、`serverDeliveryPending:true` 与 `wecomHandoff`，不再另开同窗口运行。服务端确认后状态才会变成 `succeeded`；宿主不要为等待确认而轮询或重做已交接的报告。
 
+## 每日定时逐轮追赶
+
+仅 Codex 的每日定时入口用本节替代启动步骤 3 中的单次 `recoverRun`。一次触发共用一个 Goal，每个营业日独立开轮和收尾。用户明确授权的手动补跑、周刷新和[当天只补乐才](#当天只补乐才)仍走各自的入口。
+
+1. 核对当天实际指定任务、官方绑定、原锁与归属。工作流包需 ≥1.5.0，实测 launcher 需 ≥0.40.0。用 `native.nextDailyRun(input, batch)` 取一步。input 传原有 workflowId、enterpriseKey、workflowType、installationId、packageVersion 及必要的 refreshChecks。首次省略 batch，接续时从本次触发的检查点读回。每步都把返回的 `{batch,session,done,deferredDates}` 原子保存到本次触发的专属路径，不能只存在宿主内存。不要带入已结束轮的 resume、手动 backfill 或乐才重试参数。
+2. 适配器每步先查中央完整历史，有未结束的定时轮就恢复其原 runId、窗口和快照。服务能力 ≥1.4.0 时允许同一绑定的 1.4.2 及后续兼容定时轮升级续跑。随后按最新 `get_workflow_status` 首页的 `dailyCatchUp.dates` 从早到晚逐日处理，最后正常处理 `expectedWindow` 的昨日。服务未给计划或版本不足只按原逻辑处理原轮及昨日，不从本地历史推算缺日。已尝试日期本次不再新开，跨上海午夜只收完原轮。单列 `deferredDates`，当日不再尝试这些历史日期。
+3. `done:true` 时交付各日结果与未决日期。否则先看 session。若 `alreadyCompleted:true`，核对并复用原回执，直接带返回的 batch 取下一步。其余轮次使用本轮独立目录、原有锁路径和 `workflow.py lock` 的 acquire，按启动步骤 4、5 核对原动作并生成执行队列。跨浏览器对话轮次继续当前 session，需恢复租约时带原 batch 和本轮 resume。仅在当前轮结束并释放本机锁后才切换日期。
+4. 逐项核实原 Job 与动作，执行其余独立范围。单日来源失败、文件不全、零条冲突或结果未知时，保留原件和实际观测。已核实成功和有证据的零条照实登记。其余用准确的 incomplete、unreadable 或 no_source，不补造零值。未决动作列明原 actionId 和下一步。查不到可信终态时保留 intent／unknown，不能换键重发。失败和未知按实际结果选 failed、partial、needs_attention 或 unknown，使用 `phase:"finished"`、`cleanup:"retained"` 及非空 unresolved，不能以队列尚有阻塞为由遗留整轮。只剩乐才延期时使用下文的 partialSummary 和原 observations。
+5. 持久保存真实完整摘要，调用 `native.finishDailyRun(session, summary)`。它先核对原轮、动作回执和未决上传，再提交并读回。零条冲突按[菜单规则](execution.md#菜单来源与每周检查)保留已有分区和冲突证据，以待核对关轮。完成后保存返回的实际状态、摘要和 finishedAt，按[收尾](#收尾与下一轮)登记首轮验证、清理或保留文件、用原 runId 释放锁，带同一 batch 回到第 1 步。失败日期也必须完成这一步。不要每结束一个日期就完成 Goal。
+6. 暂停、收权、安装或绑定变化、丢失租约、锁归属不明、中央不可用时停止新增操作。开轮、关轮响应不明先查中央原 runId，不能证明已结束时保留原锁和检查点。没有可信回执不继续下一日。中央确认已关轮但本机中断，按下文原锁恢复流程完成收尾，不重发 finish。
+
 ## 执行队列和证据
 
 执行 `next.stage` 对应的 [业务定义](execution.md)，采用该条 `scope` 中的完整范围。每阶段成功后保存实际核验输出，再原子更新 progress：

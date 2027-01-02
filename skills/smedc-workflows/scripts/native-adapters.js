@@ -837,6 +837,8 @@
       current.assignedInstallationId !== input.installationId
     )
       throw new Error("Workflow paused or assigned elsewhere");
+    if (input.dailyBinding && canonical(input.dailyBinding) !== canonical(dailyBinding(current)))
+      throw new Error("Daily workflow changed before start");
     if (
       input.resume?.workflowId &&
       input.resume.workflowId !== current.workflowId
@@ -888,6 +890,9 @@
       !run.snapshot ||
       run.snapshot.workflowType !== input.workflowType ||
       !run.runId ||
+      (input.dailyBinding && (run.workflowId !== current.workflowId ||
+          run.installationId !== input.installationId || run.assignmentEpoch !== current.assignmentEpoch ||
+          run.controlVersion !== current.controlVersion || run.finishedAt)) ||
       (input.resume && run.runId !== input.resume.runId)
     )
       throw new Error("Run snapshot unavailable");
@@ -971,8 +976,60 @@
     return {...session, attendanceRetry: {sourceRunId: source.id, observations: summary.observations,
       observationsHash: summaryDigest(summary.observations)}};
   }
+  function dailyBinding(status) {
+    return { workflowId: status.workflowId, workflowType: status.workflowType,
+      installationId: status.assignedInstallationId, assignmentEpoch: status.assignmentEpoch,
+      controlVersion: status.controlVersion, controlState: status.controlState,
+      version: status.version, integrationVersion: status.integration?.version };
+  }
+  function validDay(day) {
+    return /^\d{4}-\d{2}-\d{2}$/.test(day) && Number.isFinite(Date.parse(day)) &&
+      new Date(day).toISOString().slice(0, 10) === day;
+  }
+  // The checkpoint may exclude dates. Only a fresh first page can authorize a new date.
+  function selectDailyWindow(input, current, page, batch) {
+    const binding = dailyBinding(current);
+    const target = page.expectedWindow?.endDate;
+    if (canonical(binding) !== canonical(dailyBinding(page)) ||
+        current.workflowType !== input.workflowType ||
+        !validDay(target) || page.expectedWindow.startDate !== target ||
+        (batch.binding && canonical(batch.binding) !== canonical(binding)))
+      throw new Error("Daily workflow or expected window changed");
+    batch.binding = binding;
+    batch.targetDate ??= target;
+    if (!validDay(batch.targetDate) || !Array.isArray(batch.attempted))
+      throw new Error("Invalid daily invocation checkpoint");
+    if (batch.targetDate !== target) return; // Finish an open lease, never chase midnight.
+    const plan = versionAtLeast(current.capability.version, "1.4.0") ? page.dailyCatchUp : undefined;
+    if (plan !== undefined && (plan?.targetDate !== target ||
+        !Array.isArray(plan.dates) || !Array.isArray(plan.deferredDates) ||
+        [...plan.dates, ...plan.deferredDates].some(day => !validDay(day) || day >= target) ||
+        plan.dates.some((day, i) => (i && day <= plan.dates[i - 1]) || plan.deferredDates.includes(day))))
+      throw new Error("Invalid central daily catch-up plan");
+    batch.deferredDates = plan?.deferredDates ?? [];
+    const day = [...(plan?.dates ?? []), target].find(d => !batch.attempted.includes(d));
+    if (day) return { startDate: day, endDate: day };
+  }
+  // One lease at a time. Persist batch before any source work. Re-enter only after
+  // releasing the previous local lock, or to resume its exact unfinished run.
+  async function nextDailyRun(input, previous) {
+    if (input.workflowType !== "meituan-daily-ingestion" || input.backfill ||
+        input.retryAttendanceRunId || input.resume?.attendanceRetry || !lecaiAware() ||
+        !/^1\./.test(input.packageVersion) || !versionAtLeast(input.packageVersion, "1.5.0"))
+      throw new Error("Scheduled daily invocation with a verified compatible launcher required");
+    const batch = previous ? { ...previous } : { attempted: [] };
+    const session = await recoverSelectedRun(input, batch);
+    if (!session) return { batch, done: true, deferredDates: batch.deferredDates };
+    const day = session.snapshot.window.endDate;
+    batch.attempted = [...new Set([...batch.attempted, day])];
+    batch.previousRunId = session.runId;
+    return { batch, session, done: false, deferredDates: batch.deferredDates };
+  }
   // A missing local checkpoint is not evidence that the central run is new.
   async function recoverRun(input) {
+    return recoverSelectedRun(input);
+  }
+  async function recoverSelectedRun(input, batch) {
     const current = await getWorkflow({
       enterpriseKey: input.enterpriseKey,
       workflowType: input.workflowType,
@@ -986,7 +1043,7 @@
       throw new Error("Workflow paused or assigned elsewhere");
     const unfinished = [],
       seen = new Set();
-    let cursor, latestForWindow, latestFinished, expectedWindow;
+    let cursor, latestForWindow, latestFinished, expectedWindow, previousRun;
     do {
       const page = await mcp("get_workflow_status", {
         workflowId: input.workflowId,
@@ -996,7 +1053,14 @@
       if (page.workflowId !== input.workflowId)
         throw new Error("Status workflow binding mismatch");
       expectedWindow ??= page.expectedWindow;
+      if (batch && !cursor)
+        input = { ...input, window: selectDailyWindow(input, current, page, batch),
+          dailyBinding: batch.binding };
+      if (batch && (!Array.isArray(page.runs) || (page.nextCursor !== null &&
+          (typeof page.nextCursor !== "string" || !page.nextCursor))))
+        throw new Error("Incomplete daily history");
       for (const run of page.runs ?? []) {
+        if (batch?.previousRunId && run.id === batch.previousRunId) previousRun = run;
         if (!run.finishedAt) unfinished.push(run);
         else if (!latestFinished && run.mode === "scheduled" &&
                  canonical(run.snapshot?.window) === canonical(input.window)) latestFinished = run;
@@ -1024,6 +1088,16 @@
     if (unfinished.length > 1)
       throw new Error("Multiple unfinished runs require reconciliation");
     const run = unfinished[0];
+    if (batch) {
+      if (batch.previousRunId && (!previousRun ||
+          (!previousRun.finishedAt && previousRun.id !== run?.id)))
+        throw new Error("Reconcile the previous daily run before advancing");
+      if (run && (run.mode !== "scheduled" || run.installationId !== input.installationId ||
+          run.assignmentEpoch !== current.assignmentEpoch || run.snapshot?.workflowType !== input.workflowType ||
+          !validDay(run.snapshot.window?.endDate) || run.snapshot.window.startDate !== run.snapshot.window.endDate))
+        throw new Error("Reconcile the unfinished daily run binding");
+      if (!run && !input.window) return;
+    }
     const retryId = input.retryAttendanceRunId ?? input.resume?.attendanceRetry?.sourceRunId;
     if (retryId !== undefined)
       return retryAttendance({...input, retryAttendanceRunId: retryId}, current, latestFinished, run, expectedWindow);
@@ -1093,7 +1167,15 @@
       run.installationId === input.installationId && run.snapshot.lecaiWindow &&
       input.workflowType === "meituan-daily-ingestion" && !input.backfill &&
       current.capability?.lecai && versionAtLeast(current.capability.version, "1.3.2");
-    if (run && pinnedVersion && input.packageVersion !== pinnedVersion && !upgradingLegacyRun && !resumeLecai)
+    const resumeDaily = versionAtLeast(pinnedVersion, "1.4.2") &&
+      /^1\./.test(input.packageVersion) && versionAtLeast(input.packageVersion, "1.5.0") &&
+      versionAtLeast(input.packageVersion, pinnedVersion) &&
+      versionAtLeast(current.capability.version, "1.4.0") && lecaiAware() &&
+      input.workflowType === "meituan-daily-ingestion" && !input.backfill &&
+      run.mode === "scheduled" && run.installationId === input.installationId &&
+      run.assignmentEpoch === current.assignmentEpoch && run.snapshot?.workflowPackageVersion === pinnedVersion;
+    if (run && pinnedVersion && input.packageVersion !== pinnedVersion &&
+        !upgradingLegacyRun && !resumeLecai && !resumeDaily)
       throw new Error(
         "Resume requires original package version " + pinnedVersion,
       );
@@ -1103,6 +1185,15 @@
         ? { resume: { workflowId: input.workflowId, runId: run.id } }
         : {}),
     });
+    if ((resumeDaily || (batch && run)) && canonical(run.snapshot) !== canonical(session.snapshot))
+      throw new Error("Reconcile the original daily snapshot before continuing");
+    if (batch && !run && (session.mode !== "scheduled" ||
+        canonical(session.snapshot.window) !== canonical(input.window) ||
+        (input.window.endDate === batch.targetDate ? session.snapshot.catchUp !== undefined :
+          (session.snapshot.catchUp?.targetDate !== batch.targetDate ||
+            !session.snapshot.catchUp.remaining?.length || session.snapshot.weekStart ||
+            session.snapshot.refreshId || session.snapshot.lecaiWindow))))
+      throw new Error("Reconcile the new daily snapshot before continuing");
     if (resumeLecai && canonical(run.snapshot) !== canonical(session.snapshot))
       throw new Error("Reconcile the original LeCai snapshot before continuing");
     // The resume response contains the immutable snapshot but not the delivery plan.
@@ -1392,7 +1483,17 @@
       code: "WORKFLOW_EMAIL_DISABLED",
     });
   }
+  function checkCatchUpScope(session, { identity }) {
+    const { catchUp, window } = session.snapshot ?? {};
+    if (!catchUp) return;
+    const stores = catchUp.remaining.find(s => s.dataset === identity?.dataset)?.storeNames;
+    if (identity?.kind !== "upload" || !stores || !Array.isArray(identity.storeNames) ||
+        !identity.storeNames.length || identity.storeNames.some(store => !stores.includes(store)) ||
+        canonical(identity.window) !== canonical(window) || identity.weekStart || identity.refreshId)
+      throw new Error("Upload outside the frozen daily catch-up scope");
+  }
   async function check(session, intent) {
+    checkCatchUpScope(session, intent);
     if (session.attendanceRetry && intent.identity?.kind !== "attendance")
       throw new Error("Attendance-only recovery cannot claim another action");
     if (intent.identity?.kind === "email") throw emailDisabled();
@@ -1441,6 +1542,7 @@
     return response;
   }
   function linkedUploadArgs(session, intent, input) {
+    checkCatchUpScope(session, intent);
     if (session.attendanceRetry) throw new Error("Attendance-only recovery cannot upload business data");
     const catalog = intent.identity?.dataset === "dish_catalog";
     if (intent.identity?.kind !== "upload" || !intent.actionId ||
@@ -2585,6 +2687,83 @@
     }
     return writeSummary(session, summary, "finish");
   }
+  // A failed business date may finish with retained evidence. An uncertain
+  // finish, lost lease or permission error must never advance to another run.
+  async function finishDailyRun(session, summary) {
+    if (session.snapshot?.workflowType !== "meituan-daily-ingestion" || session.mode !== "scheduled" ||
+        session.attendanceRetry || session.leaseLost || session.alreadyCompleted ||
+        summary.phase !== "finished" || !Array.isArray(summary.observations) ||
+        !Array.isArray(summary.unresolved) ||
+        !["succeeded", "failed", "partial", "needs_attention", "unknown"].includes(summary.status) ||
+        (summary.status !== "succeeded" && (!summary.unresolved.length || summary.cleanup !== "retained")) ||
+        summary.unresolved.some(issue => !["WORKFLOW_ACTION_UNKNOWN", "WORKFLOW_SOURCE_UNAVAILABLE",
+          "WORKFLOW_SOURCE_MAPPING_CONFLICT", "ORDER_SCOPE_CONFLICT", "ORDER_SCOPE_REQUIRED"].includes(issue.code)) ||
+        summary.observations.some(item => item.zeroSource?.confirmConflictHash))
+      throw new Error("Reconcile daily outcome, lease and authority before finishing");
+    bind(session);
+    const { catchUp, window } = session.snapshot;
+    if (catchUp && summary.observations.some(o => o.date !== window.endDate ||
+        !catchUp.remaining.some(s => s.dataset === o.dataset && s.storeNames.includes(o.storeName))))
+      throw new Error("Observation outside the frozen daily catch-up scope");
+    const read = async () => {
+      const row = await readSummary(session);
+      if (row.installationId !== session.installationId ||
+          row.assignmentEpoch !== session.assignmentEpoch ||
+          canonical(row.snapshot) !== canonical(session.snapshot))
+        throw new Error("Daily finish binding changed");
+      return row;
+    };
+    const prior = await read();
+    if (prior.finishedAt) return prior;
+    const issues = new Set(summary.unresolved.map(i => i.actionId));
+    await recoverActions(session, async ({ actions }) => {
+      for (const action of actions) {
+        if (!["intent", "unknown"].includes(action.state)) continue;
+        if (!issues.has(action.actionId) || !["unknown", "partial", "needs_attention"].includes(summary.status))
+          throw new Error("Reconcile and retain the original unknown daily action");
+        if (action.identity?.kind === "upload" && action.identity.dataset !== "dish_catalog") {
+          const link = await findUploadJob(session, action.actionId);
+          if (["published", "applied", "failed", "rejected", "cancelled", "expired"].includes(link?.job?.status))
+            throw new Error("Record the original terminal upload receipt before finishing");
+        }
+      }
+    });
+    let outcome = summary;
+    let conflicts;
+    for (let attempt = 0; attempt < 2; attempt++) {
+      let response, rejectedZero = false;
+      try {
+        response = await closeRun(session, outcome);
+      } catch (error) {
+        rejectedZero = error.code === "WORKFLOW_SOURCE_MAPPING_CONFLICT" &&
+          outcome.observations.some(o => o.status === "observed_zero");
+        if (error.code && !rejectedZero) throw error;
+      }
+      const saved = await read();
+      if (saved.finishedAt && saved.status === outcome.status &&
+          summaryDigest(saved.summary) === summaryDigest(outcome))
+        return conflicts ? { ...saved, zeroConflicts: conflicts } : saved;
+      if (saved.finishedAt || attempt || (!rejectedZero && (!response?.zeroConflicts?.length ||
+          response.runId !== session.runId || saved.status !== "needs_attention")))
+        throw new Error("Reconcile daily finish before releasing the local lock");
+      // A rejected transaction cannot identify the offending zero. Retain all
+      // uncommitted zeroes as incomplete. For an explicit conflict use the
+      // service's exact incomplete rows, without granting replacement consent.
+      conflicts = response?.zeroConflicts;
+      const observations = summary.observations.map(o => {
+        if (o.status !== "observed_zero" || (!rejectedZero && !conflicts.some(c =>
+            c.dataset === o.dataset && c.date === o.date && c.storeName === o.storeName))) return o;
+        const { zeroSource, ...rest } = o;
+        return { ...rest, status: "incomplete" };
+      });
+      if (!rejectedZero && (canonical(observations) !== canonical(saved.summary?.observations) ||
+          canonical(observations) === canonical(summary.observations)))
+        throw new Error("Reconcile zero conflict evidence before finishing");
+      outcome = { ...summary, status: "needs_attention", cleanup: "retained", observations,
+        unresolved: [...summary.unresolved, { code: "WORKFLOW_SOURCE_MAPPING_CONFLICT",
+          nextStep: "零条观测未通过校验，保留原结果，请核对本机来源、映射与冲突证据。" }] };
+    }
+  }
   function checkMigrationPolicy(manifest) {
     for (const { configuration } of manifest.workflows) {
       if (configuration.draftNotification?.enabled || configuration.delivery?.enabled)
@@ -2962,6 +3141,7 @@
     ensureRunReadiness,
     openRun,
     recoverRun,
+    nextDailyRun,
     beginGoal,
     completeGoal,
     recoverActions,
@@ -2986,6 +3166,7 @@
     probeWecom: (input) => localWecom(input, "probe"),
     prepareWecomBot: (input) => localWecom(input, "add_bot"),
     closeRun,
+    finishDailyRun,
     recordSummary: (session, summary) => writeSummary(session, summary, "record_summary"),
     readSummary,
     cleanupProof,

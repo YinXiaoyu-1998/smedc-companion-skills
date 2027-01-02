@@ -43,6 +43,36 @@ def collect(value):
 
 
 class MenuTests(unittest.TestCase):
+    def test_daily_catch_up_uses_only_missing_store_dataset_pairs_and_single_full_day(self):
+        value = frozen(("A", "B"), yesterday="2026-12-11")
+        snapshot = value["run"]["snapshot"]
+        del snapshot["weekStart"]
+        snapshot["workflowPackageVersion"] = "1.5.0"
+        snapshot["configuration"]["datasets"].extend(["business", "dishes"])
+        snapshot["configuration"]["lecai"] = {"stores": [{"storeName": "A"}]}
+        catch_up = snapshot["catchUp"] = {"targetDate": "2026-12-14", "remaining": [
+            {"dataset": "business", "storeNames": ["A"]},
+            {"dataset": "coupon_redemptions", "storeNames": ["B"]},
+        ]}
+        scopes = collect(value)
+        self.assertEqual([(s["dataset"], s["storeNames"]) for s in scopes], [
+            ("business", ["A"]), ("coupon_redemptions", ["B"])])
+        self.assertTrue(all(s["window"] == snapshot["window"] for s in scopes))
+        self.assertEqual(scopes[1]["sourceStoreNames"], ["B"])
+        self.assertFalse(any(t["id"].startswith("attendance/") for t in plan(value)["tasks"]))
+        self.assertEqual(snapshot["configuration"]["storeNames"], ["A", "B"])
+        for bad in [[], [{"dataset": "business", "storeNames": ["C"]}],
+                    [{"dataset": "dish_catalog", "storeNames": ["A"]}],
+                    [{"dataset": "takeaway_orders", "storeNames": ["A"]}]]:
+            catch_up["remaining"] = bad
+            with self.assertRaisesRegex(ValueError, "daily catch-up"):
+                plan(value)
+        catch_up["remaining"] = [{"dataset": "business", "storeNames": ["B"]}]
+        self.assertEqual(collect(value), [{"dataset": "business", "storeNames": ["B"], "window": snapshot["window"]}])
+        snapshot["lecaiWindow"] = snapshot["window"]
+        with self.assertRaisesRegex(ValueError, "daily catch-up"):
+            plan(value)
+
     def test_zero_is_bound_to_actual_scope_without_acknowledging_conflicts(self):
         value=frozen()
         mapping=value["run"]["snapshot"]["integration"]["storeMappings"][0]
